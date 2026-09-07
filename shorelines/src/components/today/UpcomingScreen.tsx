@@ -35,6 +35,7 @@ import {
 import { eventCopy, override } from "@/i18n/weddingCopy";
 import { BOTTOM_TAB_BAR_HEIGHT } from "@/components/nav/BottomTabBar";
 import { AppShell } from "@/components/layout/AppShell";
+import { LocationCard } from "@/components/invite/LocationCard";
 import { MorphSurface } from "@/components/ui/morph-surface";
 import { Palm } from "@/components/motifs";
 import { ScallopEdge } from "@/components/rsvp/ui";
@@ -188,24 +189,21 @@ export function UpcomingScreen({
           </section>
         )}
 
+        {/* The same photo card the landing's Travel & stay leads with — the
+            couple asked for the two to match. `venueShort`, not `venue`: the
+            name line is a heading, and the full postal address is what the
+            map link is for. */}
         {firstEvent && (
           <section className="px-6 pt-5.5">
-            <div className="rounded-card border border-driftwood/[0.08] bg-foam px-5 py-4.5">
-              <p className="font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-faint">
-                {t("gettingThere.title")}
-              </p>
-              <p className="mt-2 font-sans text-[13px] leading-[1.55] text-driftwood-soft">
-                {eventCopy(tWedding, firstEvent).venue}
-              </p>
-              <a
-                href={mapsUrl(firstEvent)}
-                target="_blank"
-                rel="noreferrer"
-                className="mt-3 inline-block font-sans text-[11.5px] font-medium text-coral-ink"
-              >
-                {tToday("getDirections")}
-              </a>
-            </div>
+            <p className="mb-2.5 font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-faint">
+              {t("gettingThere.title")}
+            </p>
+            <LocationCard
+              href={mapsUrl(firstEvent)}
+              name={eventCopy(tWedding, firstEvent).venueShort}
+              subtitle={t("gettingThere.subtitle")}
+              directionsLabel={tToday("getDirections")}
+            />
           </section>
         )}
 
