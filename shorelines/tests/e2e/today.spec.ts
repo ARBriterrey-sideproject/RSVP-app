@@ -112,6 +112,9 @@ test.describe("memories before the wedding", () => {
     page,
   }) => {
     await page.goto("/today?tier=f");
+    // "Leave a message" is now a morph surface, collapsed by default — the
+    // link lives inside it, so the card has to be opened first.
+    await page.getByRole("button", { name: /Leave a message/ }).click();
     await page.getByRole("link", { name: "Write one" }).click();
 
     await expect(page).toHaveURL(/\/memories\?tier=f/);
