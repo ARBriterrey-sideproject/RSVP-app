@@ -8,9 +8,11 @@
  * bounced the guest back to the invite they'd just come from. `/today` now
  * branches: `TodayScreen` inside the window, this the rest of the time.
  *
- * Deliberately light. It answers the four questions a guest actually has
- * months out — how long now, did I reply, which days am I coming to, and how
- * do I get there — and nothing else. In particular there is **no weather
+ * Deliberately light. It answers the three questions a guest actually has
+ * months out — how long now, did I reply, and how do I get there — and
+ * nothing else. The list of days it used to carry is gone: it restated
+ * `/schedule` card for card, and the `View schedule` link under it admitted
+ * as much. In particular there is **no weather
  * card**: Open-Meteo's free forecast horizon is about sixteen days and the
  * call this app makes is `current=`-only, so pre-wedding it could only report
  * today's Gopalpur conditions on a screen about December. Same rule as the
@@ -21,65 +23,21 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
 import {
-  ACCENT_FILL,
-  ACCENT_TINT,
   dayKey,
   eventsForTier,
-  formatEventWhen,
   mapsUrl,
   rsvpDeadlineLabel,
   rsvpHref,
   tierCode,
   type Tier,
   type WeddingConfig,
-  type WeddingEvent,
 } from "@/content/wedding";
-import { eventCopy, override, type Lookup } from "@/i18n/weddingCopy";
+import { eventCopy, override } from "@/i18n/weddingCopy";
 import { BOTTOM_TAB_BAR_HEIGHT } from "@/components/nav/BottomTabBar";
 import { AppShell } from "@/components/layout/AppShell";
 import { Palm } from "@/components/motifs";
 import { ScallopEdge } from "@/components/rsvp/ui";
 import { useGuestRsvp } from "@/components/today/useGuestRsvp";
-
-function EventRow({
-  event,
-  locale,
-  t,
-}: {
-  event: WeddingEvent;
-  locale: string;
-  t: Lookup;
-}) {
-  const copy = eventCopy(t, event);
-  return (
-    <div
-      // The e2e spec counts these: "did the declined event drop out" has no
-      // other stable handle, since the name is plain copy inside the card.
-      data-testid="upcoming-event"
-      className="relative overflow-hidden rounded-card border border-driftwood/[0.08] bg-foam px-5 py-4"
-    >
-      <div
-        className={`absolute -right-4 -top-4 size-20 rounded-full opacity-[0.12] ${ACCENT_FILL[event.accent]}`}
-      />
-      <div className="relative">
-        <p className="font-display text-[25px] leading-none text-driftwood">
-          {copy.name}
-        </p>
-        <p className="mt-1.5 font-sans text-[12.5px] text-driftwood-soft">
-          {formatEventWhen(event.startsAt, locale)}
-        </p>
-        <p className="mt-0.5 font-sans text-[12.5px] text-driftwood-soft">
-          {copy.venueShort}
-        </p>
-        <span
-          className={`mt-2.5 inline-block rounded-pill px-2.5 py-1 font-sans text-[10.5px] font-medium text-driftwood ${ACCENT_TINT[event.accent]}`}
-        >
-          {copy.dressCode}
-        </span>
-      </div>
-    </div>
-  );
-}
 
 export function UpcomingScreen({
   tier,
@@ -197,30 +155,6 @@ export function UpcomingScreen({
                 {hasReplied ? t("reply.changeCta") : t("reply.cta")}
               </Link>
             </div>
-          </section>
-        )}
-
-        {attending.length > 0 && (
-          <section className="px-6 pt-5.5">
-            <p className="font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-faint">
-              {hasReplied ? t("attending.title") : t("attending.eligibleTitle")}
-            </p>
-            <div className="mt-2.5 flex flex-col gap-2.5">
-              {attending.map((event) => (
-                <EventRow
-                  key={event.id}
-                  event={event}
-                  locale={locale}
-                  t={tWedding}
-                />
-              ))}
-            </div>
-            <Link
-              href={`/schedule?tier=${tierCode(effectiveTier)}`}
-              className="mt-3 inline-block font-sans text-[11.5px] font-medium text-coral-ink"
-            >
-              {tToday("viewSchedule")}
-            </Link>
           </section>
         )}
 

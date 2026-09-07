@@ -36,18 +36,12 @@ test.describe("the Today tab before the wedding", () => {
     ).not.toBeAttached();
   });
 
-  test("a guest who has not replied is shown every eligible day and a nudge", async ({
-    page,
-  }) => {
+  test("a guest who has not replied is nudged to reply", async ({ page }) => {
     await page.goto("/today?tier=f");
 
     await expect(page.getByText("We haven't heard from you yet.")).toBeVisible({
       timeout: 15_000,
     });
-    await expect(page.getByText("Your days with us")).toBeVisible();
-    // Six: the five ceremonies plus the engagement the couple added ahead of
-    // the Mehendi. The invitation-only private events are never in a tier.
-    await expect(page.getByTestId("upcoming-event")).toHaveCount(6);
 
     await page.getByRole("link", { name: "Reply now" }).click();
     await expect(page).toHaveURL(/\/rsvp\?tier=f/);
@@ -56,10 +50,20 @@ test.describe("the Today tab before the wedding", () => {
     ).toBeVisible({ timeout: 15_000 });
   });
 
+  // `/today` no longer lists the days — that was a card-for-card restatement
+  // of `/schedule`, so it went. The tier filter itself still needs covering,
+  // and `/schedule` is now the only screen that renders it. Asserted by event
+  // name rather than a testid: `ScheduleScreen` has none, and adding one for
+  // a test is the wrong trade when the names are stable copy.
   test("the reception-only tier sees one day", async ({ page }) => {
-    await page.goto("/today?tier=r");
+    await page.goto("/schedule?tier=r");
 
-    await expect(page.getByTestId("upcoming-event")).toHaveCount(1);
+    await expect(page.getByText("Reception").first()).toBeVisible({
+      timeout: 15_000,
+    });
+    for (const absent of ["Engagement", "Mehendi", "Haldi", "Sangeet"]) {
+      await expect(page.getByText(absent)).not.toBeAttached();
+    }
   });
 
   test("a guest who replied sees their own days, and the declined one is gone", async ({
@@ -93,9 +97,10 @@ test.describe("the Today tab before the wedding", () => {
     await expect(page.getByText(`For ${GUEST_NAME}`)).toBeVisible({
       timeout: 15_000,
     });
+    // The declined event dropping out is now visible only here, in the reply
+    // card's count — the list that used to prove it went with `/schedule`'s
+    // duplicate.
     await expect(page.getByText("5 of 6 events")).toBeVisible();
-    await expect(page.getByText("You're coming to")).toBeVisible();
-    await expect(page.getByTestId("upcoming-event")).toHaveCount(5);
     await expect(
       page.getByRole("link", { name: "Change my reply" })
     ).toBeVisible();
