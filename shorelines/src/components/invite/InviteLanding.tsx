@@ -21,6 +21,7 @@ import { eventCopy, logisticsCopy, override } from "@/i18n/weddingCopy";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { InviteCta } from "@/components/invite/InviteCta";
 import { LocationCard } from "@/components/invite/LocationCard";
+import { EventInfoPopover } from "@/components/event/EventInfoPopover";
 import { Palm, SingleWave } from "@/components/motifs";
 import { ScallopEdge } from "@/components/rsvp/ui";
 
@@ -33,14 +34,16 @@ import { ScallopEdge } from "@/components/rsvp/ui";
  *
  * There is no `"use client"` here on purpose. Every animation on this screen —
  * the curtain, the staggered rises, the scroll reveals — is CSS, so the page
- * itself ships as static HTML. There are exactly two client islands, and both
- * are deliberate: `LanguageSwitcher` in the hero, because a guest who reads
- * only Odia has to be able to switch before reading anything and no CSS-only
- * control can do that; and `InviteCta` at the foot, because whether this guest
- * has already replied is a question only a signed-in session can answer, and
- * the couple were shown "RSVP for your family" on a link they had already
- * replied to. Keep the count at two — putting state on the page itself, rather
- * than in a leaf, would undo the arrangement for both of them.
+ * itself ships as static HTML. There are exactly three client islands, and all
+ * three are deliberate: `LanguageSwitcher` in the hero, because a guest who
+ * reads only Odia has to be able to switch before reading anything and no
+ * CSS-only control can do that; `InviteCta` at the foot, because whether this
+ * guest has already replied is a question only a signed-in session can answer,
+ * and the couple were shown "RSVP for your family" on a link they had already
+ * replied to; and `EventInfoPopover` on each day card, which needs a real open
+ * state anchored to its trigger. Keep the count at three, and keep each one a
+ * leaf that owns a single control — putting state on the page itself, rather
+ * than in a leaf, would undo the arrangement for all of them.
  *
  * It is tier-aware where the mockup isn't. The mockup always lists every day
  * because it has one imagined guest; a reception-only guest shown all five
@@ -319,6 +322,7 @@ async function Hero() {
 
 async function DayCard({ event }: { event: WeddingEvent }) {
   const t = await getTranslations("wedding");
+  const tInfo = await getTranslations("eventInfo");
   const copy = eventCopy(t, event);
   const tag = await localeTag();
 
@@ -339,6 +343,12 @@ async function DayCard({ event }: { event: WeddingEvent }) {
           {copy.daypart} · {copy.venueShort} · {copy.dressCode}
         </span>
       </span>
+      {/*
+        `learnMoreShort` rather than the schedule's `learnMore`: this sits at
+        the end of a tight three-column row, and "About this event" wraps the
+        card on a narrow screen.
+      */}
+      <EventInfoPopover event={event} label={tInfo("learnMoreShort")} />
     </div>
   );
 }
