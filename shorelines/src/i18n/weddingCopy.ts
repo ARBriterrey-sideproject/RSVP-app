@@ -108,6 +108,69 @@ export function eventCopy(t: Lookup, event: WeddingEvent): EventCopy {
   };
 }
 
+export interface EventInfoRitualCopy {
+  name: string;
+  body: string;
+}
+
+export interface EventInfoCopy {
+  emoji: string;
+  summary: string;
+  about: string;
+  dress: string;
+  expect: string;
+  tip?: string;
+  timing?: string;
+  rituals?: EventInfoRitualCopy[];
+  etiquette?: string;
+  image?: string;
+}
+
+/**
+ * The cultural briefing, translated.
+ *
+ * Same fallback rule as `eventCopy`: English lives in the config and the
+ * catalogues override it. Returns `null` rather than an empty object when the
+ * event has no briefing, so a caller has one thing to check before it renders
+ * an affordance that would open onto nothing.
+ *
+ * `emoji` and `image` deliberately skip `pick`. An emoji is the same glyph in
+ * every script, and an image path is a filename, not prose — running either
+ * through the catalogue would only invite a translator to "translate" it.
+ *
+ * The section *headings* aren't here at all: they're identical across all six
+ * events, so they live in the `eventInfo` namespace and are translated once.
+ */
+export function eventInfoCopy(
+  t: Lookup,
+  event: WeddingEvent
+): EventInfoCopy | null {
+  const info = event.info;
+  if (!info) return null;
+  const base = `events.${event.id}.info`;
+  return {
+    emoji: info.emoji,
+    image: info.image,
+    summary: pick(t, `${base}.summary`, info.summary),
+    about: pick(t, `${base}.about`, info.about),
+    dress: pick(t, `${base}.dress`, info.dress),
+    expect: pick(t, `${base}.expect`, info.expect),
+    tip: info.tip === undefined ? undefined : pick(t, `${base}.tip`, info.tip),
+    timing:
+      info.timing === undefined
+        ? undefined
+        : pick(t, `${base}.timing`, info.timing),
+    etiquette:
+      info.etiquette === undefined
+        ? undefined
+        : pick(t, `${base}.etiquette`, info.etiquette),
+    rituals: info.rituals?.map((ritual, i) => ({
+      name: pick(t, `${base}.rituals.${i}.name`, ritual.name),
+      body: pick(t, `${base}.rituals.${i}.body`, ritual.body),
+    })),
+  };
+}
+
 export interface ScheduleCopy {
   name: string;
   note?: string;
