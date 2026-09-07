@@ -20,6 +20,7 @@ import { DEFAULT_LOCALE, LOCALE_TAGS, isLocale } from "@/i18n/locales";
 import { eventCopy, logisticsCopy, override } from "@/i18n/weddingCopy";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { InviteCta } from "@/components/invite/InviteCta";
+import { LocationCard } from "@/components/invite/LocationCard";
 import { Palm, SingleWave } from "@/components/motifs";
 import { ScallopEdge } from "@/components/rsvp/ui";
 
@@ -448,49 +449,6 @@ function LogisticsRow({
         {description}
       </p>
     </div>
-  );
-}
-
-/**
- * The resort card at the top of Travel & stay — a photo standing in for the
- * plain-text "Get directions" line that used to sit under the days list.
- * The image is the couple's own listing photo, not a stock shot: see
- * `public/images/resort.jpg`.
- */
-function LocationCard({
-  href,
-  name,
-  directionsLabel,
-}: {
-  href: string;
-  name: string;
-  directionsLabel: string;
-}) {
-  return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noreferrer"
-      className="group block overflow-hidden rounded-card bg-card"
-    >
-      <div className="relative w-full" style={{ height: 140 }}>
-        <Image
-          src="/images/resort.jpg"
-          alt={name}
-          fill
-          sizes="(min-width: 480px) 420px, 100vw"
-          className="object-cover"
-        />
-      </div>
-      <div className="flex items-center justify-between gap-3 px-4 py-3.5">
-        <p className="font-sans text-[14.5px] font-medium leading-tight text-driftwood">
-          {name}
-        </p>
-        <span className="flex-none font-sans text-xs font-medium text-deeptide underline underline-offset-2 group-hover:no-underline">
-          {directionsLabel}
-        </span>
-      </div>
-    </a>
   );
 }
 
