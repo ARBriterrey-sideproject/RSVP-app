@@ -203,6 +203,7 @@ export function UpcomingScreen({
               name={eventCopy(tWedding, firstEvent).venueShort}
               subtitle={t("gettingThere.subtitle")}
               directionsLabel={tToday("getDirections")}
+              priority
             />
           </section>
         )}

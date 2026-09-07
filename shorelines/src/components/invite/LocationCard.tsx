@@ -18,6 +18,7 @@ export function LocationCard({
   directionsLabel,
   image = "/images/resort.jpg",
   subtitle,
+  priority = false,
 }: {
   href: string;
   name: string;
@@ -26,6 +27,15 @@ export function LocationCard({
   image?: string;
   /** Optional line under the name — what this venue is to the reader. */
   subtitle?: string;
+  /**
+   * Opt in only where this card lands *inside* the first viewport. On `/today`
+   * it does — the countdown band, two short cards and then the photo — so the
+   * browser measures it as the LCP element and Next warns about the lazy load.
+   * On the landing the same card sits far down in "Travel & stay", where
+   * preloading it would compete with the hero for no gain. Hence a prop rather
+   * than a default: the answer differs per caller.
+   */
+  priority?: boolean;
 }) {
   return (
     <a
@@ -40,6 +50,7 @@ export function LocationCard({
           alt={name}
           fill
           sizes="(min-width: 480px) 420px, 100vw"
+          priority={priority}
           className="object-cover"
         />
       </div>
