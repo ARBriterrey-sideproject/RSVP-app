@@ -157,6 +157,17 @@ export const weddingConfig: WeddingConfig = {
       daypart: "Sunset",
       tiers: ["full"],
       accent: "warmgold",
+      info: {
+        emoji: "💍",
+        summary:
+          "A ring exchange marking the start of the celebrations. Smart, festive attire.",
+        about:
+          "A ring exchange ceremony marking the formal start of the wedding celebrations — more Western in format than the other events, with the couple exchanging rings in front of family and friends.",
+        dress:
+          "Smart and festive rather than playful — think elegant Indian wear or cocktail-style outfits.",
+        expect:
+          "A short formal moment (the ring exchange), followed by mingling and dinner.",
+      },
     },
     {
       id: "mehendi",
@@ -171,6 +182,18 @@ export const weddingConfig: WeddingConfig = {
       daypart: "Evening",
       tiers: ["full"],
       accent: "palm",
+      info: {
+        emoji: "🌼",
+        summary:
+          "An evening of henna, music & dance. Wear bright, comfortable colors.",
+        about:
+          "A joyful, music-filled evening held a day or two before the wedding, traditionally hosted by the bride's family. She sits for intricate henna patterns on her hands and feet — a tradition believed to bring good luck, with the saying that the darker the stain, the stronger the marriage. Henna itself has been used for body art for thousands of years across South Asia, the Middle East, and Africa. Guests are welcome to get a small design done too.",
+        dress:
+          "This is the most colorful, playful event of the wedding — bright festive colors like mustard, coral, turquoise, and fuchsia all work well. A kurta set, Indo-western separates, or a lighter lehenga are all good options; anything you can sit on the floor and dance in comfortably. Lightweight fabrics (cotton, georgette, chanderi) hold up best if it's warm.",
+        tip: "Wear sleeves you can roll up easily, and skip rings, bangles, and bracelets until the henna's dried — wet henna can stain jewelry and clothes.",
+        expect:
+          "Music, choreographed dances, festive food, and a relaxed, social atmosphere — guests come and go throughout, so there's no strict schedule to follow.",
+      },
     },
     {
       id: "haldi",
@@ -185,6 +208,16 @@ export const weddingConfig: WeddingConfig = {
       daypart: "Morning",
       tiers: ["full"],
       accent: "warmgold",
+      info: {
+        emoji: "🌼",
+        summary:
+          "Turmeric, music & laughter. Wear yellow, and something you don't mind staining.",
+        about:
+          "Turmeric paste is applied to the bride and groom by family and friends — said to bless them with a glow and ward off bad luck before the wedding. It's playful, hands-on, and gets messy.",
+        dress:
+          "Yellow tones are traditional. Wear something you don't mind staining — this is not the day for your best outfit.",
+        expect: "Laughter, turmeric everywhere, and a relaxed, informal mood.",
+      },
     },
     {
       id: "sangeet",
@@ -199,6 +232,16 @@ export const weddingConfig: WeddingConfig = {
       daypart: "Evening",
       tiers: ["full"],
       accent: "coral",
+      info: {
+        emoji: "🎶",
+        summary:
+          "A night of performances and dancing. Dress glamorous and dance-ready.",
+        about:
+          'A night of music and dance — family and friends perform choreographed numbers for the couple, followed by open dancing. Sangeet literally means "sung together."',
+        dress:
+          "Glamorous and dance-friendly — sequins, sharara sets, gowns, or Indo-western all work.",
+        expect: "Performances, a DJ, and dancing late into the night.",
+      },
     },
     {
       id: "wedding",
@@ -215,6 +258,50 @@ export const weddingConfig: WeddingConfig = {
       tiers: ["full", "wedding_only"],
       accent: "deeptide",
       highlight: { label: "Muhurat", at: "2026-12-30T11:28:00+05:30" },
+      /**
+       * The longest briefing of the six, deliberately: it's the ceremony an
+       * outside guest is least able to follow, and the only one with a timing
+       * that means something.
+       *
+       * UNVERIFIED: the four rituals below are written from general Hindu
+       * wedding convention, not from Odia custom specifically. Odia practice
+       * may differ or add steps, and this is the part of the app a guest has no
+       * way to check. The couple or their priest must sanity-check it before
+       * launch.
+       */
+      info: {
+        emoji: "🕉️",
+        summary:
+          "A traditional Hindu ceremony around a sacred fire. Traditional Indian formalwear; avoid solid black or all-white.",
+        about:
+          "The main event — Shubham and Amruta will be married in a traditional Hindu ceremony conducted by a priest around a sacred fire (the agni), which stands as witness to the marriage. Hindu weddings are ritual-rich and can run several hours; seating is comfortable and guests are welcome to come and go.",
+        timing:
+          "The ceremony begins at the muhurat — an astrologically chosen auspicious moment — believed to bless the marriage with good fortune. Several of the most significant rituals happen right around this time, so it's worth being seated a little early.",
+        rituals: [
+          {
+            name: "Baraat",
+            body: "The groom's arrival, often with music and dancing, welcomed by the bride's family.",
+          },
+          {
+            name: "Kanyadaan",
+            body: "The bride's father formally giving her hand in marriage.",
+          },
+          {
+            name: "Saptapadi",
+            body: "The couple takes seven steps together around the sacred fire, each step a shared vow for married life; traditionally, this is the moment the marriage becomes complete.",
+          },
+          {
+            name: "Sindoor & Mangalsutra",
+            body: "The groom marks the bride's hairline with vermilion and ties a sacred necklace around her neck, both traditional signs of a married Hindu woman.",
+          },
+        ],
+        dress:
+          "Traditional Indian formalwear — sarees, lehengas, suits, or sherwanis in festive colors. Solid black or all-white are usually avoided at Hindu weddings, but otherwise there's no strict dress code.",
+        etiquette:
+          "You may be asked to remove your shoes near the mandap (ceremony stage). Photography is welcome, but try not to block the professional photographer during key rituals near the fire.",
+        expect:
+          "A long, ritual-filled, and meaningful ceremony, followed by celebration, food, and photos with the couple.",
+      },
     },
     {
       id: "reception",
@@ -229,6 +316,15 @@ export const weddingConfig: WeddingConfig = {
       daypart: "Evening",
       tiers: ["full", "reception_only"],
       accent: "clay",
+      info: {
+        emoji: "🥂",
+        summary: "A formal celebration dinner. Formal eveningwear.",
+        about:
+          "A formal dinner celebrating the newly married couple, introducing them to a wider circle of family, friends, and colleagues.",
+        dress:
+          "Formal eveningwear — elegant Indian formal or Western black-tie-adjacent.",
+        expect: "Dinner, speeches, photos with the couple, and dancing.",
+      },
     },
   ],
 
