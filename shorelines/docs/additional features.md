@@ -160,10 +160,60 @@ for people comming from outside i would like to add places to visit near the ven
 ### links
 
 - Mahendragiri https://share.google/rWUtfLqvDFJbBpUSo
-- https://maps.app.goo.gl/hzzkRp44RDZ3F3g78?g_st=aw
-- https://maps.app.goo.gl/Xeemby5Lnh8aLfK29?g_st=aw
-- https://odishatourism.gov.in/content/tourism/en/discover/attractions/temples-monuments/udaygiri-and-amp-khandagiri-caves-temple.html
-- https://share.google/Ea5MH71O20fWqRLM0
+- Jiranga Buddhist Monastery — https://maps.app.goo.gl/hzzkRp44RDZ3F3g78?g_st=aw
+- Shree Jagannatha Temple, Puri — https://maps.app.goo.gl/Xeemby5Lnh8aLfK29?g_st=aw
+- Udayagiri & Khandagiri caves — https://odishatourism.gov.in/content/tourism/en/discover/attractions/temples-monuments/udaygiri-and-amp-khandagiri-caves-temple.html
+- Konark Sun Temple ("Sonnentempel von Konark") — https://share.google/Ea5MH71O20fWqRLM0
+
+### draft copy
+
+**Unreviewed draft — this has not been through the rounds the event copy went through.** Same two-length pattern as the events above: a **tagline** for the card in the list, and a **description** for the place's own panel. Written for the same reader — a guest flying in who has never been to Odisha.
+
+**No distances or drive times are written here yet, deliberately.** Published sources disagree wildly (Mahendragiri came back anywhere from 51 km to 131 km depending on the reference point), so each one gets read off Google Maps directions *from the venue (OTDC Panthanivas)*, once, and written down — not taken from a search result. That's the one number a guest will plan a whole day around.
+
+Listed nearest-first is the intent; the order below is provisional until the real distances land.
+
+#### Mahendragiri
+```md
+Tagline: The second-highest peak of the Eastern Ghats
+
+A forested peak in Gajapati district, with ancient stone temples near the summit that local tradition ties to the Mahabharata. The drive up is the point as much as the top is — winding road, deep green, and views back across the hills. Go early; it cools and clouds over by afternoon.
+```
+
+#### Jiranga Buddhist Monastery
+*(this is what `https://maps.app.goo.gl/hzzkRp44RDZ3F3g78` resolves to)*
+```md
+Tagline: A Tibetan monastery in the Odisha hills
+
+A large Tibetan Buddhist monastery at Jeerango, at the centre of a settlement founded by Tibetan refugees. Gold roofs, prayer flags and painted halls, in the middle of Odishan farmland — an unexpected thing to find an hour inland, and quiet enough to sit in for a while.
+```
+
+#### Shree Jagannatha Temple, Puri
+*(this is what `https://maps.app.goo.gl/Xeemby5Lnh8aLfK29` resolves to)*
+```md
+Tagline: One of India's four holiest pilgrimage sites
+
+The 12th-century temple at the heart of Puri, and one of the four Char Dham pilgrimage sites. It is a working temple, not a monument: the town around it moves to its rhythm, and the beach is a few minutes' walk away. Note that entry to the temple itself is restricted to Hindus — the surrounding town and the outer precinct are open to everyone.
+```
+
+The last sentence is there on purpose. A guest flying in from abroad who drives three hours and is then turned away at the door has been failed by this page. Cut it if you want to, but cut it knowingly.
+
+#### Konark Sun Temple
+*(the link that couldn't be resolved — confirmed by you as the Sun Temple)*
+```md
+Tagline: A 13th-century temple built as a giant stone chariot
+
+A UNESCO World Heritage site, and the thing most people come to Odisha to see: a temple to the sun god Surya built as an enormous chariot, with twenty-four carved stone wheels along its base and seven horses drawing it. The wheels are working sundials. Take a guide — the carvings tell a story that isn't obvious without one.
+```
+
+Worth flagging: Konark is a long way up the coast, past Puri. Depending on what Maps says, this may be an overnight rather than a day trip from Gopalpur — if so the description should say so, and the card will sit last in the list.
+
+#### Udayagiri & Khandagiri Caves
+```md
+Tagline: Jain rock-cut caves, carved in the 2nd century BCE
+
+Two facing hills on the edge of Bhubaneswar, honeycombed with cells cut for Jain monks over two thousand years ago, and carved with friezes of processions, hunts and dancers. Udayagiri carries the Hathigumpha inscription, one of the most important records of early Indian history. Easy to combine with a flight out of Bhubaneswar.
+```
 
 ### where can you access this information?
 - the places to visit card inside the travel & stay section in the home screen when clicked will redirect you to a new page for places to visit
@@ -175,3 +225,6 @@ for people comming from outside i would like to add places to visit near the ven
 - and also there is a "View Schedule" button at the bottom of the today page that takes you to the schedule page but that seems redundant since the schedule page is already present in the bottom navigation bar right?
 - also we can update the Getting there card to make it look similar to what we have on the home screen
 - can we move "leave a message" to the top of the page below the countdown. use this UI element "pnpm dlx shadcn@latest add https://cult-ui.com/r/morph-surface.json"
+
+## Schedule updates
+- convert schedule into calendar events to directly add to a users calendar. 
