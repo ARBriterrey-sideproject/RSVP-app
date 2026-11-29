@@ -144,7 +144,7 @@
     "reply": {
       "title": "Your reply",
       "done": "You're all set — {party, plural, =1 {one guest} other {# guests}}, {going} of {total} events.",
-      "pending": "We haven't heard from you yet. Replies close on {deadline}.",
+      "pending": "We haven't heard from you yet.",
       "cta": "Reply now",
       "changeCta": "Change my reply"
     },
@@ -165,7 +165,6 @@
     "blurb": "{count, plural, =1 {One celebration, one shoreline. Come early, stay late, and let the tide keep time. Everything you need — timings, directions, dress code — lives in this app.} =2 {Two celebrations, one shoreline. Come early, stay late, and let the tide keep time. Everything you need — schedule, {hasShuttle, select, false {} other {pickups, }}dress codes — lives in this app.} =3 {Three celebrations, one shoreline. Come early, stay late, and let the tide keep time. Everything you need — schedule, {hasShuttle, select, false {} other {pickups, }}dress codes — lives in this app.} =4 {Four celebrations, one shoreline. Come early, stay late, and let the tide keep time. Everything you need — schedule, {hasShuttle, select, false {} other {pickups, }}dress codes — lives in this app.} =5 {Five celebrations, one shoreline. Come early, stay late, and let the tide keep time. Everything you need — schedule, {hasShuttle, select, false {} other {pickups, }}dress codes — lives in this app.} other {# celebrations, one shoreline. Come early, stay late, and let the tide keep time. Everything you need — schedule, {hasShuttle, select, false {} other {pickups, }}dress codes — lives in this app.}}",
     "daysHeading": "{days, plural, =1 {The day} =2 {The two days} =3 {The three days} =4 {The four days} =5 {The five days} other {The # days}}",
     "willYouBeWithUs": "Will you be with us?",
-    "replyBy": "Kindly reply by {date}",
     "ctaRsvp": "RSVP for your family",
     "replied": {
       "title": "You’ve already replied",
@@ -237,7 +236,7 @@
       "phoneHint": "The number we’ll call on — already filled in from the one you verified. Change it if someone else should be reached.",
       "addNames": "Add their names now",
       "namesLater": "I’ll add names later",
-      "footnote": "Party of {count}. You can change this until {date}.",
+      "footnote": "Party of {count}. You can change this any time.",
       "adults": {
         "title": "Adults joining you",
         "hint": "Names can come later",
@@ -279,7 +278,7 @@
       "headingAccepted": "See you in {place}",
       "headingDeclined": "We’ll miss you",
       "bodyAccepted": "Your reply is saved. We’ll nudge you the week before with {hasShuttle, select, false {dress codes} other {pickup times and dress codes}}.",
-      "bodyDeclined": "{partnerA} and {partnerB} will know. If anything changes, come back and say so — nothing is final until {date}.",
+      "bodyDeclined": "{partnerA} and {partnerB} will know. If anything changes, come back and say so.",
       "yourReply": "Your reply",
       "events": "Events",
       "notAttending": "Not attending",
@@ -292,7 +291,7 @@
       "comingBy": "Coming by",
       "changeReply": "Change my reply",
       "withdraw": "Withdraw my RSVP",
-      "withdrawConfirm": "You'll be marked as not attending. You can RSVP again any time before {date} if plans change.",
+      "withdrawConfirm": "You'll be marked as not attending. You can RSVP again any time if plans change.",
       "withdrawConfirmButton": "Confirm",
       "withdrawCancel": "Cancel",
       "withdrawing": "Withdrawing…"

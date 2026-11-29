@@ -10,7 +10,6 @@ import {
   eventDayNumber,
   eventsForTier,
   mapsUrl,
-  rsvpDeadlineLongLabel,
   weddingDateRangeLabel,
   type Tier,
   type WeddingConfig,
@@ -62,7 +61,6 @@ export async function InviteLanding({
   const t = await getTranslations("landing");
   const tCommon = await getTranslations("common");
   const tWedding = await getTranslations("wedding");
-  const tag = await localeTag();
 
   // Every event is at the one venue, OTDC Panthanivas, so a single card
   // covers the whole weekend. Read off `config.events` directly rather than
@@ -117,9 +115,6 @@ export async function InviteLanding({
       <section className="scroll-lift mx-auto w-full max-w-content px-[30px] pt-[34px] pb-[46px] text-center">
         <p className="font-serif text-[21px] font-light italic leading-[1.4] text-driftwood">
           {t("willYouBeWithUs")}
-        </p>
-        <p className="mt-2 font-sans text-[13px] leading-[1.6] text-driftwood-soft">
-          {t("replyBy", { date: rsvpDeadlineLongLabel(tag) })}
         </p>
 
         <div className="mt-5 flex flex-col gap-2.5">

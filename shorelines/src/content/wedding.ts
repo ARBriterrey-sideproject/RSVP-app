@@ -516,28 +516,6 @@ export const TRANSPORT_COPY: Record<
  * ---------------------------------------------------------------------- */
 
 /**
- * "You can change this until 1 March" in the mockup. Driven off the real
- * deadline so the two can never drift apart.
- */
-export function rsvpDeadlineLabel(locale = "en-IN"): string {
-  return new Intl.DateTimeFormat(locale, {
-    day: "numeric",
-    month: "long",
-    timeZone: WEDDING_DATES.timeZone,
-  }).format(startOfDay(WEDDING_DATES.rsvpDeadline));
-}
-
-/** "1 February 2027" — the landing spells the year out; step 1c doesn't. */
-export function rsvpDeadlineLongLabel(locale = "en-IN"): string {
-  return new Intl.DateTimeFormat(locale, {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-    timeZone: WEDDING_DATES.timeZone,
-  }).format(startOfDay(WEDDING_DATES.rsvpDeadline));
-}
-
-/**
  * "28–30 December 2026" for the hero. En dash, not a hyphen — it's a range.
  *
  * Assumes the celebration doesn't straddle a month or year boundary, which is

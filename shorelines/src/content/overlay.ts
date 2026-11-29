@@ -34,14 +34,34 @@ import type {
  */
 export function applyOverlay(
   config: WeddingConfig,
-  overlay: WeddingOverlay | null | undefined
+  overlay: WeddingOverlay | null | undefined,
+  { includeHidden = false }: { includeHidden?: boolean } = {}
 ): WeddingConfig {
   if (!overlay) return config;
 
-  const events = mergeEvents(config.events, overlay);
+  const merged = mergeEvents(config.events, overlay);
   const schedule = mergeSchedule(config.schedule, overlay);
 
+  /*
+   * Hidden events go *after* the time merge and before anything derives from
+   * the list, for the same reason the merge sits low: `eventsForTier`,
+   * `mealsForEvents`, the landing, Today and the RSVP picker all read
+   * `config.events`, so dropping it here hides the event everywhere at once
+   * — including the meals that only fell inside its window.
+   */
+  const hidden = includeHidden ? [] : hiddenEventIds(overlay);
+  const events = hidden.length
+    ? merged.filter((event) => !hidden.includes(event.id))
+    : merged;
+
   return { ...config, events, schedule };
+}
+
+/** Ids of the ceremonies hidden from guests. Absent means none. */
+export function hiddenEventIds(
+  overlay: WeddingOverlay | null | undefined
+): string[] {
+  return Array.isArray(overlay?.hiddenEventIds) ? overlay.hiddenEventIds : [];
 }
 
 /**

@@ -534,12 +534,34 @@ export const submitRsvp = onCall(
         : cleanString(payload.notes, MAX_NOTE_LEN, "notes");
 
     const ref = db.collection("rsvps").doc(uid);
+    const liveRef = db.collection("config").doc("live");
 
     // A transaction because tier immutability is a read-then-write decision:
     // without it, two concurrent submissions could both see "no existing doc"
     // and race to set different tiers.
     const result = await db.runTransaction(async (tx) => {
       const existing = await tx.get(ref);
+      const live = await tx.get(liveRef);
+
+      // A hidden ceremony isn't on the guest's screen, so the form can't send
+      // it — and `perEventAttendance` is replaced whole below. Without this, a
+      // guest editing their reply while the Mehendi is hidden would silently
+      // lose their yes, and un-hiding it wouldn't bring it back. The stored
+      // answer wins over anything claimed: the guest couldn't see the event.
+      const hiddenIds = live.get("hiddenEventIds");
+      const storedAttendance = (existing.get("perEventAttendance") ??
+        {}) as Record<string, unknown>;
+      const attendance: Record<string, boolean> = { ...claimedAttendance };
+      if (Array.isArray(hiddenIds)) {
+        for (const id of hiddenIds) {
+          if (typeof id !== "string") continue;
+          if (typeof storedAttendance[id] === "boolean") {
+            attendance[id] = storedAttendance[id] as boolean;
+          } else {
+            delete attendance[id];
+          }
+        }
+      }
 
       let tier: Tier;
       if (existing.exists) {
@@ -572,7 +594,7 @@ export const submitRsvp = onCall(
         language,
         party,
         partySize: party.length,
-        perEventAttendance: claimedAttendance,
+        perEventAttendance: attendance,
         travel,
         notes,
         // Unverified — typed by the guest, kept only for the couple to call.
@@ -610,7 +632,7 @@ export const submitRsvp = onCall(
         // forwarded, and everything in this document is effectively public.
         party: party.map(({ name, ageGroup }) => ({ name, ageGroup })),
         partySize: party.length,
-        perEventAttendance: claimedAttendance,
+        perEventAttendance: attendance,
         updatedAt: FieldValue.serverTimestamp(),
       });
 
@@ -1759,6 +1781,11 @@ export const submitSongRequest = onCall(
     );
 
     const overlaySnap = await db.collection("config").doc("live").get();
+    const hidden = overlaySnap.get("hiddenEventIds");
+    assert(
+      !(Array.isArray(hidden) && hidden.includes(eventId)),
+      "eventId is not a recognised event"
+    );
     const overrideStart = overlaySnap.get(`events.${eventId}.startsAt`) as
       | string
       | undefined;
@@ -1886,25 +1913,32 @@ export const updateWeddingLive = onCall(
     const rank = rankOf(request.auth?.token.role);
     assertSignedInStaff(rank);
 
-    const { events, schedule, emergencyContacts, songRequestsOverride } =
-      (request.data ?? {}) as {
-        events?: unknown;
-        schedule?: unknown;
-        emergencyContacts?: unknown;
-        songRequestsOverride?: unknown;
-      };
+    const {
+      events,
+      schedule,
+      emergencyContacts,
+      songRequestsOverride,
+      hiddenEventIds,
+    } = (request.data ?? {}) as {
+      events?: unknown;
+      schedule?: unknown;
+      emergencyContacts?: unknown;
+      songRequestsOverride?: unknown;
+      hiddenEventIds?: unknown;
+    };
 
     const touchesTimes = events !== undefined || schedule !== undefined;
     const touchesContacts = emergencyContacts !== undefined;
     const touchesSongOverride = songRequestsOverride !== undefined;
+    const touchesHidden = hiddenEventIds !== undefined;
     assert(
-      touchesTimes || touchesContacts || touchesSongOverride,
+      touchesTimes || touchesContacts || touchesSongOverride || touchesHidden,
       "Nothing to update."
     );
 
     // editSchedule = couple (2). Keep in sync with CAPABILITIES in
     // src/lib/auth/roles.ts.
-    if (touchesTimes && rank < RANK.couple) {
+    if ((touchesTimes || touchesHidden) && rank < RANK.couple) {
       throw new HttpsError(
         "permission-denied",
         "Only the couple can change the schedule."
@@ -2057,6 +2091,27 @@ export const updateWeddingLive = onCall(
       update.songRequestsOverride = songRequestsOverride;
     }
 
+    /*
+     * Which ceremonies guests are not shown — for an event the couple aren't
+     * sure will happen. Replaced whole on every save, like the contacts, so
+     * there is no merge-mask question to get wrong: `[]` un-hides everything.
+     * Hiding touches no reply; a guest's stored attendance for the event
+     * survives, and un-hiding brings it back exactly as it was.
+     */
+    if (touchesHidden) {
+      assert(Array.isArray(hiddenEventIds), "hiddenEventIds must be a list");
+      const ids = hiddenEventIds as unknown[];
+      assert(ids.length <= EVENT_IDS.length, "Too many hidden events");
+      for (const id of ids) {
+        assert(
+          typeof id === "string" &&
+            (EVENT_IDS as readonly string[]).includes(id),
+          "hiddenEventIds contains an unknown event"
+        );
+      }
+      update.hiddenEventIds = [...new Set(ids as string[])];
+    }
+
     await db.collection("config").doc("live").set(update, { merge: true });
 
     logger.info("wedding live config updated", {
@@ -2123,6 +2178,7 @@ export const getWeddingLive = onRequest(
         schedule: data.schedule,
         emergencyContacts: data.emergencyContacts,
         songRequestsOverride: data.songRequestsOverride,
+        hiddenEventIds: data.hiddenEventIds,
         updatedAt: data.updatedAt,
         updatedBy: data.updatedBy,
       });

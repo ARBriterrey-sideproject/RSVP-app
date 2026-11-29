@@ -196,7 +196,6 @@ export interface WeddingConfig {
   dates: {
     firstDay: string;
     lastDay: string;
-    rsvpDeadline: string;
     /** IANA zone. Every formatter in `wedding.ts` reads this, never a literal. */
     timeZone: string;
   };
@@ -270,6 +269,14 @@ export interface WeddingOverlay {
    * the dashboard, without a rebuild. Absent or `false` is the normal cutoff.
    */
   songRequestsOverride?: boolean;
+  /**
+   * Ceremonies the couple have hidden from guests — for one they aren't sure
+   * will happen. `applyOverlay` drops them below every derivation, so every
+   * guest screen loses them at once; the dashboard reads with `includeHidden`.
+   * Replies are untouched: a guest's attendance for a hidden event is kept,
+   * and un-hiding it restores the event exactly as it was.
+   */
+  hiddenEventIds?: string[];
   /** ISO 8601. Written server-side; shown in the dashboard as "last edited". */
   updatedAt?: string;
   /** The staff uid that last wrote this. Audit only, never rendered to guests. */

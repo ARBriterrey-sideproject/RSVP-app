@@ -34,6 +34,11 @@ export interface LiveConfigUpdate {
    * per-event — the couple flips it for the whole night, not row by row.
    */
   songRequestsOverride?: boolean;
+  /**
+   * Ceremonies hidden from guests. Replaced wholesale; `[]` shows them all.
+   * Couple rank, like the times.
+   */
+  hiddenEventIds?: string[];
 }
 
 /**
