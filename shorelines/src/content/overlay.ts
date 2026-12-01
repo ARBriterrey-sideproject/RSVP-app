@@ -34,14 +34,45 @@ import type {
  */
 export function applyOverlay(
   config: WeddingConfig,
-  overlay: WeddingOverlay | null | undefined
+  overlay: WeddingOverlay | null | undefined,
+  { includeHidden = false }: { includeHidden?: boolean } = {}
 ): WeddingConfig {
-  if (!overlay) return config;
+  if (!overlay) {
+    const hidden = includeHidden ? [] : hiddenEventIds(null, config);
+    return hidden.length
+      ? { ...config, events: config.events.filter((e) => !hidden.includes(e.id)) }
+      : config;
+  }
 
-  const events = mergeEvents(config.events, overlay);
+  const merged = mergeEvents(config.events, overlay);
   const schedule = mergeSchedule(config.schedule, overlay);
 
+  /*
+   * Hidden events go *after* the time merge and before anything derives from
+   * the list, for the same reason the merge sits low: `eventsForTier`,
+   * `mealsForEvents`, the landing, Today and the RSVP picker all read
+   * `config.events`, so dropping it here hides the event everywhere at once
+   * — including the meals that only fell inside its window.
+   */
+  const hidden = includeHidden ? [] : hiddenEventIds(overlay, config);
+  const events = hidden.length
+    ? merged.filter((event) => !hidden.includes(event.id))
+    : merged;
+
   return { ...config, events, schedule };
+}
+
+/**
+ * Ids of the ceremonies hidden from guests. The overlay's list, once one has
+ * been saved, replaces the compiled default whole — so saving an empty list
+ * from the dashboard un-hides an event the build ships hidden.
+ */
+export function hiddenEventIds(
+  overlay: WeddingOverlay | null | undefined,
+  config?: Pick<WeddingConfig, "hiddenEventIds">
+): string[] {
+  if (Array.isArray(overlay?.hiddenEventIds)) return overlay.hiddenEventIds;
+  return config?.hiddenEventIds ?? [];
 }
 
 /**

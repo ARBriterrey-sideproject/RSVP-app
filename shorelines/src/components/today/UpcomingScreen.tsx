@@ -27,7 +27,6 @@ import {
   eventsForTier,
   formatEventWhen,
   mapsUrl,
-  rsvpDeadlineLabel,
   rsvpHref,
   tierCode,
   type Tier,
@@ -184,7 +183,7 @@ export function UpcomingScreen({
                       going: attending.length,
                       total: eligible.length,
                     })
-                  : t("reply.pending", { deadline: rsvpDeadlineLabel(locale) })}
+                  : t("reply.pending")}
               </p>
               <Link
                 href={rsvpHref(effectiveTier)}

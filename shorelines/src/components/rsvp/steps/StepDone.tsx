@@ -7,7 +7,6 @@ import {
   DESTINATION,
   LOGISTICS,
   WEDDING_DATES,
-  rsvpDeadlineLabel,
 } from "@/content/wedding";
 import { dietaryCopy, override, transportCopy } from "@/i18n/weddingCopy";
 import { useLocaleTag } from "@/i18n/useLocaleTag";
@@ -108,7 +107,6 @@ export function StepDone({
           ? t("bodyDeclined", {
               partnerA: COUPLE.partnerA,
               partnerB: COUPLE.partnerB,
-              date: rsvpDeadlineLabel(tag),
             })
           : // The mockup opens with "A confirmation is on its way" — we never
             // ask for an email, so nothing is on its way. The rest is the
@@ -176,7 +174,7 @@ export function StepDone({
         (confirmingWithdraw ? (
           <div className="mt-3.5 flex flex-col items-center gap-2">
             <p className="font-sans text-xs text-driftwood-soft">
-              {t("withdrawConfirm", { date: rsvpDeadlineLabel(tag) })}
+              {t("withdrawConfirm")}
             </p>
             <div className="flex items-center gap-4">
               <button

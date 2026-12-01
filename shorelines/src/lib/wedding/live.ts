@@ -126,10 +126,21 @@ export async function getLiveWeddingConfig(
  * implementation detail everywhere except the screen that edits it.
  */
 export async function getLiveWeddingSnapshot(
-  options: ReadOptions = {}
+  options: ReadOptions & {
+    /**
+     * Keep events the couple has hidden from guests. The dashboard only: staff
+     * still need to see a hidden ceremony, its replies and its times while
+     * they decide whether it is happening.
+     */
+    includeHidden?: boolean;
+  } = {}
 ): Promise<{ config: WeddingConfig; overlay: WeddingOverlay | null }> {
-  const overlay = await getWeddingOverlay(options);
-  return { config: applyOverlay(getWeddingConfig(), overlay), overlay };
+  const { includeHidden, ...read } = options;
+  const overlay = await getWeddingOverlay(read);
+  return {
+    config: applyOverlay(getWeddingConfig(), overlay, { includeHidden }),
+    overlay,
+  };
 }
 
 /**
@@ -151,9 +162,19 @@ function decodeOverlay(raw: unknown): WeddingOverlay | null {
       typeof raw.songRequestsOverride === "boolean"
         ? raw.songRequestsOverride
         : undefined,
+    hiddenEventIds: asKnownEventIds(raw.hiddenEventIds),
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : undefined,
     updatedBy: typeof raw.updatedBy === "string" ? raw.updatedBy : undefined,
   };
+}
+
+/** Only ids that name a compiled event; anything else can't hide anything. */
+function asKnownEventIds(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const known = new Set<string>(getWeddingConfig().events.map((e) => e.id));
+  return value.filter(
+    (id): id is string => typeof id === "string" && known.has(id)
+  );
 }
 
 function asRecordOfRecords(

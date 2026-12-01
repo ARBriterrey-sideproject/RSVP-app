@@ -24,13 +24,21 @@ import { getFirebase } from "@/lib/firebase/client";
 import { uploadPhoto } from "@/lib/firebase/photos";
 import { eventsForTier, isTier, type Tier } from "@/content/wedding";
 import { eventCopy } from "@/i18n/weddingCopy";
-import type { WeddingEvent } from "@/content/schema";
+import type { WeddingConfig, WeddingEvent } from "@/content/schema";
 
 let signInStarted = false;
 
 type UploadState = { fraction: number } | "done" | "error" | null;
 
-export function PhotoUploadScreen({ tier }: { tier: Tier }) {
+// `config` is the live one, so an event hidden from the dashboard isn't
+// offered as an album here either.
+export function PhotoUploadScreen({
+  tier,
+  config,
+}: {
+  tier: Tier;
+  config: WeddingConfig;
+}) {
   const t = useTranslations("photos");
   const tWedding = useTranslations("wedding");
 
@@ -64,8 +72,8 @@ export function PhotoUploadScreen({ tier }: { tier: Tier }) {
   }, []);
 
   const eligible = useMemo(
-    () => eventsForTier(effectiveTier),
-    [effectiveTier]
+    () => eventsForTier(effectiveTier, config),
+    [effectiveTier, config]
   );
   const attending = useMemo(
     () =>

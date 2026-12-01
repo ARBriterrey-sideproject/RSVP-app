@@ -75,6 +75,12 @@ test.describe("RSVP golden path", () => {
     // is enough.
     await page.getByLabel("Arrival date").click();
     await page.getByRole("button", { name: /December 28th, 2026/ }).click();
+    // Let the arrival popover finish closing first. Both calendars open on
+    // December, so while its exit animation runs the 31st exists twice and
+    // the click below is a strict-mode violation.
+    await expect(
+      page.getByRole("button", { name: /December 28th, 2026/ })
+    ).toHaveCount(0);
     await page.getByLabel("Departure date").click();
     await page.getByRole("button", { name: /December 31st, 2026/ }).click();
     await page.getByRole("button", { name: /^Airplane\b/ }).click();

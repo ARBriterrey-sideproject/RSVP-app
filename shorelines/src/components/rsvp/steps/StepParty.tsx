@@ -2,8 +2,7 @@
 
 import { useState } from "react";
 import { useTranslations } from "next-intl";
-import { PARTY_SIZE_SOFT_CAP, rsvpDeadlineLabel } from "@/content/wedding";
-import { useLocaleTag } from "@/i18n/useLocaleTag";
+import { PARTY_SIZE_SOFT_CAP } from "@/content/wedding";
 import { makeMember, type PartyMember } from "../types";
 import {
   Card,
@@ -39,7 +38,6 @@ export function StepParty({
   onChange: (next: PartyMember[]) => void;
 }) {
   const t = useTranslations("rsvp.party");
-  const tag = useLocaleTag();
   const [showNames, setShowNames] = useState(false);
 
   const [primary, ...others] = party;
@@ -146,7 +144,7 @@ export function StepParty({
       <div className="mt-5 flex items-start gap-2.5 px-1 text-warmgold">
         <WaveRule />
         <p className="font-sans text-[12.5px] leading-[1.6] text-driftwood-faint">
-          {t("footnote", { count: party.length, date: rsvpDeadlineLabel(tag) })}
+          {t("footnote", { count: party.length })}
         </p>
       </div>
     </div>
