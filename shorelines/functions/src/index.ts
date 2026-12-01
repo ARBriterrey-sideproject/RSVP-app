@@ -32,6 +32,18 @@ const EVENT_IDS = [
   "reception",
 ] as const;
 
+/**
+ * Events hidden from guests until a `hiddenEventIds` saved to `config/live`
+ * replaces this list. Mirrors `hiddenEventIds` in src/content/wedding.config.ts
+ * — functions don't import the config, so change both together.
+ */
+const DEFAULT_HIDDEN_EVENT_IDS: readonly string[] = ["mehendi"];
+
+/** The overlay's saved list when there is one, else the compiled default. */
+function effectiveHiddenIds(saved: unknown): readonly unknown[] {
+  return Array.isArray(saved) ? saved : DEFAULT_HIDDEN_EVENT_IDS;
+}
+
 const DIETARY = ["vegetarian", "non_vegetarian"] as const;
 
 const TRANSPORT_MODES = ["airplane", "train", "self"] as const;
@@ -548,7 +560,7 @@ export const submitRsvp = onCall(
       // guest editing their reply while the Mehendi is hidden would silently
       // lose their yes, and un-hiding it wouldn't bring it back. The stored
       // answer wins over anything claimed: the guest couldn't see the event.
-      const hiddenIds = live.get("hiddenEventIds");
+      const hiddenIds = effectiveHiddenIds(live.get("hiddenEventIds"));
       const storedAttendance = (existing.get("perEventAttendance") ??
         {}) as Record<string, unknown>;
       const attendance: Record<string, boolean> = { ...claimedAttendance };
@@ -1781,9 +1793,9 @@ export const submitSongRequest = onCall(
     );
 
     const overlaySnap = await db.collection("config").doc("live").get();
-    const hidden = overlaySnap.get("hiddenEventIds");
+    const hidden = effectiveHiddenIds(overlaySnap.get("hiddenEventIds"));
     assert(
-      !(Array.isArray(hidden) && hidden.includes(eventId)),
+      !hidden.includes(eventId),
       "eventId is not a recognised event"
     );
     const overrideStart = overlaySnap.get(`events.${eventId}.startsAt`) as

@@ -142,35 +142,10 @@ html:not([lang="en-IN"]) [class*="tracking-"] {
 /* ---------------------------------------------------------------------------
  * Screen 1b — the invite landing.
  *
- * The opening is a timed sequence, not a scroll: a sand curtain holds the
- * monogram for ~2s, lifts, and the hero lines rise behind it on delays tuned
- * to land just after it clears. The delays below are the mockup's.
+ * The hero lines rise on a short stagger as the page opens (delays inline in
+ * InviteLanding). There used to be a sand curtain holding a monogram over it
+ * for ~2s; the couple dropped it so the invitation reads the moment it opens.
  * ------------------------------------------------------------------------- */
-
-/* The sand curtain sliding off the top. */
-@keyframes curtain-up {
-  0%,
-  62% {
-    transform: translate3d(0, 0, 0);
-  }
-  100% {
-    transform: translate3d(0, -100%, 0);
-  }
-}
-
-/* The monogram fading and lifting slightly before the curtain moves. */
-@keyframes mono-out {
-  0%,
-  40% {
-    opacity: 1;
-    transform: none;
-  }
-  70%,
-  100% {
-    opacity: 0;
-    transform: translate3d(0, -14px, 0);
-  }
-}
 
 @keyframes rise-in {
   from {
@@ -217,14 +192,6 @@ html:not([lang="en-IN"]) [class*="tracking-"] {
   }
 }
 
-@utility animate-curtain {
-  animation: curtain-up 3.2s cubic-bezier(0.76, 0, 0.24, 1) forwards;
-}
-
-@utility animate-mono-out {
-  animation: mono-out 3.2s ease forwards;
-}
-
 /* Delay is set per-line inline — the stagger is the whole effect. */
 @utility animate-rise {
   animation: rise-in 1.1s ease both;
@@ -242,6 +209,27 @@ html:not([lang="en-IN"]) [class*="tracking-"] {
 @utility animate-sway-b {
   transform-origin: 50% 0;
   animation: sway-b 11s ease-in-out infinite;
+}
+
+/*
+ * The dress-code swatch on each day card: soft blobs of the palette drifting
+ * across a gradient of the same colours, like light moving over fabric.
+ * Long and alternating so it reads as ambient, never as a loading state.
+ */
+@keyframes swatch-drift {
+  0% {
+    transform: translate3d(-30%, 0, 0) scale(0.9);
+  }
+  50% {
+    transform: translate3d(20%, -12%, 0) scale(1.2);
+  }
+  100% {
+    transform: translate3d(70%, 10%, 0) scale(1);
+  }
+}
+
+@utility animate-swatch {
+  animation: swatch-drift 10s ease-in-out infinite alternate;
 }
 
 /*
@@ -310,12 +298,12 @@ html:not([lang="en-IN"]) [class*="tracking-"] {
  * identity leans on gentle movement, so it has to degrade, not just stop.
  *
  * The landing's entrances are listed here too — a guest who asked for less
- * motion should get the finished page, not a curtain and five staggered rises.
+ * motion should get the finished page, not staggered rises and drifting swatches.
  */
 @media (prefers-reduced-motion: reduce) {
   .animate-tide,
   .animate-fade-in,
-  .animate-mono-out,
+  .animate-swatch,
   .animate-glow,
   .animate-sway,
   .animate-sway-b,
@@ -324,14 +312,5 @@ html:not([lang="en-IN"]) [class*="tracking-"] {
   .scroll-lift,
   .scroll-grow {
     animation: none;
-  }
-
-  /*
-   * The curtain is the one thing that can't simply stop: it covers the page
-   * and only the animation moves it off. Removing it is the honest no-motion
-   * equivalent of it having already lifted.
-   */
-  .animate-curtain {
-    display: none;
   }
 }

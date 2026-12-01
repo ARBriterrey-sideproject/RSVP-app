@@ -2,21 +2,27 @@ import Image from "next/image";
 import Link from "next/link";
 import { getLocale, getTranslations } from "next-intl/server";
 import {
-  ACCENT_FILL,
   COUPLE,
   DESTINATION,
   LOGISTICS,
-  WEDDING_DATES,
-  eventDayNumber,
+  dayKey,
   eventsForTier,
+  formatDayHeading,
+  formatEventTime,
   mapsUrl,
   weddingDateRangeLabel,
   type Tier,
   type WeddingConfig,
   type WeddingEvent,
+  type DressColour,
 } from "@/content/wedding";
 import { DEFAULT_LOCALE, LOCALE_TAGS, isLocale } from "@/i18n/locales";
-import { eventCopy, logisticsCopy, override } from "@/i18n/weddingCopy";
+import {
+  colourName,
+  eventCopy,
+  logisticsCopy,
+  override,
+} from "@/i18n/weddingCopy";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { InviteCta } from "@/components/invite/InviteCta";
 import { Palm, SingleWave } from "@/components/motifs";
@@ -29,16 +35,22 @@ import { ScallopEdge } from "@/components/rsvp/ui";
  * page rather than a pane inside a fixed frame. Everything below the hero
  * surfaces on scroll via the `scroll-*` utilities in globals.css.
  *
+ * Most guests glance at this page rather than read it, so the days come
+ * straight after the hero — grouped by date, each with its time and dress
+ * code at a size that reads at arm's length — and the prose follows them.
+ * The venue is named once, in Travel & stay: every event is at the same
+ * property, and repeating it on six cards only pushed the times out of view.
+ *
  * There is no `"use client"` here on purpose. Every animation on this screen —
- * the curtain, the staggered rises, the scroll reveals — is CSS, so the page
- * itself ships as static HTML. There are exactly two client islands, and both
- * are deliberate: `LanguageSwitcher` in the hero, because a guest who reads
- * only Odia has to be able to switch before reading anything and no CSS-only
- * control can do that; and `InviteCta` at the foot, because whether this guest
- * has already replied is a question only a signed-in session can answer, and
- * the couple were shown "RSVP for your family" on a link they had already
- * replied to. Keep the count at two — putting state on the page itself, rather
- * than in a leaf, would undo the arrangement for both of them.
+ * the staggered rises, the scroll reveals, the dress swatches — is CSS, so the
+ * page itself ships as static HTML. There are exactly two client islands, and
+ * both are deliberate: `LanguageSwitcher` in the hero, because a guest who
+ * reads only Odia has to be able to switch before reading anything and no
+ * CSS-only control can do that; and `InviteCta` at the foot, because whether
+ * this guest has already replied is a question only a signed-in session can
+ * answer, and the couple were shown "RSVP for your family" on a link they had
+ * already replied to. Keep the count at two — putting state on the page
+ * itself, rather than in a leaf, would undo the arrangement for both of them.
  *
  * It is tier-aware where the mockup isn't. The mockup always lists every day
  * because it has one imagined guest; a reception-only guest shown all five
@@ -58,9 +70,11 @@ export async function InviteLanding({
   config: WeddingConfig;
 }) {
   const events = eventsForTier(tier, config);
+  const days = groupByDay(events, config);
   const t = await getTranslations("landing");
   const tCommon = await getTranslations("common");
   const tWedding = await getTranslations("wedding");
+  const tag = await localeTag();
 
   // Every event is at the one venue, OTDC Panthanivas, so a single card
   // covers the whole weekend. Read off `config.events` directly rather than
@@ -73,37 +87,45 @@ export async function InviteLanding({
 
   return (
     <main className="relative w-full overflow-x-hidden bg-sand">
-      <Curtain />
       <Hero />
 
-      <section className="scroll-reveal mx-auto w-full max-w-content px-[34px] pt-[34px] pb-2.5 text-center">
+      <section className="mx-auto w-full max-w-content px-6 pt-8">
+        <h2 className="mb-5 text-center font-sans text-xs font-medium uppercase tracking-[0.28em] text-driftwood-soft">
+          {t("daysHeading", { days: days.length })}
+        </h2>
+
+        <div className="flex flex-col gap-6">
+          {days.map((day) => (
+            <section key={day.key} className="scroll-reveal">
+              <h3 className="mb-2.5 px-1 font-sans text-[13px] font-medium uppercase tracking-[0.14em] text-deeptide">
+                {formatDayHeading(day.events[0].startsAt, tag)}
+              </h3>
+              <ul className="flex flex-col gap-2.5">
+                {day.events.map((event) => (
+                  <li key={event.id}>
+                    <DayCard event={event} tag={tag} />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
+      </section>
+
+      <div className="scroll-grow px-0 pt-[30px] pb-1.5">
+        <DoubleWave />
+      </div>
+
+      <section className="scroll-reveal mx-auto w-full max-w-content px-[34px] pt-5 pb-2.5 text-center">
         <p className="text-pretty font-serif text-2xl font-light leading-[1.35] text-driftwood">
-          {t("lede", { days: dayCount(events) })}
+          {t("lede", { days: days.length })}
         </p>
-        <p className="mt-3.5 text-pretty font-sans text-[14.5px] leading-[1.75] text-driftwood-soft">
+        <p className="mt-3.5 text-pretty font-sans text-[15px] leading-[1.75] text-driftwood-soft">
           {t("blurb", {
             count: events.length,
             hasShuttle: String(LOGISTICS.shuttle.available),
           })}
         </p>
-      </section>
-
-      <div className="scroll-grow px-0 pt-[26px] pb-1.5">
-        <DoubleWave />
-      </div>
-
-      <section className="mx-auto w-full max-w-content px-6 pt-1.5">
-        <h2 className="mb-4 text-center font-sans text-[9.5px] font-medium uppercase tracking-[0.3em] text-driftwood-faint">
-          {t("daysHeading", { days: dayCount(events) })}
-        </h2>
-
-        <ul className="flex flex-col gap-2.5">
-          {events.map((event) => (
-            <li key={event.id}>
-              <DayCard event={event} />
-            </li>
-          ))}
-        </ul>
       </section>
 
       <TravelAndStay
@@ -153,76 +175,36 @@ async function localeTag(): Promise<string> {
 }
 
 /**
- * Distinct calendar days the guest is invited across, in the wedding's zone.
+ * The guest's events, bucketed by calendar day in the wedding's zone.
  *
- * Counted rather than hardcoded: the schedule has already moved once — five
- * events over four days became five over three — and prose that says "four
- * days" while the list below shows three is the kind of error nobody notices
- * until a guest does.
+ * Grouped rather than hardcoded: the schedule has already moved once — five
+ * events over four days became five over three — and a heading that says
+ * "three days" over a list showing two is the kind of error nobody notices
+ * until a guest does. `events` arrives sorted, so insertion order is
+ * chronological and each group's first event dates the heading.
  */
-function dayCount(events: WeddingEvent[]): number {
-  const days = new Set(
-    events.map((event) =>
-      new Intl.DateTimeFormat("en-CA", {
-        dateStyle: "short",
-        timeZone: WEDDING_DATES.timeZone,
-      }).format(new Date(event.startsAt))
-    )
-  );
-  return days.size;
-}
-
-/**
- * The sand panel that holds the monogram, then lifts.
- *
- * Plays on every load, by request. An earlier version showed it once per
- * session and skipped it thereafter — that turned out to be the wrong trade
- * twice over. It made the invite feel different on the second open, and
- * because the hero's rise delays (3s+) are tuned to the curtain clearing, a
- * skipped curtain left three seconds of empty gradient where the names should
- * be. Keeping the two in lockstep is what makes the opening read as one move.
- *
- * `pointer-events-none` matters: the curtain sits over the whole page for
- * ~2 seconds, and a guest who taps in that window should reach the page under
- * it, not the panel.
- */
-async function Curtain() {
-  const t = await getTranslations("wedding");
-  const shortLabel = t.has("destination.shortLabel")
-    ? t("destination.shortLabel")
-    : DESTINATION.shortLabel;
-
-  return (
-    <div
-      aria-hidden
-      className="animate-curtain pointer-events-none fixed inset-0 z-20 flex items-center justify-center overflow-hidden bg-sunbleach"
-    >
-      <div className="absolute inset-0 bg-[radial-gradient(60%_50%_at_50%_40%,rgba(255,255,255,0.7),transparent_70%)]" />
-
-      <div className="animate-mono-out text-center">
-        <SingleWave className="mx-auto mb-3.5 w-[120px] text-warmgold" />
-        <div className="font-display text-[40px] leading-[1.1] text-deeptide">
-          {COUPLE.partnerA.charAt(0)}{" "}
-          <span className="text-warmgold">&amp;</span>{" "}
-          {COUPLE.partnerB.charAt(0)}
-        </div>
-        <div className="mt-3.5 font-sans text-[9px] font-medium uppercase tracking-[0.4em] text-[#8c6b3a]">
-          {shortLabel}
-        </div>
-      </div>
-
-      <ScallopEdge className="text-sunbleach" />
-    </div>
-  );
+function groupByDay(
+  events: WeddingEvent[],
+  config: WeddingConfig
+): { key: string; events: WeddingEvent[] }[] {
+  const groups = new Map<string, WeddingEvent[]>();
+  for (const event of events) {
+    const key = dayKey(event.startsAt, config);
+    const group = groups.get(key);
+    if (group) group.push(event);
+    else groups.set(key, [event]);
+  }
+  return [...groups].map(([key, list]) => ({ key, events: list }));
 }
 
 /**
  * The 600px opening panel: teal at the top falling to a peach horizon, two
  * palms leaning in from the edges, the names, and a scroll hint.
  *
- * The text delays start at 3s so the lines arrive as the curtain clears. The
- * two are a single choreographed move — change one delay and the other has to
- * follow, or the names rise onto a panel that hasn't lifted yet.
+ * There used to be a sand curtain over this, holding a monogram for ~2s, with
+ * these delays tuned to land as it cleared (3s–4.4s). The couple dropped the
+ * curtain so the page reads the moment it opens; the stagger is kept, just
+ * started from the top.
  */
 async function Hero() {
   const t = await getTranslations("landing");
@@ -237,9 +219,8 @@ async function Hero() {
     <div className="relative h-[600px] overflow-hidden bg-[linear-gradient(170deg,var(--color-deeptide)_0%,var(--color-shallows-bright)_40%,var(--color-shallows)_72%,var(--color-horizon)_100%)]">
       <div className="animate-glow absolute inset-0 bg-[radial-gradient(38%_26%_at_70%_70%,rgba(255,236,200,0.85),transparent_70%)]" />
 
-      {/* Above the curtain (z-20) rather than under it: the switcher is the one
-          control that must be reachable before the guest has read anything,
-          and the curtain covers the page for the first ~2 seconds. */}
+      {/* The one control that must be reachable before the guest has read
+          anything, so it sits above the palms and the glow. */}
       <LanguageSwitcher
         tone="ocean"
         className="absolute right-3 top-3 z-30 justify-end"
@@ -254,33 +235,33 @@ async function Hero() {
       <div className="absolute inset-x-0 top-[150px] px-[34px] text-center">
         <p
           className="animate-rise font-sans text-[9.5px] font-medium uppercase tracking-[0.42em] text-[rgba(251,246,238,0.8)]"
-          style={{ animationDelay: "3s" }}
+          style={{ animationDelay: "0.1s" }}
         >
           {t("saveTheDate")}
         </p>
 
         <p
           className="animate-rise mt-5 font-display text-[70px] leading-[0.9] text-[#fff9f0] [text-shadow:0_3px_26px_rgba(15,62,64,0.35)]"
-          style={{ animationDelay: "3.15s" }}
+          style={{ animationDelay: "0.25s" }}
         >
           {COUPLE.partnerA}
         </p>
         <p
           className="animate-rise my-2 font-serif text-xl font-light italic leading-none text-[#f6d9a8]"
-          style={{ animationDelay: "3.5s" }}
+          style={{ animationDelay: "0.6s" }}
         >
           {tCommon("and")}
         </p>
         <p
           className="animate-rise font-display text-[70px] leading-[0.9] text-[#fff9f0] [text-shadow:0_3px_26px_rgba(15,62,64,0.35)]"
-          style={{ animationDelay: "3.4s" }}
+          style={{ animationDelay: "0.5s" }}
         >
           {COUPLE.partnerB}
         </p>
 
         <div
           className="animate-rise mt-[26px] flex items-center justify-center gap-3"
-          style={{ animationDelay: "3.9s" }}
+          style={{ animationDelay: "1s" }}
         >
           <span className="h-px w-[34px] bg-[rgba(251,246,238,0.5)]" />
           <span className="font-sans text-[12.5px] uppercase leading-[1.6] tracking-[0.2em] text-[#fff9f0]">
@@ -291,7 +272,7 @@ async function Hero() {
 
         <p
           className="animate-rise mt-2 font-serif text-[15px] font-light leading-[1.5] tracking-[0.06em] text-[rgba(255,249,240,0.9)]"
-          style={{ animationDelay: "4.05s" }}
+          style={{ animationDelay: "1.15s" }}
         >
           {label}
         </p>
@@ -299,7 +280,7 @@ async function Hero() {
 
       <div
         className="animate-rise absolute inset-x-0 bottom-[38px] flex flex-col items-center gap-2"
-        style={{ animationDelay: "4.4s" }}
+        style={{ animationDelay: "1.5s" }}
       >
         <span className="font-sans text-[10px] uppercase tracking-[0.3em] text-[rgba(251,246,238,0.75)]">
           {t("scroll")}
@@ -312,29 +293,144 @@ async function Hero() {
   );
 }
 
-async function DayCard({ event }: { event: WeddingEvent }) {
+/**
+ * One event, at a size meant to be read at a glance: the name, when it runs,
+ * a highlighted time if the config gives the event one (none does at the
+ * moment — the muhurat was withdrawn), and the dress code with its colours.
+ *
+ * No venue (it's the same property for all six — see the file comment) and no
+ * daypart ("Evening" next to "7:00 pm – 9:00 pm" says nothing the time
+ * doesn't). The day itself is the group heading above, so the card no longer
+ * carries a date badge either.
+ */
+async function DayCard({ event, tag }: { event: WeddingEvent; tag: string }) {
   const t = await getTranslations("wedding");
+  const tl = await getTranslations("landing");
   const copy = eventCopy(t, event);
-  const tag = await localeTag();
+  const palette = event.dressPalette ?? [];
+
+  const dressRow = (
+    <>
+      <DressSwatch palette={palette} accent={event.accent} />
+      <p className="min-w-0 flex-1 font-sans text-sm leading-snug text-driftwood-soft">
+        {copy.dressCode}
+      </p>
+    </>
+  );
 
   return (
-    <div className="scroll-reveal flex items-center gap-3.5 rounded-card bg-card px-4 py-3.5">
-      <span
-        className={`grid size-[34px] flex-none place-items-center rounded-full font-sans text-xs font-medium text-foam ${
-          ACCENT_FILL[event.accent]
-        }`}
-      >
-        {eventDayNumber(event.startsAt, tag)}
-      </span>
-      <span className="flex-1">
-        <span className="block font-display text-[26px] leading-none text-driftwood">
-          {copy.name}
-        </span>
-        <span className="mt-1 block font-sans text-xs leading-[1.4] text-driftwood-soft">
-          {copy.daypart} · {copy.venueShort} · {copy.dressCode}
-        </span>
-      </span>
+    <div className="rounded-card bg-card px-4 py-4">
+      <p className="font-display text-[28px] leading-none text-driftwood">
+        {copy.name}
+      </p>
+      <p className="mt-2 font-sans text-[15px] font-medium leading-snug tabular-nums text-driftwood">
+        {formatEventTime(event.startsAt, tag)} –{" "}
+        {formatEventTime(event.endsAt, tag)}
+      </p>
+      {event.highlight && copy.highlightLabel && (
+        <p className="mt-0.5 font-sans text-sm leading-snug tabular-nums text-deeptide">
+          {copy.highlightLabel} · {formatEventTime(event.highlight.at, tag)}
+        </p>
+      )}
+      {palette.length === 0 ? (
+        <div className="mt-3 flex items-center gap-3">{dressRow}</div>
+      ) : (
+        // Native <details>: the colours open with no client JS, so the landing
+        // keeps its two islands. The whole dress row is the tap target.
+        <details className="group mt-3">
+          <summary className="flex cursor-pointer list-none items-center gap-3 [&::-webkit-details-marker]:hidden">
+            {dressRow}
+            <span className="flex flex-none items-center gap-1 font-sans text-xs font-medium text-deeptide">
+              <span className="group-open:hidden">{tl("seeColours")}</span>
+              <span className="hidden group-open:inline">
+                {tl("hideColours")}
+              </span>
+              <svg
+                aria-hidden
+                viewBox="0 0 12 12"
+                className="size-3 transition-transform group-open:rotate-180"
+              >
+                <path
+                  d="M2.5 4.5 6 8l3.5-3.5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </span>
+          </summary>
+          <ul className="animate-fade-in mt-3 grid grid-cols-2 gap-x-3 gap-y-2 border-t border-hairline/50 pt-3">
+            {palette.map((c) => (
+              <li key={c.hex} className="flex items-center gap-2">
+                <span
+                  aria-hidden
+                  className="size-5 flex-none rounded-full shadow-[inset_0_0_0_1px_rgba(51,48,43,0.12)]"
+                  style={{ background: c.hex }}
+                />
+                <span className="font-sans text-sm leading-snug text-driftwood">
+                  {colourName(t, c.name)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </div>
+  );
+}
+
+/**
+ * The dress code as colour: a pill whose colours slowly drift into one
+ * another, like light moving over fabric.
+ *
+ * Pure CSS, so it costs the page no client JS: a static gradient of the whole
+ * palette underneath, and three soft blobs on top — each one palette colour —
+ * wandering on the `animate-swatch` keyframes at different offsets. With
+ * reduced motion the blobs hold still and the gradient alone carries it.
+ *
+ * Decorative (`aria-hidden`): the dress code text beside it says the same
+ * thing in words. An event with no `dressPalette` falls back to its accent.
+ */
+function DressSwatch({
+  palette,
+  accent,
+}: {
+  palette: DressColour[];
+  accent: WeddingEvent["accent"];
+}) {
+  const colours =
+    palette.length > 0 ? palette.map((c) => c.hex) : [`var(--color-${accent})`];
+  const base =
+    colours.length > 1
+      ? `linear-gradient(110deg, ${colours.join(", ")})`
+      : colours[0];
+  // Three blobs, spread across the palette so a five-colour code doesn't
+  // just animate its first three.
+  const blobs = [0, 1, 2].map(
+    (i) => colours[Math.round((i * (colours.length - 1)) / 2)]
+  );
+
+  return (
+    <span
+      aria-hidden
+      className="relative h-7 w-[72px] flex-none overflow-hidden rounded-full shadow-[inset_0_0_0_1px_rgba(51,48,43,0.08)]"
+      style={{ background: base }}
+    >
+      {blobs.map((colour, i) => (
+        <span
+          key={i}
+          className="animate-swatch absolute -top-1 size-9 rounded-full blur-[5px]"
+          style={{
+            left: `${i * 32 - 8}%`,
+            background: `radial-gradient(circle, ${colour} 0%, transparent 70%)`,
+            animationDelay: `${i * -3.2}s`,
+            animationDuration: `${9 + i * 2}s`,
+          }}
+        />
+      ))}
+    </span>
   );
 }
 
@@ -376,7 +472,7 @@ async function TravelAndStay({
 
   return (
     <section id="travel" className="scroll-reveal scroll-mt-6 mx-auto w-full max-w-content px-6 pt-9">
-      <h2 className="mb-4 text-center font-sans text-[9.5px] font-medium uppercase tracking-[0.3em] text-driftwood-faint">
+      <h2 className="mb-4 text-center font-sans text-xs font-medium uppercase tracking-[0.28em] text-driftwood-soft">
         {t("travelHeading")}
       </h2>
 
@@ -421,7 +517,7 @@ async function TravelAndStay({
         )}
       </div>
 
-      <p className="mt-3.5 text-center font-sans text-[11.5px] leading-[1.6] text-driftwood-faint">
+      <p className="mt-3.5 text-center font-sans text-[13px] leading-[1.6] text-driftwood-soft">
         {t("travelNote")}
       </p>
     </section>
@@ -440,7 +536,7 @@ function LogisticsRow({
       <p className="font-sans text-[14.5px] font-medium leading-tight text-driftwood">
         {title}
       </p>
-      <p className="mt-1 font-sans text-xs leading-[1.5] text-driftwood-soft">
+      <p className="mt-1 font-sans text-sm leading-[1.5] text-driftwood-soft">
         {description}
       </p>
     </div>
@@ -454,9 +550,10 @@ function LogisticsRow({
  *
  * It used to carry Gopalpur Resort's listing photo, and later sat alongside a
  * second card for the ceremony venue. The couple then moved every event to
- * OTDC Panthanivas, so there is one card. The venue is also on every `DayCard`
- * above (`daypart · venueShort · dressCode`), so the bare name is enough here
- * and needs no new string in four catalogues.
+ * OTDC Panthanivas, so there is one card — and this is now the only place on
+ * the landing the venue is named. The day cards above dropped it: the same
+ * property six times over only pushed the times out of view. The bare name is
+ * enough here and needs no new string in four catalogues.
  */
 function LocationCard({
   href,
@@ -477,7 +574,7 @@ function LocationCard({
       <p className="font-sans text-[14.5px] font-medium leading-tight text-driftwood">
         {name}
       </p>
-      <span className="flex-none font-sans text-xs font-medium text-deeptide underline underline-offset-2 group-hover:no-underline">
+      <span className="flex-none font-sans text-[13px] font-medium text-deeptide underline underline-offset-2 group-hover:no-underline">
         {directionsLabel}
       </span>
     </a>

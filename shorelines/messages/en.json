@@ -159,6 +159,8 @@
     "signOff": "we can't wait to have you there"
   },
   "landing": {
+    "seeColours": "See colours",
+    "hideColours": "Hide colours",
     "saveTheDate": "Save the date",
     "scroll": "Scroll",
     "lede": "{days, plural, =1 {One evening barefoot on the same stretch of sand.} =2 {Two days barefoot on the same stretch of sand.} =3 {Three days barefoot on the same stretch of sand.} =4 {Four days barefoot on the same stretch of sand.} =5 {Five days barefoot on the same stretch of sand.} other {# days barefoot on the same stretch of sand.}}",

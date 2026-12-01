@@ -132,6 +132,14 @@ export const weddingConfig: WeddingConfig = {
    *
    * Dress codes are still PLACEHOLDERS (acceptable as written, per the couple).
    *
+   * `dressPalette` drives the landing's swatch. Engagement, Haldi, Sangeet,
+   * Wedding and Reception are CONFIRMED: colours sampled from the couple's own
+   * reference boards (the Engagement's are the hex values printed on theirs).
+   * The Mehendi's is still a PLACEHOLDER, as they sent no board for it. The
+   * colour names are ours, read off the boards; the hi/kn/or renderings live
+   * in the catalogues under `wedding.colours` (the Mehendi's are left out,
+   * like every other placeholder).
+   *
    * Tier visibility is the real logic here:
    *   full            → all six ceremonies
    *   wedding_only    → the wedding
@@ -152,7 +160,14 @@ export const weddingConfig: WeddingConfig = {
       mapsQuery: OTDC_PANTHANIVAS,
       mapsCid: OTDC_PANTHANIVAS_CID,
       // PLACEHOLDER, like every other dress code here.
-      dressCode: "Soft pastels",
+      dressCode: "Champagne & bronze",
+      dressPalette: [
+        { hex: "#f9f0d6", name: "Champagne" },
+        { hex: "#d4a569", name: "Gilded gold" },
+        { hex: "#9a5b2e", name: "Caramel" },
+        { hex: "#946e4b", name: "Bronze" },
+        { hex: "#523828", name: "Espresso" },
+      ],
       daypart: "Sunset",
       tiers: ["full"],
       accent: "clay",
@@ -167,6 +182,12 @@ export const weddingConfig: WeddingConfig = {
       mapsQuery: OTDC_PANTHANIVAS,
       mapsCid: OTDC_PANTHANIVAS_CID,
       dressCode: "Wear yellow · barefoot",
+      dressPalette: [
+        { hex: "#f2b632", name: "Marigold" },
+        { hex: "#e0a21b", name: "Turmeric" },
+        { hex: "#f7e27a", name: "Lemon" },
+        { hex: "#fbf1d6", name: "Cream" },
+      ],
       daypart: "Morning",
       tiers: ["full"],
       accent: "warmgold",
@@ -181,6 +202,12 @@ export const weddingConfig: WeddingConfig = {
       mapsQuery: OTDC_PANTHANIVAS,
       mapsCid: OTDC_PANTHANIVAS_CID,
       dressCode: "Linen & green",
+      dressPalette: [
+        { hex: "#f1eadb", name: "Linen" },
+        { hex: "#a9bf9a", name: "Sage" },
+        { hex: "#6f9a5b", name: "Leaf green" },
+        { hex: "#3f6b45", name: "Forest green" },
+      ],
       daypart: "Afternoon",
       tiers: ["full"],
       accent: "palm",
@@ -194,7 +221,14 @@ export const weddingConfig: WeddingConfig = {
       venueShort: "OTDC Panthanivas",
       mapsQuery: OTDC_PANTHANIVAS,
       mapsCid: OTDC_PANTHANIVAS_CID,
-      dressCode: "Dance-ready",
+      dressCode: "Wine, blues & blush",
+      dressPalette: [
+        { hex: "#7b2335", name: "Wine" },
+        { hex: "#a9bfd0", name: "Dusty blue" },
+        { hex: "#e8b4b8", name: "Powder pink" },
+        { hex: "#2c3a63", name: "Navy" },
+        { hex: "#d8cfc4", name: "Greige" },
+      ],
       daypart: "Evening",
       tiers: ["full"],
       accent: "coral",
@@ -208,11 +242,22 @@ export const weddingConfig: WeddingConfig = {
       venueShort: "OTDC Panthanivas",
       mapsQuery: OTDC_PANTHANIVAS,
       mapsCid: OTDC_PANTHANIVAS_CID,
-      dressCode: "Formal ivory",
+      dressCode: "Soft pastels",
+      dressPalette: [
+        { hex: "#f2c4b0", name: "Peach" },
+        { hex: "#a9d3e0", name: "Powder blue" },
+        { hex: "#f0a8c8", name: "Blush pink" },
+        { hex: "#f2dc8a", name: "Butter yellow" },
+        { hex: "#c8b4e3", name: "Lavender" },
+        { hex: "#f3ece0", name: "Ivory" },
+      ],
       daypart: "Morning",
       tiers: ["full", "wedding_only"],
       accent: "deeptide",
-      highlight: { label: "Muhurat", at: "2026-12-30T11:28:00+05:30" },
+      // No `highlight`: the 11:28 am muhurat used to be shown on the landing
+      // and /schedule, and was withdrawn because the couple can't guarantee
+      // it. Restoring it is this one line:
+      //   highlight: { label: "Muhurat", at: "2026-12-30T11:28:00+05:30" },
     },
     {
       id: "reception",
@@ -223,7 +268,15 @@ export const weddingConfig: WeddingConfig = {
       venueShort: "OTDC Panthanivas",
       mapsQuery: OTDC_PANTHANIVAS,
       mapsCid: OTDC_PANTHANIVAS_CID,
-      dressCode: "Formal",
+      dressCode: "Jewel tones",
+      dressPalette: [
+        { hex: "#1f5e46", name: "Emerald" },
+        { hex: "#6e1f33", name: "Wine" },
+        { hex: "#2a4d9b", name: "Royal blue" },
+        { hex: "#c0562a", name: "Rust" },
+        { hex: "#c99a2e", name: "Mustard" },
+        { hex: "#c8336f", name: "Magenta" },
+      ],
       daypart: "Evening",
       tiers: ["full", "reception_only"],
       accent: "clay",
@@ -256,4 +309,13 @@ export const weddingConfig: WeddingConfig = {
    * inline validation feedback.
    */
   party: { softCap: 15 },
+
+  /**
+   * Ceremonies hidden from guests by default. The couple aren't sure the
+   * Mehendi will happen, so it ships hidden. A `hiddenEventIds` saved from the
+   * dashboard's Schedule panel replaces this list whole, so un-hiding it there
+   * brings it back without a redeploy. Mirrored as DEFAULT_HIDDEN_EVENT_IDS in
+   * functions/src/index.ts; change both together.
+   */
+  hiddenEventIds: ["mehendi"],
 };

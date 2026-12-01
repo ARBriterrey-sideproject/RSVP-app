@@ -37,7 +37,12 @@ export function applyOverlay(
   overlay: WeddingOverlay | null | undefined,
   { includeHidden = false }: { includeHidden?: boolean } = {}
 ): WeddingConfig {
-  if (!overlay) return config;
+  if (!overlay) {
+    const hidden = includeHidden ? [] : hiddenEventIds(null, config);
+    return hidden.length
+      ? { ...config, events: config.events.filter((e) => !hidden.includes(e.id)) }
+      : config;
+  }
 
   const merged = mergeEvents(config.events, overlay);
   const schedule = mergeSchedule(config.schedule, overlay);
@@ -49,7 +54,7 @@ export function applyOverlay(
    * `config.events`, so dropping it here hides the event everywhere at once
    * — including the meals that only fell inside its window.
    */
-  const hidden = includeHidden ? [] : hiddenEventIds(overlay);
+  const hidden = includeHidden ? [] : hiddenEventIds(overlay, config);
   const events = hidden.length
     ? merged.filter((event) => !hidden.includes(event.id))
     : merged;
@@ -57,11 +62,17 @@ export function applyOverlay(
   return { ...config, events, schedule };
 }
 
-/** Ids of the ceremonies hidden from guests. Absent means none. */
+/**
+ * Ids of the ceremonies hidden from guests. The overlay's list, once one has
+ * been saved, replaces the compiled default whole — so saving an empty list
+ * from the dashboard un-hides an event the build ships hidden.
+ */
 export function hiddenEventIds(
-  overlay: WeddingOverlay | null | undefined
+  overlay: WeddingOverlay | null | undefined,
+  config?: Pick<WeddingConfig, "hiddenEventIds">
 ): string[] {
-  return Array.isArray(overlay?.hiddenEventIds) ? overlay.hiddenEventIds : [];
+  if (Array.isArray(overlay?.hiddenEventIds)) return overlay.hiddenEventIds;
+  return config?.hiddenEventIds ?? [];
 }
 
 /**

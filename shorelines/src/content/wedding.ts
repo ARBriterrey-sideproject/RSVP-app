@@ -46,6 +46,7 @@ import type {
 } from "./schema";
 
 export type {
+  DressColour,
   EmergencyContact,
   EventAccent,
   EventId,
@@ -553,6 +554,26 @@ export function formatEventWhen(iso: string, locale = "en-IN"): string {
     month: "short",
     hour: "numeric",
     minute: "2-digit",
+    timeZone: WEDDING_DATES.timeZone,
+  }).format(new Date(iso));
+}
+
+/** "Tuesday 29 December" — a day heading, in the wedding's zone. */
+export function formatDayHeading(iso: string, locale = "en-IN"): string {
+  return new Intl.DateTimeFormat(locale, {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    timeZone: WEDDING_DATES.timeZone,
+  }).format(new Date(iso));
+}
+
+/** "6:00 pm" — a clock time alone, in the wedding's zone. */
+export function formatEventTime(iso: string, locale = "en-IN"): string {
+  return new Intl.DateTimeFormat(locale, {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
     timeZone: WEDDING_DATES.timeZone,
   }).format(new Date(iso));
 }
