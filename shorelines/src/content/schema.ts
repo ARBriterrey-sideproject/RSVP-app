@@ -88,6 +88,18 @@ export interface WeddingEvent {
   mapsCid?: string;
   dressCode: string;
   /**
+   * The dress code as colours: the landing's animated swatch drifts between
+   * the `hex` values, and its "See colours" disclosure lists each one as a
+   * chip with its `name`. Compiled in, not overlay data — like `dressCode`
+   * itself, it changes the look of the invitation, not a time on it. Omit it
+   * and the swatch falls back to the event's `accent`.
+   *
+   * `name` is English, authored here like every other wedding fact; hi/kn/or
+   * override it under `wedding.colours.<camelCasedName>`, so a colour shared
+   * by two events ("Wine") is translated once.
+   */
+  dressPalette?: DressColour[];
+  /**
    * "Morning", "Sunset", "Night" — the landing's word for when this happens.
    * Editorial, not derived: 5:15pm on the beach is "Sunset", and no amount of
    * hour arithmetic gets you that.
@@ -196,7 +208,6 @@ export interface WeddingConfig {
   dates: {
     firstDay: string;
     lastDay: string;
-    rsvpDeadline: string;
     /** IANA zone. Every formatter in `wedding.ts` reads this, never a literal. */
     timeZone: string;
   };
@@ -218,6 +229,11 @@ export interface WeddingConfig {
   /** Meals and other fixed points, merged into the timeline by time. */
   schedule: ScheduleItem[];
   party: { softCap: number };
+  /**
+   * Event ids hidden from guests unless the runtime overlay says otherwise.
+   * The overlay's own `hiddenEventIds`, when present, replaces this whole.
+   */
+  hiddenEventIds?: string[];
 }
 
 /* -------------------------------------------------------------------------
@@ -270,6 +286,14 @@ export interface WeddingOverlay {
    * the dashboard, without a rebuild. Absent or `false` is the normal cutoff.
    */
   songRequestsOverride?: boolean;
+  /**
+   * Ceremonies the couple have hidden from guests — for one they aren't sure
+   * will happen. `applyOverlay` drops them below every derivation, so every
+   * guest screen loses them at once; the dashboard reads with `includeHidden`.
+   * Replies are untouched: a guest's attendance for a hidden event is kept,
+   * and un-hiding it restores the event exactly as it was.
+   */
+  hiddenEventIds?: string[];
   /** ISO 8601. Written server-side; shown in the dashboard as "last edited". */
   updatedAt?: string;
   /** The staff uid that last wrote this. Audit only, never rendered to guests. */
@@ -313,4 +337,10 @@ export interface PrivateEvent {
   dressCode: string;
   /** Anything else the guest should know. May be empty. */
   note: string;
+}
+
+/** One colour in an event's dress code. See `dressPalette`. */
+export interface DressColour {
+  hex: string;
+  name: string;
 }

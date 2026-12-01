@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { COUPLE } from "@/content/wedding";
 import type { WeddingConfig, WeddingOverlay } from "@/content/schema";
+import { hiddenEventIds } from "@/content/overlay";
 import { ROLE_COPY, type Capability } from "@/lib/auth/roles";
 import { EmergencyContactsPanel } from "./EmergencyContactsPanel";
 import { InviteLinksPanel } from "./InviteLinksPanel";
@@ -73,7 +74,12 @@ const PANELS = [
     title: "Schedule",
     description: "Move a ceremony or a meal. Takes effect without a new build.",
     group: "Event details",
-    render: ({ config }) => <SchedulePanel config={config} />,
+    render: ({ config, overlay }) => (
+      <SchedulePanel
+        config={config}
+        hiddenEventIds={hiddenEventIds(overlay, config)}
+      />
+    ),
   },
   {
     capability: "editEmergencyContacts",

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import type { WeddingConfig } from "@/content/schema";
+import type { Tier, WeddingConfig } from "@/content/schema";
 import { getWeddingConfig } from "@/content/wedding";
 import { updateWeddingLive } from "@/lib/firebase/liveConfig";
 import { joinInstant, splitInstant } from "@/lib/wedding/instant";
@@ -21,6 +21,11 @@ import { Field, PanelNote, SaveBar } from "./panelKit";
  * couple last saved merged on top. A row is "moved" when those differ, and
  * setting a row back to its printed time doesn't write that time — it deletes
  * the override, so the row goes back to tracking the build.
+ *
+ * A ceremony can also be **hidden**: taken off every guest screen without a
+ * rebuild, for one the couple aren't sure is happening. It stays on this panel
+ * and in Replies, and nobody's reply changes, so showing it again restores it
+ * exactly. Saved with the times, in the same call.
  */
 
 interface Row {
@@ -32,6 +37,8 @@ interface Row {
   live: { startsAt: string; endsAt?: string };
   printed: { startsAt: string; endsAt?: string };
   note?: string;
+  /** Ceremonies only: which invites see it, for the "no tier left" guard. */
+  tiers?: Tier[];
 }
 
 interface Draft {
@@ -41,7 +48,13 @@ interface Draft {
   endTime: string;
 }
 
-export function SchedulePanel({ config }: { config: WeddingConfig }) {
+export function SchedulePanel({
+  config,
+  hiddenEventIds = [],
+}: {
+  config: WeddingConfig;
+  hiddenEventIds?: string[];
+}) {
   /*
    * The printed config is imported, not passed down. It is a compile-time
    * constant sitting in this bundle already — asking the server to send a copy
@@ -63,10 +76,29 @@ export function SchedulePanel({ config }: { config: WeddingConfig }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  /* Same live/draft split as the times: what guests see vs what's on screen. */
+  const [liveHidden, setLiveHidden] = useState<string[]>(() =>
+    sortedIds(hiddenEventIds)
+  );
+  const [draftHidden, setDraftHidden] = useState<string[]>(liveHidden);
 
   const changes = useMemo(() => collectChanges(rows, drafts), [rows, drafts]);
   const invalid = useMemo(() => firstInvalid(rows, drafts), [rows, drafts]);
-  const dirty = changes.events.size > 0 || changes.schedule.size > 0;
+  const hiddenChanged = draftHidden.join() !== liveHidden.join();
+  const dirty =
+    changes.events.size > 0 || changes.schedule.size > 0 || hiddenChanged;
+
+  function toggleHidden(id: string) {
+    setSaved(false);
+    setError(null);
+    setDraftHidden((current) =>
+      sortedIds(
+        current.includes(id)
+          ? current.filter((x) => x !== id)
+          : [...current, id]
+      )
+    );
+  }
 
   function edit(id: string, patch: Partial<Draft>) {
     setSaved(false);
@@ -90,6 +122,7 @@ export function SchedulePanel({ config }: { config: WeddingConfig }) {
         ...(changes.schedule.size
           ? { schedule: Object.fromEntries(changes.schedule) }
           : {}),
+        ...(hiddenChanged ? { hiddenEventIds: draftHidden } : {}),
       });
       /*
        * The page won't re-render with the new server state — this is a client
@@ -101,6 +134,7 @@ export function SchedulePanel({ config }: { config: WeddingConfig }) {
       const rebased = rebase(rows, drafts);
       setRows(rebased);
       setDrafts(initialDrafts(rebased));
+      setLiveHidden(draftHidden);
       setSaved(true);
     } catch (cause) {
       setError(messageOf(cause));
@@ -115,13 +149,27 @@ export function SchedulePanel({ config }: { config: WeddingConfig }) {
   return (
     <div className="mt-3">
       <PanelNote>
-        Times only. Venues, dress codes and which days exist are part of the
-        build — ask for those to be changed.
+        Times, and whether guests see a ceremony at all. Hiding one keeps
+        everyone&rsquo;s reply — show it again and it comes back as it was.
+        Venues, dress codes and which days exist are part of the build — ask
+        for those to be changed.
       </PanelNote>
 
       <Group title="Ceremonies">
         {ceremonies.map((row) => (
-          <RowEditor key={row.id} row={row} draft={drafts[row.id]} onEdit={edit} />
+          <RowEditor
+            key={row.id}
+            row={row}
+            draft={drafts[row.id]}
+            onEdit={edit}
+            visibility={{
+              hidden: draftHidden.includes(row.id),
+              lockedReason: draftHidden.includes(row.id)
+                ? null
+                : lastEventFor(row, ceremonies, draftHidden),
+              onToggle: () => toggleHidden(row.id),
+            }}
+          />
         ))}
       </Group>
 
@@ -136,10 +184,11 @@ export function SchedulePanel({ config }: { config: WeddingConfig }) {
         busy={busy}
         error={error}
         saved={saved}
-        label="Save times"
+        label="Save changes"
         onSave={() => void save()}
         onDiscard={() => {
           setDrafts(initialDrafts(rows));
+          setDraftHidden(liveHidden);
           setError(null);
         }}
       />
@@ -164,14 +213,23 @@ function Group({
   );
 }
 
+interface Visibility {
+  hidden: boolean;
+  /** Why this one can't be hidden, or `null` if it can. */
+  lockedReason: string | null;
+  onToggle: () => void;
+}
+
 function RowEditor({
   row,
   draft,
   onEdit,
+  visibility,
 }: {
   row: Row;
   draft: Draft;
   onEdit: (id: string, patch: Partial<Draft>) => void;
+  visibility?: Visibility;
 }) {
   const moved = isMoved(row);
   const back = splitInstant(row.printed.startsAt);
@@ -180,16 +238,31 @@ function RowEditor({
     : undefined;
 
   return (
-    <div className="rounded-card bg-white p-3.5 ring-1 ring-hairline/50">
+    <div
+      className={`rounded-card p-3.5 ring-1 ring-hairline/50 ${
+        visibility?.hidden ? "bg-sand/60" : "bg-white"
+      }`}
+    >
       <div className="flex items-baseline justify-between gap-3">
-        <span className="font-sans text-[15px] font-medium leading-tight text-driftwood">
+        <span
+          className={`font-sans text-[15px] font-medium leading-tight ${
+            visibility?.hidden ? "text-driftwood-faint" : "text-driftwood"
+          }`}
+        >
           {row.name}
         </span>
-        {moved ? (
-          <span className="shrink-0 font-sans text-[10px] uppercase tracking-[0.16em] text-coral-ink">
-            Moved
-          </span>
-        ) : null}
+        <span className="flex shrink-0 gap-2">
+          {visibility?.hidden ? (
+            <span className="font-sans text-[10px] uppercase tracking-[0.16em] text-driftwood-soft">
+              Hidden
+            </span>
+          ) : null}
+          {moved ? (
+            <span className="font-sans text-[10px] uppercase tracking-[0.16em] text-coral-ink">
+              Moved
+            </span>
+          ) : null}
+        </span>
       </div>
       {row.note ? (
         <p className="mt-0.5 font-sans text-xs text-driftwood-faint">{row.note}</p>
@@ -225,6 +298,29 @@ function RowEditor({
           </>
         ) : null}
       </div>
+
+      {visibility ? (
+        <label
+          className={`mt-2.5 flex items-center gap-2 font-sans text-[13px] ${
+            visibility.lockedReason
+              ? "text-driftwood-faint"
+              : "text-driftwood-soft"
+          }`}
+          title={visibility.lockedReason ?? undefined}
+        >
+          <input
+            type="checkbox"
+            checked={!visibility.hidden}
+            disabled={visibility.lockedReason !== null}
+            onChange={visibility.onToggle}
+            className="size-4 accent-deeptide"
+          />
+          Shown to guests
+          {visibility.lockedReason ? (
+            <span className="text-[12px]">· {visibility.lockedReason}</span>
+          ) : null}
+        </label>
+      ) : null}
 
       {moved && back ? (
         <button
@@ -262,6 +358,7 @@ function buildRows(live: WeddingConfig, printed: WeddingConfig): Row[] {
         hasEnd: true,
         live: { startsAt: event.startsAt, endsAt: event.endsAt },
         printed: { startsAt: source.startsAt, endsAt: source.endsAt },
+        tiers: source.tiers,
       },
     ];
   });
@@ -412,6 +509,32 @@ function rebase(rows: Row[], drafts: Record<string, Draft>): Row[] {
     const next = instants(row, draft);
     return { ...row, live: { startsAt: next.startsAt, endsAt: next.endsAt } };
   });
+}
+
+function sortedIds(ids: string[]): string[] {
+  return [...new Set(ids)].sort();
+}
+
+/**
+ * Refuses to hide the last event an invite still shows. A wedding-only guest
+ * whose one event vanished would open an invitation to nothing, so the guard
+ * reads each event's tiers rather than naming the Wedding and the Reception.
+ */
+function lastEventFor(
+  row: Row,
+  ceremonies: Row[],
+  hidden: string[]
+): string | null {
+  for (const tier of row.tiers ?? []) {
+    const others = ceremonies.some(
+      (other) =>
+        other.id !== row.id &&
+        !hidden.includes(other.id) &&
+        other.tiers?.includes(tier)
+    );
+    if (!others) return "the only event on one of the invites";
+  }
+  return null;
 }
 
 function messageOf(cause: unknown): string {

@@ -14,5 +14,5 @@ export default async function PhotosPage({ searchParams }: PageProps<"/photos">)
     return <EventModeLocked tier={tier} activeTab="photos" />;
   }
 
-  return <PhotoUploadScreen tier={tier} />;
+  return <PhotoUploadScreen tier={tier} config={config} />;
 }

@@ -108,6 +108,19 @@ export function eventCopy(t: Lookup, event: WeddingEvent): EventCopy {
   };
 }
 
+/**
+ * A dress-code colour's name. Keyed by the English name, camel-cased
+ * ("Dusty blue" → `colours.dustyBlue`), not by event and position: "Wine" is
+ * in both the Sangeet and the Reception and should be translated once, and
+ * reordering a palette must not hand a colour its neighbour's name.
+ */
+export function colourName(t: Lookup, name: string): string {
+  const key = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+(.)/g, (_, c: string) => c.toUpperCase());
+  return pick(t, `colours.${key}`, name);
+}
+
 export interface ScheduleCopy {
   name: string;
   note?: string;

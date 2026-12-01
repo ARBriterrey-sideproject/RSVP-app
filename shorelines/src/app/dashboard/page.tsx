@@ -14,7 +14,11 @@ import { getLiveWeddingSnapshot } from "@/lib/wedding/live";
 export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
-  const { config, overlay } = await getLiveWeddingSnapshot({ fresh: true });
+  const { config, overlay } = await getLiveWeddingSnapshot({
+    fresh: true,
+    // Staff keep seeing a hidden ceremony — its row, its replies, its times.
+    includeHidden: true,
+  });
 
   return (
     <StaffAuthProvider>
