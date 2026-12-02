@@ -20,10 +20,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { onAuthStateChanged } from "firebase/auth";
 import { onSnapshot } from "firebase/firestore";
-import { ChevronUp } from "lucide-react";
+import { ChevronUp, Music2 } from "lucide-react";
 import { getFirebase } from "@/lib/firebase/client";
 import {
   myVotesQuery,
+  nowPlayingQuery,
   queuedSongFromDoc,
   setSongVote,
   songQueueQuery,
@@ -289,6 +290,46 @@ export function SongQueue({
           </div>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * "Now playing" for the event that's running right now. Renders nothing
+ * until the DJ taps Play on something, so it costs guests no attention when
+ * there's nothing to show — and it's read-only, deliberately: once the queue
+ * closes 30 minutes before the event, phones are for glancing, not voting.
+ */
+export function NowPlaying({ event, t }: { event: WeddingEvent; t: Lookup }) {
+  const [song, setSong] = useState<QueuedSong | null>(null);
+
+  useEffect(() => {
+    const { db } = getFirebase();
+    return onSnapshot(
+      nowPlayingQuery(db, event.id),
+      (snap) => setSong(snap.docs[0] ? queuedSongFromDoc(snap.docs[0]) : null),
+      () => setSong(null)
+    );
+  }, [event.id]);
+
+  if (!song) return null;
+  return (
+    <div
+      className="flex items-center gap-3 rounded-card border border-driftwood/[0.08] bg-foam px-5 py-3.5"
+      aria-live="polite"
+    >
+      <Music2 aria-hidden className="size-4.5 flex-none text-coral-ink" />
+      <div className="min-w-0">
+        <p className="font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-faint">
+          {t("songRequests.nowPlaying")}
+        </p>
+        <p className="mt-0.5 truncate font-sans text-[14px] font-medium text-driftwood">
+          {song.title}
+          {song.artist ? (
+            <span className="font-normal text-driftwood-soft"> · {song.artist}</span>
+          ) : null}
+        </p>
+      </div>
     </div>
   );
 }

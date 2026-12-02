@@ -1998,6 +1998,77 @@ export const setSongVote = onCall(
   }
 );
 
+const SONG_STATUSES: readonly SongStatus[] = ["queued", "playing", "played", "removed"];
+
+/**
+ * DJ controls: move a queued song to playing / played / removed, or put it
+ * back in the queue. Admin-only for now (`runSongQueue` in roles.ts — keep in
+ * sync).
+ *
+ * Only one song per event is "playing" at a time: starting a song marks
+ * whatever was playing in that event as played, in the same transaction, so
+ * guests never see two "now playing" songs.
+ *
+ * Votes are left as they were. A song put back in the queue keeps its count,
+ * and votes on a played song simply stop mattering because the guest-facing
+ * queue only lists `queued` songs.
+ */
+export const setSongStatus = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (rankOf(request.auth?.token.role) < RANK.admin) {
+      throw new HttpsError("permission-denied", "Only an admin can run the song queue.");
+    }
+
+    const { songId, status } = (request.data ?? {}) as {
+      songId?: unknown;
+      status?: unknown;
+    };
+    assert(
+      typeof songId === "string" && /^[a-z]+_[0-9a-f]{24}$/.test(songId),
+      "songId is not recognised"
+    );
+    assert(
+      typeof status === "string" && (SONG_STATUSES as readonly string[]).includes(status),
+      "status must be queued, playing, played or removed"
+    );
+
+    const songRef = db.collection("songQueue").doc(songId as string);
+
+    await db.runTransaction(async (tx) => {
+      const songSnap = await tx.get(songRef);
+      if (!songSnap.exists) {
+        throw new HttpsError("not-found", "That song isn't in the queue.");
+      }
+      const eventId = songSnap.get("eventId") as string;
+
+      if (status === "playing") {
+        const nowPlaying = await tx.get(
+          db
+            .collection("songQueue")
+            .where("eventId", "==", eventId)
+            .where("status", "==", "playing")
+        );
+        for (const doc of nowPlaying.docs) {
+          if (doc.id !== songId) {
+            tx.update(doc.ref, { status: "played", playedAt: FieldValue.serverTimestamp() });
+          }
+        }
+      }
+
+      const update: Record<string, unknown> = {
+        status,
+        statusUpdatedAt: FieldValue.serverTimestamp(),
+        statusUpdatedBy: request.auth?.uid ?? null,
+      };
+      if (status === "played") update.playedAt = FieldValue.serverTimestamp();
+      tx.update(songRef, update);
+    });
+
+    return { ok: true };
+  }
+);
+
 /**
  * Per-event shared/private toggle for uploaded photos. Admin-only
  * (`manageAlbums`) — the couple decides that per role in

@@ -58,6 +58,7 @@ Defined in `CAPABILITIES` in [roles.ts](shorelines/src/lib/auth/roles.ts). UI as
 | `viewSongRequests` | coordinator | ✅ | ✅ | ✅ | Song requests |
 | `managePolls` | couple | ❌ | ✅ | ✅ | Polls |
 | `overrideSongDeadline` | admin | ❌ | ❌ | ✅ | *(within Song requests)* |
+| `runSongQueue` | admin | ❌ | ❌ | ✅ | *(within Song requests: Play / Played / Remove / Back to queue)* |
 | `manageAlbums` | admin | ❌ | ❌ | ✅ | Photo albums |
 
 A coordinator therefore sees **6 of the 12** panels; the couple see 10; an admin sees 12. A coordinator individually granted photo access (see below) sees a 7th, view-only "Photo albums" entry that isn't one of the 12 — it's injected client-side rather than gated through `CAPABILITIES`, since it belongs to one specific person rather than a rank.
@@ -241,6 +242,7 @@ The `{ownerUid}` path segment is what stops guests overwriting each other's uplo
 | `sendChatMessage` | any signed-in user | A guest may target `group` or only their own `dm_{uid}`; staff may target any room. Rejects a guest under the 3-second send cooldown (`chatCooldowns/{uid}`); staff are exempt |
 | `moderateChatMessage` | rank ≥ `coordinator` | `flag` / `unflag` / `delete` on any message in any room |
 | `castVote` | any signed-in user | Rejects a second vote on the same poll (`already-exists`) via the compound doc id, and any vote once `polls/{id}.status` isn't `"open"` |
+| `setSongStatus` | admin (`runSongQueue`) | Moves a `songQueue` entry between queued / playing / played / removed; starting one song marks any other song playing in that event as played, in the same transaction |
 | `setSongVote` | any signed-in user attending that song's event | One vote per song per guest (doc `songVotes/{songId}_{uid}`), toggled on/off in a transaction with the song's `votes` counter; same 30-minute cutoff and override as requests |
 | `submitSongRequest` | any signed-in user attending that event | Rejects a request inside the 30-minute cutoff before the event's real (overlay-adjusted) start time, unless `config/live.songRequestsOverride` is set |
 | `setAlbumVisibility` | rank ≥ `admin` | Sets `albumSettings/{eventId}.visibility` to `"shared"` or `"private"` — a coordinator or the couple get `permission-denied` |

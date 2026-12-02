@@ -77,6 +77,12 @@ const CAPABILITIES = {
   viewSongRequests: RANK.coordinator,
   /** Past the 30-minute cutoff, for every event, not just logistics. */
   overrideSongDeadline: RANK.admin,
+  /**
+   * DJ controls: mark a song playing / played / removed, or put it back.
+   * Admin-only for now, same as the cutoff switch; lower it if the DJ ends up
+   * on a coordinator account. Mirrors the check in `setSongStatus`.
+   */
+  runSongQueue: RANK.admin,
   /** Poll authoring writes `polls/` directly — the couple's call, like the guest list itself. */
   managePolls: RANK.couple,
   /** Per-event shared/private toggle and browsing/deleting uploaded photos. */

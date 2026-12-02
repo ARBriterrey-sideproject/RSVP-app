@@ -141,7 +141,8 @@
       "removeVote": "Remove your vote for {song}",
       "voteFailed": "That vote didn't go through. Try again.",
       "addHeading": "Add a song",
-      "merged": "Already in the queue, so your request was added to it."
+      "merged": "Already in the queue, so your request was added to it.",
+      "nowPlaying": "Now playing"
     }
   },
   "upcoming": {

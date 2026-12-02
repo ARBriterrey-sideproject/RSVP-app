@@ -20,6 +20,8 @@ export interface SongRequest {
   title: string;
   artist: string | null;
   note: string | null;
+  /** The `songQueue` entry this request merged into; null for pre-queue requests. */
+  queueId: string | null;
   createdAt: Timestamp | null;
 }
 
@@ -32,8 +34,14 @@ export function songRequestFromDoc(docSnap: QueryDocumentSnapshot): SongRequest 
     title: data.title,
     artist: data.artist ?? null,
     note: data.note ?? null,
+    queueId: data.queueId ?? null,
     createdAt: data.createdAt ?? null,
   };
+}
+
+/** Live version of listSongRequests, for the DJ panel. Staff-only by rules. */
+export function songRequestsQuery(db: Firestore) {
+  return query(collection(db, "songRequests"), orderBy("createdAt", "desc"));
 }
 
 /**
@@ -81,9 +89,12 @@ export async function submitSongRequest(
 }
 
 /** Mirrors a `songQueue/{songId}` doc — the public, upvotable entry. */
+export type SongStatus = "queued" | "playing" | "played" | "removed";
+
 export interface QueuedSong {
   id: string;
   eventId: EventId;
+  status: SongStatus;
   title: string;
   artist: string | null;
   votes: number;
@@ -111,6 +122,7 @@ export function queuedSongFromDoc(docSnap: QueryDocumentSnapshot): QueuedSong {
   return {
     id: docSnap.id,
     eventId: data.eventId,
+    status: data.status ?? "queued",
     title: data.title,
     artist: data.artist ?? null,
     votes: typeof data.votes === "number" ? data.votes : 0,
@@ -153,4 +165,31 @@ export async function setSongVote(
   );
   const result = await call({ songId, voted });
   return result.data;
+}
+
+/** The song currently playing at one event, if any (at most one, see setSongStatus). */
+export function nowPlayingQuery(db: Firestore, eventId: EventId) {
+  return query(
+    collection(db, "songQueue"),
+    where("eventId", "==", eventId),
+    where("status", "==", "playing")
+  );
+}
+
+/**
+ * Every song for one event in any status, for the DJ panel. Sorted on the
+ * client (by status, then votes), so this needs no composite index.
+ */
+export function staffSongQueueQuery(db: Firestore, eventId: EventId) {
+  return query(collection(db, "songQueue"), where("eventId", "==", eventId));
+}
+
+/** DJ controls. Admin-only (`runSongQueue`), enforced in the callable. */
+export async function setSongStatus(songId: string, status: SongStatus): Promise<void> {
+  const { functions } = getFirebase();
+  const call = httpsCallable<{ songId: string; status: SongStatus }, { ok: boolean }>(
+    functions,
+    "setSongStatus"
+  );
+  await call({ songId, status });
 }

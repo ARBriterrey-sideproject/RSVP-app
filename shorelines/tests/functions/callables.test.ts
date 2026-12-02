@@ -1029,4 +1029,53 @@ describe("song queue: submitSongRequest + setSongVote", () => {
     expect(again.status).toBe(400);
     expect(again.error?.status).toBe("FAILED_PRECONDITION");
   });
+
+  it("lets only an admin run the DJ controls", async () => {
+    const g = await seedGuest();
+    const { queueId } = await request(g.token, "dj only");
+
+    const guest = await callFunction("setSongStatus", { songId: queueId, status: "playing" }, g.token);
+    expect(guest.status).toBe(403);
+    const coordinator = await callFunction(
+      "setSongStatus",
+      { songId: queueId, status: "playing" },
+      forgedToken(freshUid("staff"), { role: "coordinator" })
+    );
+    expect(coordinator.status).toBe(403);
+
+    const admin = await callFunction(
+      "setSongStatus",
+      { songId: queueId, status: "playing" },
+      forgedToken(freshUid("staff"), { role: "admin" })
+    );
+    expect(admin.status).toBe(200);
+    expect((await adminDb().collection("songQueue").doc(queueId).get()).get("status")).toBe("playing");
+  });
+
+  it("keeps one song playing per event: starting a new one marks the old one played", async () => {
+    const g = await seedGuest();
+    const adminToken = forgedToken(freshUid("staff"), { role: "admin" });
+    const first = (await request(g.token, "first dance")).queueId;
+    const second = (await request(g.token, "second dance")).queueId;
+
+    await callFunction("setSongStatus", { songId: first, status: "playing" }, adminToken);
+    await callFunction("setSongStatus", { songId: second, status: "playing" }, adminToken);
+
+    const [a, b] = await Promise.all([
+      adminDb().collection("songQueue").doc(first).get(),
+      adminDb().collection("songQueue").doc(second).get(),
+    ]);
+    expect(a.get("status")).toBe("played");
+    expect(a.get("playedAt")).toBeDefined();
+    expect(b.get("status")).toBe("playing");
+
+    // Removing and restoring round-trips back into the queue.
+    await callFunction("setSongStatus", { songId: second, status: "removed" }, adminToken);
+    const restore = await callFunction("setSongStatus", { songId: second, status: "queued" }, adminToken);
+    expect(restore.status).toBe(200);
+    expect((await adminDb().collection("songQueue").doc(second).get()).get("status")).toBe("queued");
+
+    const bad = await callFunction("setSongStatus", { songId: second, status: "skipped" }, adminToken);
+    expect(bad.status).toBe(400);
+  });
 });

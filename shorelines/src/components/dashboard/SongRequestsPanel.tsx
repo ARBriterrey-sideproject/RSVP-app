@@ -1,39 +1,159 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { onSnapshot } from "firebase/firestore";
 import type { EventId, WeddingConfig, WeddingOverlay } from "@/content/schema";
+import { getFirebase } from "@/lib/firebase/client";
 import { updateWeddingLive } from "@/lib/firebase/liveConfig";
-import { listSongRequests, type SongRequest } from "@/lib/firebase/songRequests";
+import {
+  queuedSongFromDoc,
+  setSongStatus,
+  songRequestFromDoc,
+  songRequestsQuery,
+  staffSongQueueQuery,
+  type QueuedSong,
+  type SongRequest,
+  type SongStatus,
+} from "@/lib/firebase/songRequests";
 import { useStaffAuth } from "./StaffAuthProvider";
 import { PanelNote } from "./panelKit";
 
 /**
- * Read-only queue, grouped by event — the DJ works from this screen, nobody
- * edits a request from here. The 30-minute cutoff itself is enforced server-side
- * (`submitSongRequest`); the override toggle below is the only lever staff
- * have on it, and it's admin-only even though the queue itself is visible to
- * any coordinator.
+ * THE DJ'S SCREEN — one event's song queue, live.
+ *
+ * Everyone with `viewSongRequests` (coordinator and up) sees the queue, vote
+ * counts and guests' notes. Only `runSongQueue` (admin, for now) gets the
+ * buttons: Play / Played / Remove / Back to queue. Every button calls the
+ * `setSongStatus` callable; the screen never writes Firestore itself, and it
+ * doesn't need to refresh — the `onSnapshot` listeners re-render it when the
+ * write lands, the same way guests' phones update.
+ *
+ * The cutoff switch (`overrideSongDeadline`, admin) is unchanged: requests and
+ * votes close 30 minutes before each event unless it's lifted.
  */
 
-function eventName(eventId: EventId, config: WeddingConfig): string {
-  return config.events.find((event) => event.id === eventId)?.name ?? eventId;
+const sectionLabel =
+  "font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-faint";
+
+/** Up-next order, the same order guests see: most votes, then first asked. */
+function byVotes(a: QueuedSong, b: QueuedSong): number {
+  if (b.votes !== a.votes) return b.votes - a.votes;
+  return (a.createdAt?.toMillis() ?? 0) - (b.createdAt?.toMillis() ?? 0);
 }
 
-function SongRow({ request }: { request: SongRequest }) {
+/**
+ * The event a DJ most likely wants: the one running now, else the next one to
+ * start, else the last one. Only a default — the pills let them switch.
+ */
+function defaultEventId(config: WeddingConfig, now: number): EventId | null {
+  const events = [...config.events].sort(
+    (a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt)
+  );
+  const live = events.find(
+    (e) => Date.parse(e.startsAt) <= now && now < Date.parse(e.endsAt)
+  );
+  if (live) return live.id;
+  const next = events.find((e) => Date.parse(e.startsAt) > now);
+  return (next ?? events[events.length - 1])?.id ?? null;
+}
+
+function ActionButton({
+  label,
+  onClick,
+  disabled,
+  primary = false,
+}: {
+  label: string;
+  onClick: () => void;
+  disabled: boolean;
+  primary?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className={
+        primary
+          ? "rounded-pill bg-coral px-3.5 py-1.5 font-sans text-[12.5px] font-medium text-foam hover:bg-coral-deep disabled:opacity-40"
+          : "rounded-pill px-3 py-1.5 font-sans text-[12.5px] font-medium text-driftwood-soft ring-1 ring-hairline/60 hover:text-driftwood disabled:opacity-40"
+      }
+    >
+      {label}
+    </button>
+  );
+}
+
+function SongCard({
+  song,
+  rank,
+  notes,
+  canRun,
+  busy,
+  onStatus,
+}: {
+  song: QueuedSong;
+  rank?: number;
+  notes: string[];
+  canRun: boolean;
+  busy: boolean;
+  onStatus: (status: SongStatus) => void;
+}) {
+  const actions: { label: string; status: SongStatus; primary?: boolean }[] =
+    song.status === "queued"
+      ? [
+          { label: "Play", status: "playing", primary: true },
+          { label: "Remove", status: "removed" },
+        ]
+      : song.status === "playing"
+        ? [
+            { label: "Played", status: "played", primary: true },
+            { label: "Back to queue", status: "queued" },
+          ]
+        : [{ label: "Back to queue", status: "queued" }];
+
   return (
     <div className="rounded-card bg-white p-3.5 ring-1 ring-hairline/50">
-      <p className="font-sans text-[14px] font-medium leading-snug text-driftwood">
-        {request.title}
-      </p>
-      {request.artist ? (
-        <p className="mt-0.5 font-sans text-[12.5px] text-driftwood-soft">
-          {request.artist}
-        </p>
-      ) : null}
-      {request.note ? (
-        <p className="mt-1 font-sans text-[12px] leading-snug text-driftwood-faint">
-          {request.note}
-        </p>
+      <div className="flex items-start gap-3">
+        {rank !== undefined ? (
+          <span className="w-5 flex-none pt-0.5 font-sans text-[12px] font-semibold tabular-nums text-driftwood-faint">
+            {rank}
+          </span>
+        ) : null}
+        <div className="min-w-0 flex-1">
+          <p className="font-sans text-[14px] font-medium leading-snug text-driftwood">
+            {song.title}
+          </p>
+          {song.artist ? (
+            <p className="mt-0.5 font-sans text-[12.5px] text-driftwood-soft">{song.artist}</p>
+          ) : null}
+          <p className="mt-1 font-sans text-[11.5px] text-driftwood-faint">
+            {song.votes} {song.votes === 1 ? "vote" : "votes"} · asked by{" "}
+            {song.requestCount} {song.requestCount === 1 ? "guest" : "guests"}
+            {song.status === "removed" ? " · removed" : ""}
+          </p>
+          {notes.map((note, i) => (
+            <p
+              key={i}
+              className="mt-1 font-sans text-[12px] italic leading-snug text-driftwood-soft"
+            >
+              “{note}”
+            </p>
+          ))}
+        </div>
+      </div>
+      {canRun ? (
+        <div className="mt-2.5 flex flex-wrap gap-2">
+          {actions.map((action) => (
+            <ActionButton
+              key={action.status}
+              label={action.label}
+              primary={action.primary}
+              disabled={busy}
+              onClick={() => onStatus(action.status)}
+            />
+          ))}
+        </div>
       ) : null}
     </div>
   );
@@ -48,9 +168,17 @@ export function SongRequestsPanel({
 }) {
   const { allows } = useStaffAuth();
   const canOverride = allows("overrideSongDeadline");
+  const canRun = allows("runSongQueue");
 
-  const [requests, setRequests] = useState<SongRequest[] | null>(null);
+  const [eventId, setEventId] = useState<EventId | null>(() =>
+    defaultEventId(config, Date.now())
+  );
+  const [songs, setSongs] = useState<QueuedSong[] | null>(null);
+  const [requests, setRequests] = useState<SongRequest[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [showDone, setShowDone] = useState(false);
 
   const overlayOverride = overlay?.songRequestsOverride === true;
   const [override, setOverride] = useState(overlayOverride);
@@ -66,30 +194,65 @@ export function SongRequestsPanel({
   }
 
   useEffect(() => {
-    let cancelled = false;
-    listSongRequests()
-      .then((loaded) => {
-        if (!cancelled) setRequests(loaded);
-      })
-      .catch((cause) => {
-        if (!cancelled) {
-          setLoadError(cause instanceof Error ? cause.message : "Couldn't load requests.");
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+    if (!eventId) return;
+    const { db } = getFirebase();
+    return onSnapshot(
+      staffSongQueueQuery(db, eventId),
+      (snap) => {
+        setSongs(snap.docs.map(queuedSongFromDoc));
+        setLoadError(null);
+      },
+      (cause) => setLoadError(cause.message)
+    );
+  }, [eventId]);
+
+  // The private request log: who asked and their notes. One listener for all
+  // events — it's small, and it saves re-subscribing on every pill tap.
+  useEffect(() => {
+    const { db } = getFirebase();
+    return onSnapshot(
+      songRequestsQuery(db),
+      (snap) => setRequests(snap.docs.map(songRequestFromDoc)),
+      (cause) => setLoadError(cause.message)
+    );
   }, []);
 
-  const grouped = useMemo(() => {
-    if (!requests) return [];
-    return config.events
-      .map((event) => ({
-        event,
-        requests: requests.filter((r) => r.eventId === event.id),
-      }))
-      .filter((group) => group.requests.length > 0);
-  }, [requests, config]);
+  const notesBySong = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const r of requests) {
+      if (!r.queueId || !r.note) continue;
+      map.set(r.queueId, [...(map.get(r.queueId) ?? []), r.note]);
+    }
+    return map;
+  }, [requests]);
+
+  /** Requests from before the voting queue existed: they have no queue entry. */
+  const legacy = useMemo(
+    () => requests.filter((r) => !r.queueId && r.eventId === eventId),
+    [requests, eventId]
+  );
+
+  const { playing, upNext, done } = useMemo(() => {
+    const list = songs ?? [];
+    return {
+      playing: list.filter((s) => s.status === "playing"),
+      upNext: list.filter((s) => s.status === "queued").sort(byVotes),
+      done: list.filter((s) => s.status === "played" || s.status === "removed"),
+    };
+  }, [songs]);
+
+  async function changeStatus(song: QueuedSong, status: SongStatus) {
+    if (busyId) return;
+    setBusyId(song.id);
+    setActionError(null);
+    try {
+      await setSongStatus(song.id, status);
+    } catch (cause) {
+      setActionError(cause instanceof Error ? cause.message : "That didn't save.");
+    } finally {
+      setBusyId(null);
+    }
+  }
 
   async function toggleOverride() {
     if (toggling) return;
@@ -106,10 +269,23 @@ export function SongRequestsPanel({
     }
   }
 
+  const card = (song: QueuedSong, rank?: number) => (
+    <SongCard
+      key={song.id}
+      song={song}
+      rank={rank}
+      notes={notesBySong.get(song.id) ?? []}
+      canRun={canRun}
+      busy={busyId !== null}
+      onStatus={(status) => void changeStatus(song, status)}
+    />
+  );
+
   return (
     <div className="mt-3">
       <PanelNote>
-        Requests and votes close 30 minutes before each event unless you lift it below.
+        Guests add songs and upvote them; most votes plays first. Requests and votes
+        close 30 minutes before each event unless you lift it below.
       </PanelNote>
 
       {canOverride ? (
@@ -138,28 +314,102 @@ export function SongRequestsPanel({
         <p className="mt-2 font-sans text-[13px] text-coral-ink">{toggleError}</p>
       ) : null}
 
+      <div className="mt-4 flex flex-wrap gap-2" role="tablist" aria-label="Event">
+        {config.events.map((event) => (
+          <button
+            key={event.id}
+            type="button"
+            role="tab"
+            aria-selected={event.id === eventId}
+            onClick={() => {
+              if (event.id === eventId) return;
+              setSongs(null);
+              setEventId(event.id);
+            }}
+            className={`rounded-pill px-3.5 py-1.5 font-sans text-[12.5px] font-medium ${
+              event.id === eventId
+                ? "bg-driftwood text-foam"
+                : "text-driftwood-soft ring-1 ring-hairline/60"
+            }`}
+          >
+            {event.name}
+          </button>
+        ))}
+      </div>
+
       {loadError ? (
         <p className="mt-3 font-sans text-[13px] text-coral-ink">{loadError}</p>
-      ) : requests === null ? (
-        <p className="mt-4 font-sans text-[13px] text-driftwood-faint">Loading requests…</p>
-      ) : grouped.length === 0 ? (
-        <p className="mt-4 rounded-card border border-dashed border-hairline-dashed px-3.5 py-4 font-sans text-[13px] text-driftwood-faint">
-          No requests yet.
-        </p>
+      ) : null}
+      {actionError ? (
+        <p className="mt-3 font-sans text-[13px] text-coral-ink">{actionError}</p>
+      ) : null}
+
+      {songs === null ? (
+        <p className="mt-4 font-sans text-[13px] text-driftwood-faint">Loading the queue…</p>
       ) : (
-        <div className="mt-4 flex flex-col gap-4">
-          {grouped.map(({ event, requests: eventRequests }) => (
-            <div key={event.id}>
-              <p className="font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-faint">
-                {eventName(event.id, config)} · {eventRequests.length}
-              </p>
+        <div className="mt-4 flex flex-col gap-5">
+          <section>
+            <p className={sectionLabel}>Now playing</p>
+            <div className="mt-2 flex flex-col gap-2">
+              {playing.length ? (
+                playing.map((song) => card(song))
+              ) : (
+                <p className="rounded-card border border-dashed border-hairline-dashed px-3.5 py-3 font-sans text-[13px] text-driftwood-faint">
+                  Nothing playing.{canRun ? " Tap Play on a song below." : ""}
+                </p>
+              )}
+            </div>
+          </section>
+
+          <section>
+            <p className={sectionLabel}>Up next · {upNext.length}</p>
+            <div className="mt-2 flex flex-col gap-2">
+              {upNext.length ? (
+                upNext.map((song, i) => card(song, i + 1))
+              ) : (
+                <p className="rounded-card border border-dashed border-hairline-dashed px-3.5 py-3 font-sans text-[13px] text-driftwood-faint">
+                  No songs queued for this event.
+                </p>
+              )}
+            </div>
+          </section>
+
+          {done.length ? (
+            <section>
+              <button
+                type="button"
+                onClick={() => setShowDone((v) => !v)}
+                aria-expanded={showDone}
+                className={`${sectionLabel} hover:text-driftwood`}
+              >
+                Played & removed · {done.length} {showDone ? "▴" : "▾"}
+              </button>
+              {showDone ? (
+                <div className="mt-2 flex flex-col gap-2 opacity-80">
+                  {done.map((song) => card(song))}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+
+          {legacy.length ? (
+            <section>
+              <p className={sectionLabel}>Older requests (before voting) · {legacy.length}</p>
               <div className="mt-2 flex flex-col gap-2">
-                {eventRequests.map((request) => (
-                  <SongRow key={request.id} request={request} />
+                {legacy.map((r) => (
+                  <div key={r.id} className="rounded-card bg-white p-3.5 ring-1 ring-hairline/50">
+                    <p className="font-sans text-[14px] font-medium text-driftwood">{r.title}</p>
+                    {r.artist ? (
+                      <p className="mt-0.5 font-sans text-[12.5px] text-driftwood-soft">{r.artist}</p>
+                    ) : null}
+                    {r.note ? (
+                      <p className="mt-1 font-sans text-[12px] italic text-driftwood-soft">“{r.note}”</p>
+                    ) : null}
+                  </div>
                 ))}
               </div>
-            </div>
-          ))}
+            </section>
+          ) : null}
         </div>
       )}
     </div>

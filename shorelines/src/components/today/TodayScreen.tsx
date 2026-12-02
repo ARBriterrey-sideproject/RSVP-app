@@ -31,7 +31,7 @@ import {
   type Poll,
   type PollVote,
 } from "@/lib/firebase/polls";
-import { SongQueue } from "@/components/today/SongQueue";
+import { NowPlaying, SongQueue } from "@/components/today/SongQueue";
 import {
   ACCENT_FILL,
   ACCENT_TINT,
@@ -259,6 +259,11 @@ export function TodayScreen({
 
   const nextEvent = todayEvents.find(
     (event) => Date.parse(event.startsAt) > now.getTime()
+  );
+  const currentEvent = todayEvents.find(
+    (event) =>
+      Date.parse(event.startsAt) <= now.getTime() &&
+      now.getTime() < Date.parse(event.endsAt)
   );
   const laterEntries = todayTimeline.filter((entry) => {
     if (Date.parse(entry.at) <= now.getTime()) return false;
@@ -547,6 +552,12 @@ export function TodayScreen({
                 {t("dressCode.footnote")}
               </p>
             </div>
+          </section>
+        )}
+
+        {currentEvent && (
+          <section className="px-6 pt-3.5">
+            <NowPlaying event={currentEvent} t={t} />
           </section>
         )}
 
