@@ -218,12 +218,14 @@ export function SongQueue({
               {/*
                 `layout` is a FLIP animation: when a row's position in the list
                 changes, motion measures where it was and where it is now, then
-                slides it between the two instead of letting it jump. A soft
-                spring (no bounce) keeps it calm when several rows shift at
-                once. New songs fade in; `initial={false}` stops the whole list
-                fading in when the card first opens.
+                slides it between the two instead of letting it jump. A fixed
+                0.55s ease-out glide (fast start, gentle stop) is easy to follow
+                with the eye even when several rows shift at once. New songs
+                fade in; a played or removed song fades out while the rows
+                below slide up into its place (`popLayout`). `initial={false}`
+                stops the whole list fading in when the card first opens.
               */}
-              <AnimatePresence initial={false}>
+              <AnimatePresence initial={false} mode="popLayout">
               {orderedSongs.map(({ song, count }) => {
                 const voted = shownVotes.has(song.id);
                 return (
@@ -234,7 +236,7 @@ export function SongQueue({
                     animate={{ opacity: 1 }}
                     exit={{ opacity: 0 }}
                     transition={{
-                      layout: { type: "spring", stiffness: 260, damping: 32, mass: 0.9 },
+                      layout: { duration: 0.55, ease: "easeOut" },
                       opacity: { duration: 0.2 },
                     }}
                     className="flex items-center gap-3 border-b border-driftwood/[0.06] bg-foam py-2.5 last:border-b-0"
