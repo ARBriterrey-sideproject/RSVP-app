@@ -48,6 +48,71 @@ export type EventAccent =
   | "deeptide"
   | "clay";
 
+/**
+ * One named ritual inside a ceremony — "Saptapadi", and what a guest is
+ * watching when it happens.
+ *
+ * A list rather than more named fields because the count genuinely varies by
+ * ceremony: the wedding has four worth calling out and the Haldi has none.
+ * Translated by index (`events.wedding.info.rituals.0.name`), which is safe
+ * only because the list is fixed at build time — it is config, not runtime
+ * data, so an index can't shift under a catalogue.
+ */
+export interface EventInfoRitual {
+  name: string;
+  body: string;
+}
+
+/**
+ * WHAT THIS CEREMONY IS, for a guest who has never been to one.
+ *
+ * Optional on every event, and every field but the first four is optional
+ * again, because the six ceremonies genuinely differ in how much a stranger
+ * needs told: the Reception explains itself in two lines, the wedding needs
+ * the muhurat, four rituals and a note about shoes.
+ *
+ * Fixed named fields rather than a `sections: {heading, body}[]` array, even
+ * though an array would be shorter here. The headings are UI chrome that reads
+ * identically for all six events ("What to wear" every time), so they belong
+ * in the message catalogue where they're translated once — and a catalogue
+ * can only key off a stable field name, not an array position whose meaning
+ * changes per event.
+ *
+ * `emoji` is the one per-event glyph (💍 for the engagement, 🕉️ for the
+ * wedding); the section glyphs are constants in the component, for the same
+ * translate-once reason.
+ */
+export interface EventInfo {
+  /** Leads the "what it is" heading. One glyph, chosen per event. */
+  emoji: string;
+  /**
+   * ONE line for the home screen card. Deliberately drops both the leading
+   * emoji and the event's own name — the card already renders both, and a
+   * popover that opens to repeat its own trigger reads as a bug.
+   */
+  summary: string;
+  /** The full "what it is" paragraph, for the schedule page. */
+  about: string;
+  /** What to wear. */
+  dress: string;
+  /** What to expect on the day. */
+  expect: string;
+  /** A practical warning — henna and jewellery, turmeric and good clothes. */
+  tip?: string;
+  /** Why the start time matters. Only the wedding has a muhurat. */
+  timing?: string;
+  /** Named moments worth watching for. */
+  rituals?: EventInfoRitual[];
+  /** Shoes, photography — things a guest can get wrong without meaning to. */
+  etiquette?: string;
+  /**
+   * Path under `/public`, e.g. "/images/mehendi.jpg". OPTIONAL and currently
+   * unset for every event: no per-event photographs exist yet. Every consumer
+   * must render text-only without it — do not invent a path to fill this.
+   */
+  image?: string;
+}
+
 export interface WeddingEvent {
   id: EventId;
   /** Display name. Translated via next-intl; this is the English fallback. */
@@ -113,6 +178,12 @@ export interface WeddingEvent {
    * as a highlighted line on the timeline, not as a separate event.
    */
   highlight?: { label: string; at: string };
+  /**
+   * The cultural briefing behind this event's card. Optional: an event with no
+   * `info` simply renders no info affordance, which is the correct behaviour
+   * for a couple whose app doesn't need one.
+   */
+  info?: EventInfo;
 }
 
 /**
