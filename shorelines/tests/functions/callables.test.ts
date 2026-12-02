@@ -1078,4 +1078,39 @@ describe("song queue: submitSongRequest + setSongVote", () => {
     const bad = await callFunction("setSongStatus", { songId: second, status: "skipped" }, adminToken);
     expect(bad.status).toBe(400);
   });
+
+  it("refuses requests and votes for an event whose queue an admin switched off", async () => {
+    const g = await seedGuest({ reception: true, sangeet: true });
+    const { queueId } = await request(g.token, "switched off");
+    const adminToken = forgedToken(freshUid("staff"), { role: "admin" });
+
+    const coordinator = await callFunction(
+      "updateWeddingLive",
+      { songQueueOffEventIds: ["reception"] },
+      forgedToken(freshUid("staff"), { role: "coordinator" })
+    );
+    expect(coordinator.status).toBe(403);
+
+    const off = await callFunction("updateWeddingLive", { songQueueOffEventIds: ["reception"] }, adminToken);
+    expect(off.status).toBe(200);
+
+    const req = await callFunction("submitSongRequest", { eventId: "reception", title: "nope" }, g.token);
+    expect(req.status).toBe(400);
+    expect(req.error?.status).toBe("FAILED_PRECONDITION");
+    const vote = await callFunction("setSongVote", { songId: queueId, voted: true }, g.token);
+    expect(vote.status).toBe(400);
+
+    // Other events are untouched.
+    const sangeet = await callFunction("submitSongRequest", { eventId: "sangeet", title: "still on" }, g.token);
+    expect(sangeet.status).toBe(200);
+
+    // And switching it back on restores the reception queue.
+    await callFunction("updateWeddingLive", { songQueueOffEventIds: [] }, adminToken);
+    expect((await callFunction("setSongVote", { songId: queueId, voted: true }, g.token)).status).toBe(200);
+
+    const bogus = await callFunction("updateWeddingLive", { songQueueOffEventIds: ["afterparty"] }, adminToken);
+    expect(bogus.status).toBe(400);
+
+    await adminDb().collection("config").doc("live").delete();
+  });
 });

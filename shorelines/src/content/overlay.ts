@@ -99,6 +99,13 @@ export function songRequestsOverride(
   return overlay?.songRequestsOverride === true;
 }
 
+/** Event ids whose song queue is switched off. Absent means none are. */
+export function songQueueOffEventIds(
+  overlay: WeddingOverlay | null | undefined
+): string[] {
+  return overlay?.songQueueOffEventIds ?? [];
+}
+
 function mergeEvents(
   events: WeddingEvent[],
   overlay: WeddingOverlay

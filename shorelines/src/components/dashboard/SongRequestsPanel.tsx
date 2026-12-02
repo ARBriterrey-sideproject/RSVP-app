@@ -193,6 +193,32 @@ export function SongRequestsPanel({
     setOverride(overlayOverride);
   }
 
+  // Per-event on/off, same sync-during-render pattern as the cutoff switch.
+  const overlayOff = (overlay?.songQueueOffEventIds ?? []).join(",");
+  const [offIds, setOffIds] = useState<string[]>(overlay?.songQueueOffEventIds ?? []);
+  const [syncedOff, setSyncedOff] = useState(overlayOff);
+  const [savingOff, setSavingOff] = useState(false);
+  if (overlayOff !== syncedOff) {
+    setSyncedOff(overlayOff);
+    setOffIds(overlay?.songQueueOffEventIds ?? []);
+  }
+  const queueOn = eventId !== null && !offIds.includes(eventId);
+
+  async function toggleQueueOn() {
+    if (!eventId || savingOff) return;
+    setSavingOff(true);
+    setToggleError(null);
+    const next = queueOn ? [...offIds, eventId] : offIds.filter((id) => id !== eventId);
+    try {
+      await updateWeddingLive({ songQueueOffEventIds: next });
+      setOffIds(next);
+    } catch (cause) {
+      setToggleError(cause instanceof Error ? cause.message : "That didn't save.");
+    } finally {
+      setSavingOff(false);
+    }
+  }
+
   useEffect(() => {
     if (!eventId) return;
     const { db } = getFirebase();
@@ -333,9 +359,37 @@ export function SongRequestsPanel({
             }`}
           >
             {event.name}
+            {offIds.includes(event.id) ? " · off" : ""}
           </button>
         ))}
       </div>
+
+      {eventId ? (
+        <div className="mt-3 flex items-center justify-between gap-3 rounded-card bg-white p-3.5 ring-1 ring-hairline/50">
+          <div>
+            <p className="font-sans text-[13.5px] font-medium leading-snug text-driftwood">
+              {queueOn ? "Song queue on" : "Song queue off"}
+            </p>
+            <p className="mt-0.5 font-sans text-[11.5px] leading-snug text-driftwood-faint">
+              {queueOn
+                ? "Guests attending this event can add and upvote songs."
+                : "Guests don't see a song queue for this event."}
+            </p>
+          </div>
+          {canRun ? (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={queueOn}
+              disabled={savingOff}
+              onClick={() => void toggleQueueOn()}
+              className="shrink-0 rounded-pill px-4 py-2 font-sans text-[13px] font-medium text-driftwood-soft ring-1 ring-hairline/60 hover:text-driftwood disabled:opacity-40"
+            >
+              {savingOff ? "Saving…" : queueOn ? "Turn off" : "Turn on"}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
       {loadError ? (
         <p className="mt-3 font-sans text-[13px] text-coral-ink">{loadError}</p>

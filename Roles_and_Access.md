@@ -58,7 +58,7 @@ Defined in `CAPABILITIES` in [roles.ts](shorelines/src/lib/auth/roles.ts). UI as
 | `viewSongRequests` | coordinator | ✅ | ✅ | ✅ | Song requests |
 | `managePolls` | couple | ❌ | ✅ | ✅ | Polls |
 | `overrideSongDeadline` | admin | ❌ | ❌ | ✅ | *(within Song requests)* |
-| `runSongQueue` | admin | ❌ | ❌ | ✅ | *(within Song requests: Play / Played / Remove / Back to queue)* |
+| `runSongQueue` | admin | ❌ | ❌ | ✅ | *(within Song requests: Play / Played / Remove / Back to queue, and the per-event queue on/off switch)* |
 | `manageAlbums` | admin | ❌ | ❌ | ✅ | Photo albums |
 
 A coordinator therefore sees **6 of the 12** panels; the couple see 10; an admin sees 12. A coordinator individually granted photo access (see below) sees a 7th, view-only "Photo albums" entry that isn't one of the 12 — it's injected client-side rather than gated through `CAPABILITIES`, since it belongs to one specific person rather than a rank.

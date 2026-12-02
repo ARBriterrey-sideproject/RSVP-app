@@ -193,6 +193,7 @@ export function TodayScreen({
   config,
   initialNow,
   songRequestsOverride,
+  songQueueOffEventIds = [],
 }: {
   tier: Tier;
   /** Live config — literal plus the couple's runtime overrides — from the server wrapper. */
@@ -205,6 +206,8 @@ export function TodayScreen({
   initialNow?: Date;
   /** Lifts the 30-minute song-request cutoff entirely — read from `config/live` in `page.tsx`. */
   songRequestsOverride?: boolean;
+  /** Events whose song queue the admin switched off — no banner, no now-playing. */
+  songQueueOffEventIds?: string[];
 }) {
   const t = useTranslations("today");
   const tWedding = useTranslations("wedding");
@@ -360,9 +363,10 @@ export function TodayScreen({
 
   const songRequestsOpen = useMemo(() => {
     if (!nextEvent) return false;
+    if (songQueueOffEventIds.includes(nextEvent.id)) return false;
     if (songRequestsOverride) return true;
     return now.getTime() < Date.parse(nextEvent.startsAt) - SONG_REQUEST_CUTOFF_MS;
-  }, [nextEvent, now, songRequestsOverride]);
+  }, [nextEvent, now, songRequestsOverride, songQueueOffEventIds]);
   const songRequestsOverrideActive = Boolean(
     songRequestsOverride &&
       nextEvent &&
@@ -555,7 +559,7 @@ export function TodayScreen({
           </section>
         )}
 
-        {currentEvent && (
+        {currentEvent && !songQueueOffEventIds.includes(currentEvent.id) && (
           <section className="px-6 pt-3.5">
             <NowPlaying event={currentEvent} t={t} />
           </section>

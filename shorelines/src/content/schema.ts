@@ -287,6 +287,12 @@ export interface WeddingOverlay {
    */
   songRequestsOverride?: boolean;
   /**
+   * Events whose song queue the admin has switched off on the dashboard.
+   * Absent or empty means every event has one. Enforced server-side in
+   * submitSongRequest / setSongVote; guests' screens just hide the banner.
+   */
+  songQueueOffEventIds?: string[];
+  /**
    * Ceremonies the couple have hidden from guests — for one they aren't sure
    * will happen. `applyOverlay` drops them below every derivation, so every
    * guest screen loses them at once; the dashboard reads with `includeHidden`.

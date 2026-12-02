@@ -35,6 +35,11 @@ export interface LiveConfigUpdate {
    */
   songRequestsOverride?: boolean;
   /**
+   * Events whose song queue is switched off. Replaced wholesale; `[]` turns
+   * every event's queue on. Admin rank, like the DJ controls.
+   */
+  songQueueOffEventIds?: string[];
+  /**
    * Ceremonies hidden from guests. Replaced wholesale; `[]` shows them all.
    * Couple rank, like the times.
    */

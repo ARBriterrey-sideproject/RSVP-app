@@ -1807,7 +1807,10 @@ function songQueueOpen(
   return nowMs < startsAtMs - SONG_REQUEST_CUTOFF_MS;
 }
 
-/** Shared by submitSongRequest and setSongVote: attending, and not hidden. */
+/**
+ * Shared by submitSongRequest and setSongVote: attending, not hidden, and the
+ * event's queue not switched off on the dashboard (songQueueOffEventIds).
+ */
 async function assertCanUseSongQueue(uid: string, eventId: unknown) {
   assert(
     typeof eventId === "string" &&
@@ -1825,6 +1828,10 @@ async function assertCanUseSongQueue(uid: string, eventId: unknown) {
   );
   const hidden = effectiveHiddenIds(overlaySnap.get("hiddenEventIds"));
   assert(!hidden.includes(eventId), "eventId is not a recognised event");
+  const queueOff = overlaySnap.get("songQueueOffEventIds");
+  if (Array.isArray(queueOff) && queueOff.includes(eventId)) {
+    throw new HttpsError("failed-precondition", "There's no song queue for this event.");
+  }
 
   return { eventId: eventId as string, overlaySnap };
 }
@@ -2173,21 +2180,28 @@ export const updateWeddingLive = onCall(
       schedule,
       emergencyContacts,
       songRequestsOverride,
+      songQueueOffEventIds,
       hiddenEventIds,
     } = (request.data ?? {}) as {
       events?: unknown;
       schedule?: unknown;
       emergencyContacts?: unknown;
       songRequestsOverride?: unknown;
+      songQueueOffEventIds?: unknown;
       hiddenEventIds?: unknown;
     };
 
     const touchesTimes = events !== undefined || schedule !== undefined;
     const touchesContacts = emergencyContacts !== undefined;
     const touchesSongOverride = songRequestsOverride !== undefined;
+    const touchesSongQueueOff = songQueueOffEventIds !== undefined;
     const touchesHidden = hiddenEventIds !== undefined;
     assert(
-      touchesTimes || touchesContacts || touchesSongOverride || touchesHidden,
+      touchesTimes ||
+        touchesContacts ||
+        touchesSongOverride ||
+        touchesSongQueueOff ||
+        touchesHidden,
       "Nothing to update."
     );
 
@@ -2206,6 +2220,14 @@ export const updateWeddingLive = onCall(
       throw new HttpsError(
         "permission-denied",
         "Only an admin can change the song-request cutoff."
+      );
+    }
+
+    // runSongQueue = admin (3), same as the DJ controls it sits beside.
+    if (touchesSongQueueOff && rank < RANK.admin) {
+      throw new HttpsError(
+        "permission-denied",
+        "Only an admin can switch song queues on or off."
       );
     }
 
@@ -2347,6 +2369,25 @@ export const updateWeddingLive = onCall(
     }
 
     /*
+     * Events whose song queue is switched OFF — absent or `[]` means every
+     * event has one. Stored as the off-list, not an on-list, so a new event
+     * (or a config/live that predates this field) gets a queue by default.
+     * Replaced whole on every save, like hiddenEventIds.
+     */
+    if (touchesSongQueueOff) {
+      assert(Array.isArray(songQueueOffEventIds), "songQueueOffEventIds must be a list");
+      const ids = songQueueOffEventIds as unknown[];
+      assert(ids.length <= EVENT_IDS.length, "Too many events");
+      for (const id of ids) {
+        assert(
+          typeof id === "string" && (EVENT_IDS as readonly string[]).includes(id),
+          "songQueueOffEventIds contains an unknown event"
+        );
+      }
+      update.songQueueOffEventIds = [...new Set(ids as string[])];
+    }
+
+    /*
      * Which ceremonies guests are not shown — for an event the couple aren't
      * sure will happen. Replaced whole on every save, like the contacts, so
      * there is no merge-mask question to get wrong: `[]` un-hides everything.
@@ -2433,6 +2474,7 @@ export const getWeddingLive = onRequest(
         schedule: data.schedule,
         emergencyContacts: data.emergencyContacts,
         songRequestsOverride: data.songRequestsOverride,
+        songQueueOffEventIds: data.songQueueOffEventIds,
         hiddenEventIds: data.hiddenEventIds,
         updatedAt: data.updatedAt,
         updatedBy: data.updatedBy,

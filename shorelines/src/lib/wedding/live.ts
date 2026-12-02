@@ -162,6 +162,7 @@ function decodeOverlay(raw: unknown): WeddingOverlay | null {
       typeof raw.songRequestsOverride === "boolean"
         ? raw.songRequestsOverride
         : undefined,
+    songQueueOffEventIds: asKnownEventIds(raw.songQueueOffEventIds),
     hiddenEventIds: asKnownEventIds(raw.hiddenEventIds),
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : undefined,
     updatedBy: typeof raw.updatedBy === "string" ? raw.updatedBy : undefined,
