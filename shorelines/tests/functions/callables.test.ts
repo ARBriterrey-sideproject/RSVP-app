@@ -908,3 +908,117 @@ describe("updateWeddingLive", () => {
     expect(doc.get("events.haldi.startsAt")).toBe("2026-12-28T10:00:00+05:30");
   });
 });
+
+describe("song queue: submitSongRequest + setSongVote", () => {
+  async function seedGuest(attending: Record<string, boolean> = { reception: true }) {
+    const uid = freshUid("guest");
+    await adminDb().collection("rsvps").doc(uid).set({ perEventAttendance: attending });
+    return { uid, token: forgedToken(uid) };
+  }
+
+  async function request(token: string, title: string, artist?: string) {
+    const res = await callFunction<{ queueId: string; merged: boolean }>(
+      "submitSongRequest",
+      { eventId: "reception", title, artist },
+      token
+    );
+    expect(res.status).toBe(200);
+    return res.result!;
+  }
+
+  afterEach(async () => {
+    for (const name of ["songQueue", "songRequests", "songVotes", "rsvps"]) {
+      const docs = await adminDb().collection(name).get();
+      await Promise.all(docs.docs.map((d) => d.ref.delete().catch(() => {})));
+    }
+  });
+
+  it("merges requests by title, ignoring case, spacing, punctuation and artist", async () => {
+    const a = await seedGuest();
+    const b = await seedGuest();
+
+    const first = await request(a.token, "Mr. Brightside");
+    const second = await request(b.token, "  mr brightside ", "The Killers");
+    expect(first.merged).toBe(false);
+    expect(second.merged).toBe(true);
+    expect(second.queueId).toBe(first.queueId);
+
+    const song = await adminDb().collection("songQueue").doc(first.queueId).get();
+    expect(song.get("requestCount")).toBe(2);
+    expect(song.get("artist")).toBe("The Killers"); // first named artist fills in
+    expect(song.get("votes")).toBe(0); // requesting is not voting
+    expect(song.get("ownerUid")).toBeUndefined(); // public doc carries no uid
+
+    const log = await adminDb().collection("songRequests").get();
+    expect(log.size).toBe(2); // every request is still logged for staff
+  });
+
+  it("refuses a guest who isn't attending that event", async () => {
+    const g = await seedGuest({ reception: false });
+    const res = await callFunction("submitSongRequest", { eventId: "reception", title: "x" }, g.token);
+    expect(res.status).toBe(400);
+  });
+
+  it("caps a guest at 3 active votes, one per song, and frees a vote on take-back", async () => {
+    const g = await seedGuest();
+    const ids: string[] = [];
+    for (const title of ["one", "two", "three", "four"]) {
+      ids.push((await request(g.token, title)).queueId);
+    }
+
+    for (const id of ids.slice(0, 3)) {
+      const res = await callFunction("setSongVote", { songId: id, voted: true }, g.token);
+      expect(res.status).toBe(200);
+    }
+
+    // Button-mash the same song: idempotent, still one vote.
+    const again = await callFunction("setSongVote", { songId: ids[0], voted: true }, g.token);
+    expect(again.status).toBe(200);
+    expect((await adminDb().collection("songQueue").doc(ids[0]).get()).get("votes")).toBe(1);
+
+    const fourth = await callFunction("setSongVote", { songId: ids[3], voted: true }, g.token);
+    expect(fourth.status).toBe(429);
+    expect(fourth.error?.status).toBe("RESOURCE_EXHAUSTED");
+
+    const back = await callFunction("setSongVote", { songId: ids[0], voted: false }, g.token);
+    expect(back.status).toBe(200);
+    expect((await adminDb().collection("songQueue").doc(ids[0]).get()).get("votes")).toBe(0);
+
+    const retry = await callFunction<{ songIds: string[] }>("setSongVote", { songId: ids[3], voted: true }, g.token);
+    expect(retry.status).toBe(200);
+    expect(retry.result!.songIds.sort()).toEqual([ids[1], ids[2], ids[3]].sort());
+  });
+
+  it("holds the cap under concurrent taps from one guest", async () => {
+    const g = await seedGuest();
+    const ids: string[] = [];
+    for (const title of ["a1", "a2", "a3", "a4", "a5"]) {
+      ids.push((await request(g.token, title)).queueId);
+    }
+    await Promise.all(ids.map((songId) => callFunction("setSongVote", { songId, voted: true }, g.token)));
+
+    const ballot = await adminDb().collection("songVotes").doc(g.uid).get();
+    expect(ballot.get("events.reception")).toHaveLength(3);
+    const snaps = await Promise.all(ids.map((id) => adminDb().collection("songQueue").doc(id).get()));
+    expect(snaps.reduce((sum, s) => sum + (s.get("votes") as number), 0)).toBe(3);
+  });
+
+  it("gives a vote back automatically once that song has been played", async () => {
+    const g = await seedGuest();
+    const ids: string[] = [];
+    for (const title of ["p1", "p2", "p3", "p4"]) {
+      ids.push((await request(g.token, title)).queueId);
+    }
+    for (const id of ids.slice(0, 3)) {
+      await callFunction("setSongVote", { songId: id, voted: true }, g.token);
+    }
+    await adminDb().collection("songQueue").doc(ids[0]).update({ status: "played" });
+
+    const res = await callFunction("setSongVote", { songId: ids[3], voted: true }, g.token);
+    expect(res.status).toBe(200);
+
+    const playedAgain = await callFunction("submitSongRequest", { eventId: "reception", title: "P1" }, g.token);
+    expect(playedAgain.status).toBe(400);
+    expect(playedAgain.error?.status).toBe("FAILED_PRECONDITION");
+  });
+});

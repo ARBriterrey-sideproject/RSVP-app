@@ -261,6 +261,40 @@ describe("songRequests/{requestId} (v2)", () => {
   });
 });
 
+describe("songQueue/{songId} — the public upvote queue", () => {
+  it("is readable by any signed-in guest, not by a signed-out client", async () => {
+    const guestDb = testEnv.authenticatedContext("guest-1").firestore();
+    await assertSucceeds(getDoc(doc(guestDb, "songQueue", "reception_abc")));
+    await assertSucceeds(getDocs(collection(guestDb, "songQueue")));
+
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+    await assertFails(getDoc(doc(anonDb, "songQueue", "reception_abc")));
+  });
+
+  it("is never client-writable, so nobody can set their own vote count", async () => {
+    const guestDb = testEnv.authenticatedContext("guest-1").firestore();
+    await assertFails(setDoc(doc(guestDb, "songQueue", "reception_abc"), { votes: 999 }));
+    const adminDb = testEnv.authenticatedContext("admin-1", { role: "admin" }).firestore();
+    await assertFails(setDoc(doc(adminDb, "songQueue", "reception_abc"), { votes: 1 }));
+  });
+});
+
+describe("songVotes/{ownerUid} — a guest's ballot", () => {
+  it("lets a guest read their own ballot and no one else's", async () => {
+    const guestDb = testEnv.authenticatedContext("guest-1").firestore();
+    await assertSucceeds(getDoc(doc(guestDb, "songVotes", "guest-1")));
+    await assertFails(getDoc(doc(guestDb, "songVotes", "guest-2")));
+    await assertFails(getDocs(collection(guestDb, "songVotes")));
+  });
+
+  it("is never client-writable, not even the owner's own ballot", async () => {
+    const guestDb = testEnv.authenticatedContext("guest-1").firestore();
+    await assertFails(
+      setDoc(doc(guestDb, "songVotes", "guest-1"), { events: { reception: ["a", "b", "c", "d"] } })
+    );
+  });
+});
+
 describe("memories/{memoryId} — the couple's private inbox", () => {
   it("lets a signed-in guest create only under their own uid", async () => {
     const guestDb = testEnv.authenticatedContext("guest-1").firestore();

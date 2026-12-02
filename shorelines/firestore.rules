@@ -149,6 +149,25 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // The public, upvotable queue. One doc per distinct song per event (doc id
+    // is derived from the title, so duplicate requests merge server-side). It
+    // carries no uid and no note — those stay in staff-only songRequests —
+    // so any signed-in guest may read it. Every write goes through
+    // submitSongRequest / setSongVote, which is where the 3-vote cap lives.
+    match /songQueue/{songId} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    // A guest's own ballot: `events.{eventId}: songId[]`. Readable by its
+    // owner so the UI can show which songs they've voted for; written only by
+    // setSongVote's transaction, never by a client.
+    match /songVotes/{ownerUid} {
+      allow get: if isOwner(ownerUid) || isStaff();
+      allow list: if isStaff();
+      allow write: if false;
+    }
+
     // ---- Memories (v2) -----------------------------------------------------
     // A private one-way inbox to the couple, NOT a public feed: guests may
     // create but never read back — not even their own.
