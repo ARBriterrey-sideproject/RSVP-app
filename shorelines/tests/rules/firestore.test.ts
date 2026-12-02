@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, it } from "vitest";
 import { assertFails, assertSucceeds, type RulesTestEnvironment } from "@firebase/rules-unit-testing";
-import { collection, collectionGroup, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, type Firestore } from "firebase/firestore";
+import { collection, collectionGroup, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, query, where, type Firestore } from "firebase/firestore";
 import { makeFirestoreTestEnv } from "./env";
 
 /**
@@ -257,6 +257,51 @@ describe("songRequests/{requestId} (v2)", () => {
       .firestore();
     await assertFails(
       setDoc(doc(coordinatorDb, "songRequests", "r1"), { title: "x" })
+    );
+  });
+});
+
+describe("songQueue/{songId} — the public upvote queue", () => {
+  it("is readable by any signed-in guest, not by a signed-out client", async () => {
+    const guestDb = testEnv.authenticatedContext("guest-1").firestore();
+    await assertSucceeds(getDoc(doc(guestDb, "songQueue", "reception_abc")));
+    await assertSucceeds(getDocs(collection(guestDb, "songQueue")));
+
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+    await assertFails(getDoc(doc(anonDb, "songQueue", "reception_abc")));
+  });
+
+  it("is never client-writable, so nobody can set their own vote count", async () => {
+    const guestDb = testEnv.authenticatedContext("guest-1").firestore();
+    await assertFails(setDoc(doc(guestDb, "songQueue", "reception_abc"), { votes: 999 }));
+    const adminDb = testEnv.authenticatedContext("admin-1", { role: "admin" }).firestore();
+    await assertFails(setDoc(doc(adminDb, "songQueue", "reception_abc"), { votes: 1 }));
+  });
+});
+
+describe("songVotes/{songId}_{uid} — one doc per vote", () => {
+  it("lets a guest read their own votes and no one else's", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, "songVotes", "reception_aaa_guest-1"), { ownerUid: "guest-1", eventId: "reception", songId: "reception_aaa" });
+      await setDoc(doc(db, "songVotes", "reception_aaa_guest-2"), { ownerUid: "guest-2", eventId: "reception", songId: "reception_aaa" });
+    });
+    const guestDb = testEnv.authenticatedContext("guest-1").firestore();
+    await assertSucceeds(getDoc(doc(guestDb, "songVotes", "reception_aaa_guest-1")));
+    await assertFails(getDoc(doc(guestDb, "songVotes", "reception_aaa_guest-2")));
+    await assertSucceeds(
+      getDocs(query(collection(guestDb, "songVotes"), where("ownerUid", "==", "guest-1")))
+    );
+    await assertFails(getDocs(collection(guestDb, "songVotes")));
+    await assertFails(
+      getDocs(query(collection(guestDb, "songVotes"), where("ownerUid", "==", "guest-2")))
+    );
+  });
+
+  it("is never client-writable, so a guest can't forge a vote", async () => {
+    const guestDb = testEnv.authenticatedContext("guest-1").firestore();
+    await assertFails(
+      setDoc(doc(guestDb, "songVotes", "reception_aaa_guest-1"), { ownerUid: "guest-1", eventId: "reception", songId: "reception_aaa" })
     );
   });
 });

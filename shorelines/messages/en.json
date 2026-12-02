@@ -123,8 +123,8 @@
     },
     "songRequests": {
       "title": "Song requests",
-      "body": "Tell the DJ what to play at {event}.",
-      "cta": "Request a song",
+      "body": "Add a song or upvote what's queued for {event}. Most votes play first.",
+      "cta": "See the queue",
       "overrideNote": "Normally closed by now — open a little longer tonight.",
       "titleLabel": "Song title",
       "artistLabel": "Artist (optional)",
@@ -132,7 +132,16 @@
       "submit": "Send request",
       "submitting": "Sending…",
       "sendFailed": "That didn’t send. Try again.",
-      "sent": "Sent — thanks!"
+      "sent": "Sent — thanks!",
+      "close": "Close",
+      "queueHeading": "Up next",
+      "loading": "Loading the queue…",
+      "queueEmpty": "No songs yet. Be the first.",
+      "upvote": "Upvote {song}",
+      "removeVote": "Remove your vote for {song}",
+      "voteFailed": "That vote didn't go through. Try again.",
+      "addHeading": "Add a song",
+      "merged": "Already in the queue, so your request was added to it."
     }
   },
   "upcoming": {

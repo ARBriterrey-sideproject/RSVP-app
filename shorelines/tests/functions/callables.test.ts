@@ -908,3 +908,125 @@ describe("updateWeddingLive", () => {
     expect(doc.get("events.haldi.startsAt")).toBe("2026-12-28T10:00:00+05:30");
   });
 });
+
+describe("song queue: submitSongRequest + setSongVote", () => {
+  async function seedGuest(attending: Record<string, boolean> = { reception: true }) {
+    const uid = freshUid("guest");
+    await adminDb().collection("rsvps").doc(uid).set({ perEventAttendance: attending });
+    return { uid, token: forgedToken(uid) };
+  }
+
+  async function request(token: string, title: string, artist?: string) {
+    const res = await callFunction<{ queueId: string; merged: boolean }>(
+      "submitSongRequest",
+      { eventId: "reception", title, artist },
+      token
+    );
+    expect(res.status).toBe(200);
+    return res.result!;
+  }
+
+  afterEach(async () => {
+    for (const name of ["songQueue", "songRequests", "songVotes", "rsvps"]) {
+      const docs = await adminDb().collection(name).get();
+      await Promise.all(docs.docs.map((d) => d.ref.delete().catch(() => {})));
+    }
+  });
+
+  it("merges requests by title, ignoring case, spacing, punctuation and artist", async () => {
+    const a = await seedGuest();
+    const b = await seedGuest();
+
+    const first = await request(a.token, "Mr. Brightside");
+    const second = await request(b.token, "  mr brightside ", "The Killers");
+    expect(first.merged).toBe(false);
+    expect(second.merged).toBe(true);
+    expect(second.queueId).toBe(first.queueId);
+
+    const song = await adminDb().collection("songQueue").doc(first.queueId).get();
+    expect(song.get("requestCount")).toBe(2);
+    expect(song.get("artist")).toBe("The Killers"); // first named artist fills in
+    expect(song.get("votes")).toBe(0); // requesting is not voting
+    expect(song.get("ownerUid")).toBeUndefined(); // public doc carries no uid
+
+    const log = await adminDb().collection("songRequests").get();
+    expect(log.size).toBe(2); // every request is still logged for staff
+  });
+
+  it("refuses a guest who isn't attending that event", async () => {
+    const g = await seedGuest({ reception: false });
+    const res = await callFunction("submitSongRequest", { eventId: "reception", title: "x" }, g.token);
+    expect(res.status).toBe(400);
+  });
+
+  it("allows one vote per song, with no cap across songs, and toggles back off", async () => {
+    const g = await seedGuest();
+    const ids: string[] = [];
+    for (const title of ["one", "two", "three", "four", "five"]) {
+      ids.push((await request(g.token, title)).queueId);
+    }
+
+    // No 3-vote cap any more: a guest can upvote every song.
+    for (const id of ids) {
+      const res = await callFunction("setSongVote", { songId: id, voted: true }, g.token);
+      expect(res.status).toBe(200);
+    }
+
+    // Button-mash the same song: idempotent, still one vote.
+    const again = await callFunction("setSongVote", { songId: ids[0], voted: true }, g.token);
+    expect(again.status).toBe(200);
+    expect((await adminDb().collection("songQueue").doc(ids[0]).get()).get("votes")).toBe(1);
+
+    const back = await callFunction("setSongVote", { songId: ids[0], voted: false }, g.token);
+    expect(back.status).toBe(200);
+    expect((await adminDb().collection("songQueue").doc(ids[0]).get()).get("votes")).toBe(0);
+    expect((await adminDb().collection("songVotes").doc(`${ids[0]}_${g.uid}`).get()).exists).toBe(false);
+  });
+
+  it("counts one vote per guest per song under concurrent taps", async () => {
+    const a = await seedGuest();
+    const b = await seedGuest();
+    const { queueId } = await request(a.token, "race");
+
+    await Promise.all([
+      ...Array.from({ length: 5 }, () => callFunction("setSongVote", { songId: queueId, voted: true }, a.token)),
+      ...Array.from({ length: 5 }, () => callFunction("setSongVote", { songId: queueId, voted: true }, b.token)),
+    ]);
+
+    expect((await adminDb().collection("songQueue").doc(queueId).get()).get("votes")).toBe(2);
+  });
+
+  it("closes requests and votes 30 minutes before the event unless staff lift the cutoff", async () => {
+    const g = await seedGuest();
+    const { queueId } = await request(g.token, "before cutoff");
+
+    // Pull the reception's start to 20 minutes from now: inside the cutoff.
+    const soon = new Date(Date.now() + 20 * 60 * 1000).toISOString();
+    await adminDb().collection("config").doc("live").set({ events: { reception: { startsAt: soon } } });
+
+    const closedRequest = await callFunction("submitSongRequest", { eventId: "reception", title: "late" }, g.token);
+    expect(closedRequest.status).toBe(400);
+    const closedVote = await callFunction("setSongVote", { songId: queueId, voted: true }, g.token);
+    expect(closedVote.status).toBe(400);
+
+    await adminDb().collection("config").doc("live").set({ songRequestsOverride: true }, { merge: true });
+    expect((await callFunction("setSongVote", { songId: queueId, voted: true }, g.token)).status).toBe(200);
+    expect((await callFunction("submitSongRequest", { eventId: "reception", title: "late" }, g.token)).status).toBe(200);
+
+    await adminDb().collection("config").doc("live").delete();
+  });
+
+  it("refuses a vote on, or a re-request of, a song that's been played", async () => {
+    const g = await seedGuest();
+    const { queueId } = await request(g.token, "played one");
+    await adminDb().collection("songQueue").doc(queueId).update({ status: "played" });
+
+    const vote = await callFunction("setSongVote", { songId: queueId, voted: true }, g.token);
+    expect(vote.status).toBe(400);
+    expect(vote.error?.status).toBe("FAILED_PRECONDITION");
+
+    const again = await callFunction("submitSongRequest", { eventId: "reception", title: "Played One" }, g.token);
+    expect(again.status).toBe(400);
+    expect(again.error?.status).toBe("FAILED_PRECONDITION");
+  });
+});

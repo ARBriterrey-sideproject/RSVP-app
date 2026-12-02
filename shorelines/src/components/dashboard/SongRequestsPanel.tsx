@@ -9,7 +9,7 @@ import { PanelNote } from "./panelKit";
 
 /**
  * Read-only queue, grouped by event — the DJ works from this screen, nobody
- * edits a request from here. The 1-hour cutoff itself is enforced server-side
+ * edits a request from here. The 30-minute cutoff itself is enforced server-side
  * (`submitSongRequest`); the override toggle below is the only lever staff
  * have on it, and it's admin-only even though the queue itself is visible to
  * any coordinator.
@@ -109,7 +109,7 @@ export function SongRequestsPanel({
   return (
     <div className="mt-3">
       <PanelNote>
-        Requests close an hour before each event unless you lift it below.
+        Requests and votes close 30 minutes before each event unless you lift it below.
       </PanelNote>
 
       {canOverride ? (
@@ -120,8 +120,8 @@ export function SongRequestsPanel({
             </p>
             <p className="mt-0.5 font-sans text-[11.5px] leading-snug text-driftwood-faint">
               {override
-                ? "Guests can request songs right up to any event."
-                : "Requests close an hour before each event starts."}
+                ? "Guests can request and vote on songs at any time, even during an event."
+                : "Requests and votes close 30 minutes before each event starts."}
             </p>
           </div>
           <button

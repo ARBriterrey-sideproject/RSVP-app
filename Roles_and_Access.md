@@ -241,7 +241,8 @@ The `{ownerUid}` path segment is what stops guests overwriting each other's uplo
 | `sendChatMessage` | any signed-in user | A guest may target `group` or only their own `dm_{uid}`; staff may target any room. Rejects a guest under the 3-second send cooldown (`chatCooldowns/{uid}`); staff are exempt |
 | `moderateChatMessage` | rank ≥ `coordinator` | `flag` / `unflag` / `delete` on any message in any room |
 | `castVote` | any signed-in user | Rejects a second vote on the same poll (`already-exists`) via the compound doc id, and any vote once `polls/{id}.status` isn't `"open"` |
-| `submitSongRequest` | any signed-in user attending that event | Rejects a request inside the 1-hour cutoff before the event's real (overlay-adjusted) start time, unless `config/live.songRequestsOverride` is set |
+| `setSongVote` | any signed-in user attending that song's event | One vote per song per guest (doc `songVotes/{songId}_{uid}`), toggled on/off in a transaction with the song's `votes` counter; same 30-minute cutoff and override as requests |
+| `submitSongRequest` | any signed-in user attending that event | Rejects a request inside the 30-minute cutoff before the event's real (overlay-adjusted) start time, unless `config/live.songRequestsOverride` is set |
 | `setAlbumVisibility` | rank ≥ `admin` | Sets `albumSettings/{eventId}.visibility` to `"shared"` or `"private"` — a coordinator or the couple get `permission-denied` |
 | `listEventPhotos` | rank ≥ `coordinator`, **and** below `couple` requires a live `staffPhotoAccess` grant for the caller | Lists an event's uploaded photos via the Admin SDK — the dashboard's only read path onto Storage's `photos/`, since the rule there is `isCouple()`. Backs both the manage and view-only flavors of the Photo albums panel |
 | `setStaffPhotoAccess` | rank ≥ `admin` | Writes or deletes `staffPhotoAccess/{identity}`. A grant for a couple/admin identity is accepted but never read, since they already pass by rank |

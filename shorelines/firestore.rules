@@ -139,13 +139,34 @@ service cloud.firestore {
     }
 
     // ---- Song requests (v2) ------------------------------------------------
-    // Cutoff (1 hour before the event, or open indefinitely if the couple/admin
-    // has set config/live.songRequestsOverride) is checked server-side in the
+    // Cutoff (30 minutes before the event, or open indefinitely if staff have
+    // set config/live.songRequestsOverride) is checked server-side in the
     // submitSongRequest callable, against the event's real, overlay-adjusted
     // start time — never against anything the client sends.
     match /songRequests/{requestId} {
       // Whoever is running the music on the night — coordinator included.
       allow read: if isStaff();
+      allow write: if false;
+    }
+
+    // The public, upvotable queue. One doc per distinct song per event (doc id
+    // is derived from the title, so duplicate requests merge server-side). It
+    // carries no uid and no note — those stay in staff-only songRequests —
+    // so any signed-in guest may read it. Every write goes through
+    // submitSongRequest / setSongVote, which is where one-vote-per-song lives.
+    match /songQueue/{songId} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    // One doc per vote: songVotes/{songId}_{uid}. Its existence IS the vote,
+    // written and deleted only by setSongVote's transaction. A guest may read
+    // their own votes (to colour the arrows they've tapped), never anyone
+    // else's: `get` by the uid suffix on the id, `list` only when the query
+    // itself is filtered to their own ownerUid.
+    match /songVotes/{voteId} {
+      allow get: if isStaff() || (isSignedIn() && voteId.matches('.*_' + request.auth.uid));
+      allow list: if isStaff() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
       allow write: if false;
     }
 

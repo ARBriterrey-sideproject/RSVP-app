@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { FieldValue, Timestamp, getFirestore } from "firebase-admin/firestore";
@@ -1575,7 +1575,7 @@ const CHAT_COOLDOWN_MS = 3_000;
 const MAX_CHAT_LEN = 500;
 const MAX_SONG_LEN = 120;
 const MAX_ARTIST_LEN = 120;
-const SONG_REQUEST_CUTOFF_MS = 60 * 60 * 1000;
+const SONG_REQUEST_CUTOFF_MS = 30 * 60 * 1000;
 const ALBUM_VISIBILITIES = ["shared", "private"] as const;
 
 function isValidRoomId(roomId: string): boolean {
@@ -1759,12 +1759,85 @@ export const castVote = onCall(
   }
 );
 
+type SongStatus = "queued" | "playing" | "played" | "removed";
+
 /**
- * A DJ song request. Cutoff is 1 hour before the event's real, possibly
- * overlay-adjusted start time — read the same overlay-first-then-literal way
- * the client does, never trusting a client-sent time — unless the couple/admin
- * has set config/live.songRequestsOverride, which keeps every event's queue
- * open regardless of the clock.
+ * What makes two requests "the same song": the title only, folded to
+ * lowercase letters/digits/combining marks (marks matter — Devanagari vowel
+ * signs are \p{M}, and dropping them would merge different Hindi titles).
+ * Artist is deliberately left out: most guests skip it, and "Mr Brightside"
+ * with no artist splitting from "Mr Brightside / The Killers" would halve the
+ * song's votes, which is the exact failure a shared queue exists to avoid.
+ */
+function songDedupeKey(title: string): string {
+  return title
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
+}
+
+/**
+ * Deterministic queue doc id, so "does this song already exist?" is a single
+ * doc read inside the transaction rather than a query — two guests requesting
+ * the same song at the same instant both land on the same doc.
+ */
+function songQueueId(eventId: string, title: string): string {
+  const digest = createHash("sha256").update(songDedupeKey(title)).digest("hex");
+  return `${eventId}_${digest.slice(0, 24)}`;
+}
+
+/**
+ * Whether the song queue for this event takes requests and votes right now:
+ * until 30 minutes before the event's real, overlay-adjusted start, then
+ * closed — guests should be dancing, not on their phones. Staff can reopen it
+ * with config/live.songRequestsOverride (the "lift cutoff" toggle), which
+ * keeps every event's queue open regardless of the clock.
+ * Times are never taken from the client.
+ */
+function songQueueOpen(
+  overlaySnap: FirebaseFirestore.DocumentSnapshot,
+  eventId: string,
+  nowMs: number
+): boolean {
+  if (overlaySnap.get("songRequestsOverride") === true) return true;
+  const startsAtMs = Date.parse(
+    (overlaySnap.get(`events.${eventId}.startsAt`) as string | undefined) ??
+      EVENT_START_TIMES[eventId].startsAt
+  );
+  return nowMs < startsAtMs - SONG_REQUEST_CUTOFF_MS;
+}
+
+/** Shared by submitSongRequest and setSongVote: attending, and not hidden. */
+async function assertCanUseSongQueue(uid: string, eventId: unknown) {
+  assert(
+    typeof eventId === "string" &&
+      Object.prototype.hasOwnProperty.call(EVENT_START_TIMES, eventId),
+    "eventId is not a recognised event"
+  );
+
+  const [rsvpSnap, overlaySnap] = await Promise.all([
+    db.collection("rsvps").doc(uid).get(),
+    db.collection("config").doc("live").get(),
+  ]);
+  assert(
+    rsvpSnap.exists && rsvpSnap.get(`perEventAttendance.${eventId}`) === true,
+    "You're not attending that event."
+  );
+  const hidden = effectiveHiddenIds(overlaySnap.get("hiddenEventIds"));
+  assert(!hidden.includes(eventId), "eventId is not a recognised event");
+
+  return { eventId: eventId as string, overlaySnap };
+}
+
+/**
+ * Add a song to an event's public queue (`songQueue`), or merge into the
+ * existing entry if someone already asked for the same title (see
+ * songDedupeKey). Every request is still logged privately in `songRequests`
+ * with who asked and their note, for staff — the public queue carries no uid
+ * and no note, which is why it's a separate collection rather than opening
+ * `songRequests` to guests.
+ *
+ * Requesting does not cast a vote; voting is setSongVote.
  */
 export const submitSongRequest = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
@@ -1774,55 +1847,154 @@ export const submitSongRequest = onCall(
       throw new HttpsError("unauthenticated", "Sign in before requesting a song.");
     }
 
-    const { eventId, title, artist, note } = (request.data ?? {}) as {
+    const { eventId: rawEventId, title, artist, note } = (request.data ?? {}) as {
       eventId?: unknown;
       title?: unknown;
       artist?: unknown;
       note?: unknown;
     };
+    const { eventId, overlaySnap } = await assertCanUseSongQueue(uid, rawEventId);
+
     assert(
-      typeof eventId === "string" &&
-        Object.prototype.hasOwnProperty.call(EVENT_START_TIMES, eventId),
-      "eventId is not a recognised event"
+      songQueueOpen(overlaySnap, eventId, Date.now()),
+      "Song requests for this event are closed right now."
     );
 
-    const rsvpSnap = await db.collection("rsvps").doc(uid).get();
+    const cleanTitle = cleanString(title, MAX_SONG_LEN, "title");
+    const cleanArtist = optionalString(artist, MAX_ARTIST_LEN, "artist");
+    const cleanNote = optionalString(note, MAX_NOTE_LEN, "note");
     assert(
-      rsvpSnap.exists && rsvpSnap.get(`perEventAttendance.${eventId}`) === true,
-      "You're not attending that event."
+      songDedupeKey(cleanTitle).length > 0,
+      "title must contain at least one letter or number"
     );
 
-    const overlaySnap = await db.collection("config").doc("live").get();
-    const hidden = effectiveHiddenIds(overlaySnap.get("hiddenEventIds"));
-    assert(
-      !hidden.includes(eventId),
-      "eventId is not a recognised event"
-    );
-    const overrideStart = overlaySnap.get(`events.${eventId}.startsAt`) as
-      | string
-      | undefined;
-    const startsAtMs = Date.parse(
-      overrideStart ?? EVENT_START_TIMES[eventId as string].startsAt
-    );
+    const queueRef = db.collection("songQueue").doc(songQueueId(eventId, cleanTitle));
+    const requestRef = db.collection("songRequests").doc();
 
-    const deadlineLifted = overlaySnap.get("songRequestsOverride") === true;
-    if (!deadlineLifted) {
-      assert(
-        Date.now() < startsAtMs - SONG_REQUEST_CUTOFF_MS,
-        "Song requests for this event have closed."
-      );
-    }
+    const merged = await db.runTransaction(async (tx) => {
+      const queueSnap = await tx.get(queueRef);
 
-    const ref = await db.collection("songRequests").add({
-      eventId,
-      ownerUid: uid,
-      title: cleanString(title, MAX_SONG_LEN, "title"),
-      artist: optionalString(artist, MAX_ARTIST_LEN, "artist"),
-      note: optionalString(note, MAX_NOTE_LEN, "note"),
-      createdAt: FieldValue.serverTimestamp(),
+      if (queueSnap.exists) {
+        const status = queueSnap.get("status") as SongStatus;
+        if (status === "played" || status === "playing") {
+          throw new HttpsError("failed-precondition", "That song has already been played.");
+        }
+        if (status === "removed") {
+          throw new HttpsError("failed-precondition", "That song can't be requested.");
+        }
+        const update: Record<string, unknown> = {
+          requestCount: FieldValue.increment(1),
+        };
+        // First guest to name the artist fills it in for everyone.
+        if (cleanArtist && !queueSnap.get("artist")) update.artist = cleanArtist;
+        tx.update(queueRef, update);
+      } else {
+        tx.create(queueRef, {
+          eventId,
+          title: cleanTitle,
+          artist: cleanArtist,
+          votes: 0,
+          requestCount: 1,
+          status: "queued" satisfies SongStatus,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+      }
+
+      tx.create(requestRef, {
+        eventId,
+        ownerUid: uid,
+        title: cleanTitle,
+        artist: cleanArtist,
+        note: cleanNote,
+        queueId: queueRef.id,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+
+      return queueSnap.exists;
     });
 
-    return { ok: true, id: ref.id };
+    return { ok: true, id: requestRef.id, queueId: queueRef.id, merged };
+  }
+);
+
+/**
+ * Upvote a song, or take the upvote back. One vote per song per guest, and
+ * no cap on how many songs a guest votes for — so mashing the arrow can only
+ * ever toggle the same single vote.
+ *
+ * A vote is its own doc, songVotes/{songId}_{uid}, the same compound-id
+ * pattern pollVotes uses: the doc existing IS the vote. The vote doc and the
+ * song's `votes` counter change in one transaction, so they can't drift apart
+ * even when the same guest's taps race each other.
+ *
+ * Idempotent: `voted: true` when you've already voted (or `false` when you
+ * haven't) is a no-op, not an error, so a double-tap can't fail or
+ * double-count. Voting obeys the same open/closed window as requesting.
+ */
+export const setSongVote = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const uid = request.auth?.uid;
+    if (!uid) {
+      throw new HttpsError("unauthenticated", "Sign in before voting.");
+    }
+
+    const { songId, voted } = (request.data ?? {}) as {
+      songId?: unknown;
+      voted?: unknown;
+    };
+    assert(
+      typeof songId === "string" && /^[a-z]+_[0-9a-f]{24}$/.test(songId),
+      "songId is not recognised"
+    );
+    assert(typeof voted === "boolean", "voted must be true or false");
+
+    // The event comes from the song's own doc, never from the client.
+    const songRef = db.collection("songQueue").doc(songId as string);
+    const preSnap = await songRef.get();
+    if (!preSnap.exists) {
+      throw new HttpsError("not-found", "That song isn't in the queue.");
+    }
+    const { eventId, overlaySnap } = await assertCanUseSongQueue(
+      uid,
+      preSnap.get("eventId")
+    );
+    assert(
+      songQueueOpen(overlaySnap, eventId, Date.now()),
+      "Voting for this event is closed right now."
+    );
+
+    const voteRef = db.collection("songVotes").doc(`${songId}_${uid}`);
+
+    await db.runTransaction(async (tx) => {
+      const [songSnap, voteSnap] = await Promise.all([
+        tx.get(songRef),
+        tx.get(voteRef),
+      ]);
+      if (!songSnap.exists) {
+        throw new HttpsError("not-found", "That song isn't in the queue.");
+      }
+      if (voted === voteSnap.exists) return; // already in the state asked for
+
+      if (songSnap.get("status") !== "queued") {
+        throw new HttpsError("failed-precondition", "That song isn't open for votes any more.");
+      }
+
+      if (voted) {
+        tx.create(voteRef, {
+          songId,
+          eventId,
+          ownerUid: uid,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+        tx.update(songRef, { votes: FieldValue.increment(1) });
+      } else {
+        tx.delete(voteRef);
+        tx.update(songRef, { votes: FieldValue.increment(-1) });
+      }
+    });
+
+    return { ok: true, voted };
   }
 );
 

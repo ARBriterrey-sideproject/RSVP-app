@@ -75,7 +75,7 @@ const CAPABILITIES = {
   moderateChat: RANK.coordinator,
   /** The song-request queue — read-only for logistics. */
   viewSongRequests: RANK.coordinator,
-  /** Past the 1-hour cutoff, for every event, not just logistics. */
+  /** Past the 30-minute cutoff, for every event, not just logistics. */
   overrideSongDeadline: RANK.admin,
   /** Poll authoring writes `polls/` directly — the couple's call, like the guest list itself. */
   managePolls: RANK.couple,
