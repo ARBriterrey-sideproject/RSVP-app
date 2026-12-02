@@ -21,6 +21,7 @@ import { useEffect, useMemo, useState } from "react";
 import { onAuthStateChanged } from "firebase/auth";
 import { onSnapshot } from "firebase/firestore";
 import { ChevronUp, Music2 } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { getFirebase } from "@/lib/firebase/client";
 import {
   myVotesQuery,
@@ -149,6 +150,24 @@ export function SongQueue({
     return song.votes;
   }
 
+  /*
+   * Re-sort on the client by the *shown* count, same rule as the server query
+   * (most votes, then first asked). Without this, your tap changes the number
+   * at once but the row only moves ~half a second later when the server's
+   * snapshot lands — two separate jolts. With it, number and position move
+   * together, and the snapshot then agrees, so nothing moves twice.
+   */
+  const orderedSongs = (songs ?? [])
+    .map((song) => ({ song, count: shownCount(song) }))
+    .sort(
+      (a, b) =>
+        b.count - a.count ||
+        (a.song.createdAt?.toMillis() ?? 0) - (b.song.createdAt?.toMillis() ?? 0)
+    );
+
+  // Guests who've asked their OS for less motion get instant reorders.
+  const reduceMotion = useReducedMotion();
+
   return (
     <div className="rounded-card border border-driftwood/[0.08] bg-foam px-5 py-4.5">
       <button
@@ -196,12 +215,29 @@ export function SongQueue({
             </p>
           ) : (
             <ol className="mt-2 flex flex-col">
-              {songs.map((song) => {
+              {/*
+                `layout` is a FLIP animation: when a row's position in the list
+                changes, motion measures where it was and where it is now, then
+                slides it between the two instead of letting it jump. A soft
+                spring (no bounce) keeps it calm when several rows shift at
+                once. New songs fade in; `initial={false}` stops the whole list
+                fading in when the card first opens.
+              */}
+              <AnimatePresence initial={false}>
+              {orderedSongs.map(({ song, count }) => {
                 const voted = shownVotes.has(song.id);
                 return (
-                  <li
+                  <motion.li
                     key={song.id}
-                    className="flex items-center gap-3 border-b border-driftwood/[0.06] py-2.5 last:border-b-0"
+                    layout={reduceMotion ? false : "position"}
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{
+                      layout: { type: "spring", stiffness: 260, damping: 32, mass: 0.9 },
+                      opacity: { duration: 0.2 },
+                    }}
+                    className="flex items-center gap-3 border-b border-driftwood/[0.06] bg-foam py-2.5 last:border-b-0"
                   >
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-sans text-[14px] font-medium text-driftwood">
@@ -230,12 +266,13 @@ export function SongQueue({
                     >
                       <ChevronUp aria-hidden className="size-4.5" strokeWidth={2.5} />
                       <span className="font-sans text-[12px] font-semibold tabular-nums">
-                        {shownCount(song)}
+                        {count}
                       </span>
                     </button>
-                  </li>
+                  </motion.li>
                 );
               })}
+              </AnimatePresence>
             </ol>
           )}
           {voteError ? (
