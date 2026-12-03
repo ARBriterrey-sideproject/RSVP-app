@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { onSnapshot } from "firebase/firestore";
 import type { EventId, WeddingConfig, WeddingOverlay } from "@/content/schema";
 import { getFirebase } from "@/lib/firebase/client";
@@ -36,7 +37,7 @@ const sectionLabel =
   "font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-faint";
 
 /** Up-next order, the same order guests see: most votes, then first asked. */
-function byVotes(a: QueuedSong, b: QueuedSong): number {
+export function byVotes(a: QueuedSong, b: QueuedSong): number {
   if (b.votes !== a.votes) return b.votes - a.votes;
   return (a.createdAt?.toMillis() ?? 0) - (b.createdAt?.toMillis() ?? 0);
 }
@@ -45,7 +46,7 @@ function byVotes(a: QueuedSong, b: QueuedSong): number {
  * The event a DJ most likely wants: the one running now, else the next one to
  * start, else the last one. Only a default — the pills let them switch.
  */
-function defaultEventId(config: WeddingConfig, now: number): EventId | null {
+export function defaultEventId(config: WeddingConfig, now: number): EventId | null {
   const events = [...config.events].sort(
     (a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt)
   );
@@ -107,7 +108,9 @@ function SongCard({
         ]
       : song.status === "playing"
         ? [
-            { label: "Played", status: "played", primary: true },
+            // Marks it played and empties Now playing — for when the DJ
+            // moves on to something nobody requested.
+            { label: "Stop · playing something else", status: "played", primary: true },
             { label: "Back to queue", status: "queued" },
           ]
         : [{ label: "Back to queue", status: "queued" }];
@@ -314,6 +317,19 @@ export function SongRequestsPanel({
         Guests add songs and upvote them; most votes plays first. Requests and votes
         close 30 minutes before each event unless you lift it below.
       </PanelNote>
+
+      <Link
+        href="/dashboard/dj"
+        className="mt-3 flex items-center justify-between gap-3 rounded-card bg-tideline px-4 py-3.5 text-foam transition-colors hover:bg-deeptide-deep"
+      >
+        <span>
+          <span className="block font-sans text-[14px] font-medium">Open the DJ display</span>
+          <span className="mt-0.5 block font-sans text-[11.5px] text-foam/70">
+            Full screen, big type, for the laptop in the booth.
+          </span>
+        </span>
+        <span aria-hidden className="font-sans text-[18px]">→</span>
+      </Link>
 
       {canOverride ? (
         <div className="mt-3 flex items-center justify-between gap-3 rounded-card bg-white p-3.5 ring-1 ring-hairline/50">

@@ -100,6 +100,11 @@ export interface QueuedSong {
   votes: number;
   requestCount: number;
   createdAt: Timestamp | null;
+  /**
+   * When the DJ last changed its status (set by setSongStatus). For a
+   * "playing" song, that's when it started — used to hide a stale Now playing.
+   */
+  statusUpdatedAt: Timestamp | null;
 }
 
 /**
@@ -128,6 +133,7 @@ export function queuedSongFromDoc(docSnap: QueryDocumentSnapshot): QueuedSong {
     votes: typeof data.votes === "number" ? data.votes : 0,
     requestCount: typeof data.requestCount === "number" ? data.requestCount : 1,
     createdAt: data.createdAt ?? null,
+    statusUpdatedAt: data.statusUpdatedAt ?? null,
   };
 }
 
