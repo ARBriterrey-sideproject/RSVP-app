@@ -184,7 +184,7 @@ export function staffSongQueueQuery(db: Firestore, eventId: EventId) {
   return query(collection(db, "songQueue"), where("eventId", "==", eventId));
 }
 
-/** DJ controls. Admin-only (`runSongQueue`), enforced in the callable. */
+/** DJ controls (`runSongQueue`, DJ and up), enforced in the callable. */
 export async function setSongStatus(songId: string, status: SongStatus): Promise<void> {
   const { functions } = getFirebase();
   const call = httpsCallable<{ songId: string; status: SongStatus }, { ok: boolean }>(

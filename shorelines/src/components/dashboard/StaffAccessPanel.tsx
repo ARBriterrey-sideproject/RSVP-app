@@ -39,6 +39,7 @@ const ROLE_LABEL: Record<string, string> = {
   admin: "Admin",
   couple: "Couple",
   coordinator: "Coordinator",
+  dj: "DJ (songs only)",
 };
 
 export function StaffAccessPanel() {

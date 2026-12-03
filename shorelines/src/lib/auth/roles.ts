@@ -15,7 +15,7 @@
  * not being able to import TypeScript.
  */
 
-export const STAFF_ROLES = ["coordinator", "couple", "admin"] as const;
+export const STAFF_ROLES = ["dj", "coordinator", "couple", "admin"] as const;
 export type StaffRole = (typeof STAFF_ROLES)[number];
 
 /**
@@ -25,9 +25,16 @@ export type StaffRole = (typeof STAFF_ROLES)[number];
  * with things the bride isn't.
  */
 const RANK: Record<StaffRole, number> = {
-  coordinator: 1,
-  couple: 2,
-  admin: 3,
+  /**
+   * The bottom rung: the person running the music. Below coordinator on
+   * purpose — a DJ gets the song queue and nothing about guests (no replies,
+   * phone numbers, travel, chat, messages or photos). Every guest-facing
+   * capability is pinned at coordinator or above, so it stays out of reach.
+   */
+  dj: 1,
+  coordinator: 2,
+  couple: 3,
+  admin: 4,
 };
 
 /**
@@ -73,16 +80,22 @@ const CAPABILITIES = {
 
   /** Flag/delete group chat messages, and read+answer concierge threads. */
   moderateChat: RANK.coordinator,
-  /** The song-request queue — read-only for logistics. */
-  viewSongRequests: RANK.coordinator,
+  /** The song-request queue, guests' notes and the DJ display. */
+  viewSongRequests: RANK.dj,
   /** Past the 30-minute cutoff, for every event, not just logistics. */
   overrideSongDeadline: RANK.admin,
   /**
    * DJ controls: mark a song playing / played / removed, or put it back.
-   * Admin-only for now, same as the cutoff switch; lower it if the DJ ends up
-   * on a coordinator account. Mirrors the check in `setSongStatus`.
+   * The DJ's whole job, so it sits at the DJ's rank (and everyone above
+   * inherits it). Mirrors the check in `setSongStatus`.
    */
-  runSongQueue: RANK.admin,
+  runSongQueue: RANK.dj,
+  /**
+   * Switch an event's song queue on or off for guests. Admin-only — the
+   * couple chose that deliberately. Mirrors the `songQueueOffEventIds` check
+   * in `updateWeddingLive`.
+   */
+  toggleSongQueue: RANK.admin,
   /** Poll authoring writes `polls/` directly — the couple's call, like the guest list itself. */
   managePolls: RANK.couple,
   /** Per-event shared/private toggle and browsing/deleting uploaded photos. */
@@ -117,5 +130,9 @@ export const ROLE_COPY: Record<StaffRole, { label: string; description: string }
     coordinator: {
       label: "Coordinator",
       description: "Guest numbers, travel and logistics.",
+    },
+    dj: {
+      label: "DJ",
+      description: "The song queue and the DJ display. Nothing about guests.",
     },
   };

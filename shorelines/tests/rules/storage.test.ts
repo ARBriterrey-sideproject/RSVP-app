@@ -182,3 +182,24 @@ describe("catch-all", () => {
     );
   });
 });
+
+describe("the dj role", () => {
+  it("can't read guests' photos or voice-note memories", async () => {
+    const guest = testEnv.authenticatedContext("guest-1").storage();
+    await assertSucceeds(
+      uploadBytes(ref(guest, "photos/reception/guest-1/f1.jpg"), SMALL_IMAGE, {
+        contentType: "image/jpeg",
+      })
+    );
+    await assertSucceeds(
+      uploadBytes(ref(guest, "memories/guest-1/v1.webm"), SMALL_AUDIO, {
+        contentType: "audio/webm",
+      })
+    );
+
+    const dj = testEnv.authenticatedContext("dj-1", { role: "dj" }).storage();
+    await assertFails(getBytes(ref(dj, "photos/reception/guest-1/f1.jpg")));
+    await assertFails(getBytes(ref(dj, "memories/guest-1/v1.webm")));
+    await assertFails(deleteObject(ref(dj, "photos/reception/guest-1/f1.jpg")));
+  });
+});

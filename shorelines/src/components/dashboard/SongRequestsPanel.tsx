@@ -21,8 +21,8 @@ import { PanelNote } from "./panelKit";
 /**
  * THE DJ'S SCREEN — one event's song queue, live.
  *
- * Everyone with `viewSongRequests` (coordinator and up) sees the queue, vote
- * counts and guests' notes. Only `runSongQueue` (admin, for now) gets the
+ * Everyone with `viewSongRequests` (DJ and up) sees the queue, vote
+ * counts and guests' notes. `runSongQueue` (also DJ and up) gets the
  * buttons: Play / Played / Remove / Back to queue. Every button calls the
  * `setSongStatus` callable; the screen never writes Firestore itself, and it
  * doesn't need to refresh — the `onSnapshot` listeners re-render it when the
@@ -169,6 +169,7 @@ export function SongRequestsPanel({
   const { allows } = useStaffAuth();
   const canOverride = allows("overrideSongDeadline");
   const canRun = allows("runSongQueue");
+  const canToggleQueue = allows("toggleSongQueue");
 
   const [eventId, setEventId] = useState<EventId | null>(() =>
     defaultEventId(config, Date.now())
@@ -376,7 +377,7 @@ export function SongRequestsPanel({
                 : "Guests don't see a song queue for this event."}
             </p>
           </div>
-          {canRun ? (
+          {canToggleQueue ? (
             <button
               type="button"
               role="switch"

@@ -453,6 +453,64 @@ describe("aggregates/{docId}", () => {
   });
 });
 
+/*
+ * The DJ ranks 1 — on the ladder, but below coordinator. Every rule that
+ * shows guests' data uses isStaff() (rank >= 2), so the DJ gets the song
+ * queue and nothing else. These cases are what catch someone "simplifying"
+ * isStaff() back to rank >= 1.
+ */
+describe("the dj role — song queue only", () => {
+  const djDb = () => testEnv.authenticatedContext("dj-1", { role: "dj" }).firestore();
+
+  beforeEach(async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "rsvps", "guest-1"), { ownerUid: "guest-1", tier: "full" });
+      await setDoc(doc(db, "privateEvents", "e1"), { name: "Family dinner" });
+      await setDoc(doc(db, "memories", "m1"), { text: "for the couple" });
+      await setDoc(doc(db, "chats", "dm_guest-1", "messages", "m1"), {
+        authorUid: "guest-1",
+        text: "where do I park?",
+      });
+      await setDoc(doc(db, "aggregates", "a1"), { count: 1 });
+      await setDoc(doc(db, "songRequests", "r1"), { title: "Tum Hi Ho", note: "for mum" });
+      await setDoc(doc(db, "songQueue", "reception_abc"), { title: "Tum Hi Ho", votes: 2 });
+      await setDoc(doc(db, "songVotes", "reception_abc_guest-1"), {
+        ownerUid: "guest-1",
+        songId: "reception_abc",
+      });
+    });
+  });
+
+  it("reads the song queue, guests' song notes and the vote docs", async () => {
+    const db = djDb();
+    await assertSucceeds(getDoc(doc(db, "songRequests", "r1")));
+    await assertSucceeds(getDocs(collection(db, "songRequests")));
+    await assertSucceeds(getDocs(collection(db, "songQueue")));
+    await assertSucceeds(getDocs(collection(db, "songVotes")));
+  });
+
+  it("still can't write any song collection directly — the callables own them", async () => {
+    const db = djDb();
+    await assertFails(setDoc(doc(db, "songQueue", "reception_abc"), { votes: 99 }));
+    await assertFails(setDoc(doc(db, "songRequests", "r2"), { title: "x" }));
+  });
+
+  it("is refused every guest RSVP, single or listed", async () => {
+    const db = djDb();
+    await assertFails(getDoc(doc(db, "rsvps", "guest-1")));
+    await assertFails(getDocs(collection(db, "rsvps")));
+  });
+
+  it("is refused private events, memories, aggregates and guests' concierge threads", async () => {
+    const db = djDb();
+    await assertFails(getDoc(doc(db, "privateEvents", "e1")));
+    await assertFails(getDoc(doc(db, "memories", "m1")));
+    await assertFails(getDoc(doc(db, "aggregates", "a1")));
+    await assertFails(getDoc(doc(db, "chats", "dm_guest-1", "messages", "m1")));
+    await assertFails(getDocs(collectionGroup(db, "messages")));
+  });
+});
+
 describe("catch-all", () => {
   it("denies read and write on any unmatched collection, even for admin", async () => {
     const adminDb = testEnv

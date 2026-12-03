@@ -1030,26 +1030,28 @@ describe("song queue: submitSongRequest + setSongVote", () => {
     expect(again.error?.status).toBe("FAILED_PRECONDITION");
   });
 
-  it("lets only an admin run the DJ controls", async () => {
+  it("lets the DJ and anyone above run the DJ controls, but never a guest", async () => {
     const g = await seedGuest();
     const { queueId } = await request(g.token, "dj only");
 
     const guest = await callFunction("setSongStatus", { songId: queueId, status: "playing" }, g.token);
     expect(guest.status).toBe(403);
+
+    const dj = await callFunction(
+      "setSongStatus",
+      { songId: queueId, status: "playing" },
+      forgedToken(freshUid("staff"), { role: "dj" })
+    );
+    expect(dj.status).toBe(200);
+    expect((await adminDb().collection("songQueue").doc(queueId).get()).get("status")).toBe("playing");
+
+    // Roles nest, so a coordinator inherits the DJ's controls.
     const coordinator = await callFunction(
       "setSongStatus",
-      { songId: queueId, status: "playing" },
+      { songId: queueId, status: "played" },
       forgedToken(freshUid("staff"), { role: "coordinator" })
     );
-    expect(coordinator.status).toBe(403);
-
-    const admin = await callFunction(
-      "setSongStatus",
-      { songId: queueId, status: "playing" },
-      forgedToken(freshUid("staff"), { role: "admin" })
-    );
-    expect(admin.status).toBe(200);
-    expect((await adminDb().collection("songQueue").doc(queueId).get()).get("status")).toBe("playing");
+    expect(coordinator.status).toBe(200);
   });
 
   it("keeps one song playing per event: starting a new one marks the old one played", async () => {
@@ -1112,5 +1114,49 @@ describe("song queue: submitSongRequest + setSongVote", () => {
     expect(bogus.status).toBe(400);
 
     await adminDb().collection("config").doc("live").delete();
+  });
+});
+
+/*
+ * The DJ ranks 1 — below coordinator. Every guest-facing callable checks
+ * RANK.coordinator or higher, so a DJ token must bounce off all of them. The
+ * cases are deliberately the ones that would leak guests' data or change what
+ * guests see if a check ever compared against a literal `>= 1` instead.
+ */
+describe("the dj role — song controls only", () => {
+  const djToken = () => forgedToken(freshUid("dj"), { role: "dj" });
+
+  afterEach(async () => {
+    await adminDb().collection("config").doc("live").delete().catch(() => {});
+  });
+
+  it.each([
+    ["savePrivateEvent", { name: "Family dinner" }],
+    ["setPrivateEventInvite", { eventId: "x", ownerUid: "y", invited: true }],
+    ["deletePrivateEvent", { id: "x" }],
+    ["flagResponse", { ownerUid: "x", flagged: true }],
+    ["deleteResponse", { ownerUid: "x" }],
+    ["getStaffRoster", {}],
+    ["decideStaffAccess", { identity: "email:x@example.com", role: "admin" }],
+    ["setStaffPhotoAccess", { kind: "email", value: "x@example.com", allowed: true }],
+    ["listEventPhotos", { eventId: "reception" }],
+    ["moderateChatMessage", { roomId: "group", messageId: "m1", action: "delete" }],
+    ["setAlbumVisibility", { eventId: "reception", visibility: "shared" }],
+  ])("is refused %s", async (name, data) => {
+    const res = await callFunction(name, data, djToken());
+    expect(res.status).toBe(403);
+  });
+
+  it("is refused every updateWeddingLive field — contacts, times, the cutoff and the queue switch", async () => {
+    for (const data of [
+      { emergencyContacts: [] },
+      { events: { wedding: { startsAt: "2026-12-29T11:28:00+05:30", endsAt: "2026-12-29T13:00:00+05:30" } } },
+      { songRequestsOverride: true },
+      { songQueueOffEventIds: ["reception"] },
+    ]) {
+      const res = await callFunction("updateWeddingLive", data, djToken());
+      expect(res.status).toBe(403);
+    }
+    expect((await adminDb().collection("config").doc("live").get()).exists).toBe(false);
   });
 });

@@ -19,20 +19,23 @@ There are **two entirely separate populations**, and nothing crosses between the
 
 A guest never carries a `role`, so every staff rule evaluates to false for them without a special case. That's the reason roles are a claim rather than a field on a document: a claim rides inside the ID token, so the rules can check it without a read.
 
-## Three roles, ranked
+## Four roles, ranked
 
 Roles **nest** — they do not overlap. Everything a coordinator may do, the couple may do; everything the couple may do, an admin may do.
 
 | Role | Rank | Who holds it |
 |---|---|---|
-| `admin` | 3 | Whoever maintains the app |
-| `couple` | 2 | Bride and groom |
-| `coordinator` | 1 | Wedding planner, logistics helpers |
+| `admin` | 4 | Whoever maintains the app |
+| `couple` | 3 | Bride and groom |
+| `coordinator` | 2 | Wedding planner, logistics helpers |
+| `dj` | 1 | Whoever runs the music — the song queue and the DJ display, nothing about guests |
 | *(absent or unrecognised)* | 0 | A signed-in stranger — no access to anything |
 
 Ranking rather than a permission matrix means every rule is a single `>=` comparison instead of a list of role names to keep aligned across four files. It also matches the real hierarchy: nobody hires a coordinator who is trusted with things the bride isn't.
 
 **Bride and groom share one role on purpose.** There is no capability one should have and the other shouldn't, so splitting them would create two identical rows that can silently drift apart. They get separate *accounts* — that's what gives an audit trail — but the same role.
+
+**The DJ is the bottom rung, below coordinator.** It exists so the person on the decks can have a login without also seeing guests' replies, phone numbers, travel, chat, messages or photos — all of which start at coordinator. Two consequences to keep in mind: (1) `isStaff()` in both rules files means **coordinator and up** (rank ≥ 2), and a separate `isDj()` (rank ≥ 1) is used only on `songRequests` and `songVotes`; (2) every server check compares against a named `RANK.coordinator` / `RANK.couple` / `RANK.admin`, never a literal, so adding the bottom rung didn't widen any of them. The DJ display lives at `/dashboard/dj`.
 
 > **Where the ranks live.** The table above is duplicated in four places: [`src/lib/auth/roles.ts`](shorelines/src/lib/auth/roles.ts), [`functions/src/index.ts`](shorelines/functions/src/index.ts), [`firestore.rules`](shorelines/firestore.rules) and [`storage.rules`](shorelines/storage.rules). Firestore rules cannot import TypeScript, so this is unavoidable. All four carry a comment pointing at the others — **change them together.**
 
@@ -42,26 +45,27 @@ Ranking rather than a permission matrix means every rule is a single `>=` compar
 
 Defined in `CAPABILITIES` in [roles.ts](shorelines/src/lib/auth/roles.ts). UI asks `can(role, "managePrivateEvents")`; it never compares role names itself, so moving a capability between roles is a one-line edit in that file.
 
-| Capability | Min rank | Coordinator | Couple | Admin | Dashboard panel |
-|---|---|:---:|:---:|:---:|---|
-| `viewResponses` | coordinator | ✅ | ✅ | ✅ | Replies |
-| `viewContactDetails` | coordinator | ✅ | ✅ | ✅ | Travel & pickups |
-| `copyInviteLinks` | coordinator | ✅ | ✅ | ✅ | Invite links |
-| `editEmergencyContacts` | coordinator | ✅ | ✅ | ✅ | Emergency contacts |
-| `viewMemories` | couple | ❌ | ✅ | ✅ | Messages to you |
-| `managePrivateEvents` | couple | ❌ | ✅ | ✅ | Private events |
-| `editSchedule` | couple | ❌ | ✅ | ✅ | Schedule |
-| `flagResponse` | couple | ❌ | ✅ | ✅ | *(within Replies)* |
-| `deleteResponse` | couple | ❌ | ✅ | ✅ | *(within Replies)* |
-| `manageStaff` | admin | ❌ | ❌ | ✅ | Staff access |
-| `moderateChat` | coordinator | ✅ | ✅ | ✅ | Live chat |
-| `viewSongRequests` | coordinator | ✅ | ✅ | ✅ | Song requests |
-| `managePolls` | couple | ❌ | ✅ | ✅ | Polls |
-| `overrideSongDeadline` | admin | ❌ | ❌ | ✅ | *(within Song requests)* |
-| `runSongQueue` | admin | ❌ | ❌ | ✅ | *(within Song requests: Play / Played / Remove / Back to queue, and the per-event queue on/off switch)* |
-| `manageAlbums` | admin | ❌ | ❌ | ✅ | Photo albums |
+| Capability | Min rank | DJ | Coordinator | Couple | Admin | Dashboard panel |
+|---|---|:---:|:---:|:---:|:---:|---|
+| `viewResponses` | coordinator | ❌ | ✅ | ✅ | ✅ | Replies |
+| `viewContactDetails` | coordinator | ❌ | ✅ | ✅ | ✅ | Travel & pickups |
+| `copyInviteLinks` | coordinator | ❌ | ✅ | ✅ | ✅ | Invite links |
+| `editEmergencyContacts` | coordinator | ❌ | ✅ | ✅ | ✅ | Emergency contacts |
+| `viewMemories` | couple | ❌ | ❌ | ✅ | ✅ | Messages to you |
+| `managePrivateEvents` | couple | ❌ | ❌ | ✅ | ✅ | Private events |
+| `editSchedule` | couple | ❌ | ❌ | ✅ | ✅ | Schedule |
+| `flagResponse` | couple | ❌ | ❌ | ✅ | ✅ | *(within Replies)* |
+| `deleteResponse` | couple | ❌ | ❌ | ✅ | ✅ | *(within Replies)* |
+| `manageStaff` | admin | ❌ | ❌ | ❌ | ✅ | Staff access |
+| `moderateChat` | coordinator | ❌ | ✅ | ✅ | ✅ | Live chat |
+| `viewSongRequests` | dj | ✅ | ✅ | ✅ | ✅ | Song requests, and the DJ display (`/dashboard/dj`) |
+| `managePolls` | couple | ❌ | ❌ | ✅ | ✅ | Polls |
+| `overrideSongDeadline` | admin | ❌ | ❌ | ❌ | ✅ | *(within Song requests)* |
+| `runSongQueue` | dj | ✅ | ✅ | ✅ | ✅ | *(Song requests and the DJ display: Play / Played / Remove / Back to queue)* |
+| `toggleSongQueue` | admin | ❌ | ❌ | ❌ | ✅ | *(within Song requests: the per-event queue on/off switch)* |
+| `manageAlbums` | admin | ❌ | ❌ | ❌ | ✅ | Photo albums |
 
-A coordinator therefore sees **6 of the 12** panels; the couple see 10; an admin sees 12. A coordinator individually granted photo access (see below) sees a 7th, view-only "Photo albums" entry that isn't one of the 12 — it's injected client-side rather than gated through `CAPABILITIES`, since it belongs to one specific person rather than a rank.
+A DJ sees **1 of the 12** panels (Song requests, with a link to the DJ display). A coordinator sees **6 of the 12**; the couple see 10; an admin sees 12. A coordinator individually granted photo access (see below) sees a 7th, view-only "Photo albums" entry that isn't one of the 12 — it's injected client-side rather than gated through `CAPABILITIES`, since it belongs to one specific person rather than a rank.
 
 ### Why the four non-obvious lines sit where they do
 
@@ -197,7 +201,7 @@ If `syncRole` fails for any reason *other* than `failed-precondition`, the provi
 | | `write` | `isCouple()` | |
 | `pollVotes/{voteId}` | `read` | `isSignedIn()` | Results render for guests |
 | | `write` | `false` | One vote per guest enforced by `castVote` + the compound doc id `{pollId}_{ownerUid}` — identity is anonymous-auth uid, not phone |
-| `songRequests/{id}` | `read` | `isStaff()` | Whoever is running the music, coordinator included |
+| `songRequests/{id}` | `read` | `isDj()` | Whoever is running the music: the DJ and up |
 | | `write` | `false` | Cutoff checked server-side by `submitSongRequest` against the event's real start time, unless `config/live.songRequestsOverride` is set |
 | `memories/{id}` | `read` | `isCouple()` | **Never coordinator** |
 | | `create` | `isSignedIn() && request.resource.data.ownerUid == request.auth.uid` | Guests write only as themselves |
@@ -242,7 +246,7 @@ The `{ownerUid}` path segment is what stops guests overwriting each other's uplo
 | `sendChatMessage` | any signed-in user | A guest may target `group` or only their own `dm_{uid}`; staff may target any room. Rejects a guest under the 3-second send cooldown (`chatCooldowns/{uid}`); staff are exempt |
 | `moderateChatMessage` | rank ≥ `coordinator` | `flag` / `unflag` / `delete` on any message in any room |
 | `castVote` | any signed-in user | Rejects a second vote on the same poll (`already-exists`) via the compound doc id, and any vote once `polls/{id}.status` isn't `"open"` |
-| `setSongStatus` | admin (`runSongQueue`) | Moves a `songQueue` entry between queued / playing / played / removed; starting one song marks any other song playing in that event as played, in the same transaction |
+| `setSongStatus` | rank ≥ `dj` (`runSongQueue`) | Moves a `songQueue` entry between queued / playing / played / removed; starting one song marks any other song playing in that event as played, in the same transaction |
 | `setSongVote` | any signed-in user attending that song's event | One vote per song per guest (doc `songVotes/{songId}_{uid}`), toggled on/off in a transaction with the song's `votes` counter; same 30-minute cutoff and override as requests |
 | `submitSongRequest` | any signed-in user attending that event | Rejects a request inside the 30-minute cutoff before the event's real (overlay-adjusted) start time, unless `config/live.songRequestsOverride` is set |
 | `setAlbumVisibility` | rank ≥ `admin` | Sets `albumSettings/{eventId}.visibility` to `"shared"` or `"private"` — a coordinator or the couple get `permission-denied` |

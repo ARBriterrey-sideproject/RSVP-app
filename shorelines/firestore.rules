@@ -15,7 +15,7 @@ service cloud.firestore {
     }
 
     /*
-     * Staff roles nest: admin > couple > coordinator. The `role` custom claim is
+     * Staff roles nest: admin > couple > coordinator > dj. The `role` custom claim is
      * set only by the syncRole callable, against a server-side roster, and only
      * for accounts with a verified email — a phone-auth guest never carries one.
      *
@@ -24,18 +24,28 @@ service cloud.firestore {
      */
     function roleRank() {
       return isSignedIn()
-        ? {'admin': 3, 'couple': 2, 'coordinator': 1}
+        ? {'admin': 4, 'couple': 3, 'coordinator': 2, 'dj': 1}
             .get(request.auth.token.get('role', ''), 0)
         : 0;
     }
 
-    /** Anyone behind the dashboard at all. */
-    function isStaff() { return roleRank() >= 1; }
+    /**
+     * The DJ and up. Use ONLY for the song queue (songRequests, songVotes):
+     * a DJ is on the ladder but below coordinator, and sees nothing about
+     * guests.
+     */
+    function isDj() { return roleRank() >= 1; }
+
+    /**
+     * Coordinator and up — everyone allowed to see guests. Deliberately NOT
+     * the DJ, who ranks 1.
+     */
+    function isStaff() { return roleRank() >= 2; }
 
     /** The couple and up. Excludes coordinators by design. */
-    function isCouple() { return roleRank() >= 2; }
+    function isCouple() { return roleRank() >= 3; }
 
-    function isAdmin() { return roleRank() >= 3; }
+    function isAdmin() { return roleRank() >= 4; }
 
     function isOwner(ownerUid) {
       return isSignedIn() && request.auth.uid == ownerUid;
@@ -144,8 +154,8 @@ service cloud.firestore {
     // submitSongRequest callable, against the event's real, overlay-adjusted
     // start time — never against anything the client sends.
     match /songRequests/{requestId} {
-      // Whoever is running the music on the night — coordinator included.
-      allow read: if isStaff();
+      // Whoever is running the music on the night — the DJ and up.
+      allow read: if isDj();
       allow write: if false;
     }
 
@@ -165,8 +175,8 @@ service cloud.firestore {
     // else's: `get` by the uid suffix on the id, `list` only when the query
     // itself is filtered to their own ownerUid.
     match /songVotes/{voteId} {
-      allow get: if isStaff() || (isSignedIn() && voteId.matches('.*_' + request.auth.uid));
-      allow list: if isStaff() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+      allow get: if isDj() || (isSignedIn() && voteId.matches('.*_' + request.auth.uid));
+      allow list: if isDj() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
       allow write: if false;
     }
 

@@ -55,13 +55,17 @@ const LOCALES = ["en", "hi", "kn", "or"] as const;
  * Staff roles. Nested, not overlapping — see src/lib/auth/roles.ts, which holds
  * the same table for the client, and roleRank() in firestore.rules.
  */
-const STAFF_ROLES = ["coordinator", "couple", "admin"] as const;
+const STAFF_ROLES = ["dj", "coordinator", "couple", "admin"] as const;
 type StaffRole = (typeof STAFF_ROLES)[number];
 
 const RANK: Record<StaffRole, number> = {
-  coordinator: 1,
-  couple: 2,
-  admin: 3,
+  // Bottom rung: the song queue and nothing about guests. Every guest-facing
+  // check below compares against RANK.coordinator or higher, never a literal,
+  // so a DJ stays out of all of them.
+  dj: 1,
+  coordinator: 2,
+  couple: 3,
+  admin: 4,
 };
 
 function rankOf(role: unknown): number {
@@ -79,7 +83,7 @@ function rankOf(role: unknown): number {
  * six lines for a six-person wedding, and it can't be edited by anything that
  * compromises the app — only by someone who can already deploy.
  *
- * Set STAFF_ROSTER as JSON: {"bride@example.com":"couple","dj@example.com":"coordinator"}
+ * Set STAFF_ROSTER as JSON: {"bride@example.com":"couple","dj@example.com":"dj"}
  * Locally that lives in functions/.env.local (emulator-only, never deployed).
  */
 function staffRoster(): Record<string, StaffRole> {
@@ -1083,7 +1087,8 @@ export const syncRole = onCall(
       const assigned = pinned ?? (record?.status === "approved" ? record.role : null);
       const access: StaffAccessStatus | null = pinned ? "approved" : record?.status ?? null;
       const photoAccess = assigned
-        ? rankOf(assigned) >= RANK.couple || (await hasPhotoAccess(identity))
+        ? rankOf(assigned) >= RANK.couple ||
+          (rankOf(assigned) >= RANK.coordinator && (await hasPhotoAccess(identity)))
         : false;
       if (assigned === current) return { role: assigned, changed: false, photoAccess, access };
 
@@ -1120,7 +1125,8 @@ export const syncRole = onCall(
     // — the client can't read `staffAccess` itself, the rules deny it.
     const access: StaffAccessStatus | null = pinned ? "approved" : record?.status ?? null;
     const photoAccess = assigned
-      ? rankOf(assigned) >= RANK.couple || (await hasPhotoAccess(identity))
+      ? rankOf(assigned) >= RANK.couple ||
+          (rankOf(assigned) >= RANK.coordinator && (await hasPhotoAccess(identity)))
       : false;
 
     if (assigned === current) return { role: assigned, changed: false, photoAccess, access };
@@ -2009,8 +2015,7 @@ const SONG_STATUSES: readonly SongStatus[] = ["queued", "playing", "played", "re
 
 /**
  * DJ controls: move a queued song to playing / played / removed, or put it
- * back in the queue. Admin-only for now (`runSongQueue` in roles.ts — keep in
- * sync).
+ * back in the queue. DJ and up (`runSongQueue` in roles.ts — keep in sync).
  *
  * Only one song per event is "playing" at a time: starting a song marks
  * whatever was playing in that event as played, in the same transaction, so
@@ -2023,8 +2028,8 @@ const SONG_STATUSES: readonly SongStatus[] = ["queued", "playing", "played", "re
 export const setSongStatus = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
-    if (rankOf(request.auth?.token.role) < RANK.admin) {
-      throw new HttpsError("permission-denied", "Only an admin can run the song queue.");
+    if (rankOf(request.auth?.token.role) < RANK.dj) {
+      throw new HttpsError("permission-denied", "Only the DJ or staff can run the song queue.");
     }
 
     const { songId, status } = (request.data ?? {}) as {
@@ -2205,7 +2210,7 @@ export const updateWeddingLive = onCall(
       "Nothing to update."
     );
 
-    // editSchedule = couple (2). Keep in sync with CAPABILITIES in
+    // editSchedule = couple. Keep in sync with CAPABILITIES in
     // src/lib/auth/roles.ts.
     if ((touchesTimes || touchesHidden) && rank < RANK.couple) {
       throw new HttpsError(
@@ -2214,7 +2219,7 @@ export const updateWeddingLive = onCall(
       );
     }
 
-    // overrideSongDeadline = admin (3). Keep in sync with CAPABILITIES in
+    // overrideSongDeadline = admin. Keep in sync with CAPABILITIES in
     // src/lib/auth/roles.ts.
     if (touchesSongOverride && rank < RANK.admin) {
       throw new HttpsError(
@@ -2223,7 +2228,8 @@ export const updateWeddingLive = onCall(
       );
     }
 
-    // runSongQueue = admin (3), same as the DJ controls it sits beside.
+    // toggleSongQueue = admin. Keep in sync with CAPABILITIES in
+    // src/lib/auth/roles.ts.
     if (touchesSongQueueOff && rank < RANK.admin) {
       throw new HttpsError(
         "permission-denied",

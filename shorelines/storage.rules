@@ -10,14 +10,14 @@ service firebase.storage {
     /* Mirrors roleRank() in firestore.rules — see src/lib/auth/roles.ts. */
     function roleRank() {
       return isSignedIn()
-        ? {'admin': 3, 'couple': 2, 'coordinator': 1}
+        ? {'admin': 4, 'couple': 3, 'coordinator': 2, 'dj': 1}
             .get(request.auth.token.get('role', ''), 0)
         : 0;
     }
 
-    function isStaff() { return roleRank() >= 1; }
+    function isStaff() { return roleRank() >= 2; }
 
-    function isCouple() { return roleRank() >= 2; }
+    function isCouple() { return roleRank() >= 3; }
 
     // Per-event photo albums. The ownerUid segment is what stops guests
     // overwriting each other's uploads.
