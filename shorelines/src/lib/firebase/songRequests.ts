@@ -86,7 +86,7 @@ interface SubmitSongRequestResult {
  * The only write path — `songRequests` and `songQueue` deny every direct
  * client write. The server re-checks sign-in, whether the queue is open
  * (until 30 minutes before the event, unless staff lifted the cutoff), the
- * 10-song cap, and works out which queue entry the song belongs to; this is a
+ * and works out which queue entry the song belongs to; this is a
  * convenience wrapper, not the enforcement.
  */
 export async function submitSongRequest(
@@ -105,7 +105,7 @@ export async function submitSongRequest(
 /** Maps a failed `submitSongRequest` onto a translatable message key. */
 export function songRequestErrorKey(
   cause: unknown
-): "signIn" | "closed" | "limit" | "invalid" | "sendFailed" {
+): "signIn" | "closed" | "invalid" | "sendFailed" {
   const code =
     typeof cause === "object" && cause !== null && "code" in cause
       ? String((cause as { code: unknown }).code)
@@ -115,8 +115,6 @@ export function songRequestErrorKey(
       return "signIn";
     case "functions/failed-precondition":
       return "closed";
-    case "functions/resource-exhausted":
-      return "limit";
     case "functions/invalid-argument":
       return "invalid";
     default:

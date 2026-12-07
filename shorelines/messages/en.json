@@ -159,7 +159,6 @@
       "error": {
         "signIn": "Please sign in to request a song.",
         "closed": "Song requests have closed.",
-        "limit": "You’ve reached the limit of 10 songs.",
         "invalid": "Please check the song details and try again.",
         "sendFailed": "That didn’t send. Try again."
       }

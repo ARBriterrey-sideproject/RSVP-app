@@ -8,7 +8,7 @@
  * back to sending what they typed. A match only adds metadata (title, artist,
  * album, artwork) so the queue can tell two requests are the same recording;
  * nothing is ever played. Everything that matters — sign-in, the cutoff, the
- * 10-song cap, which queue entry a song merges into — is decided inside the
+ * which queue entry a song merges into — is decided inside the
  * `submitSongRequest` callable.
  */
 

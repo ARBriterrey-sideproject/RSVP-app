@@ -1833,8 +1833,6 @@ function songDocId(eventId: string, key: string): string {
   return `${eventId}_${digest.slice(0, 24)}`;
 }
 
-/** Distinct songs one guest may request — a soft guard against a runaway client. */
-const MAX_SONGS_PER_GUEST = 10;
 const MAX_ALBUM_LEN = 160;
 
 /** Artwork is hot-linked from Apple's CDN only; anything else is dropped, not rejected. */
@@ -1922,7 +1920,8 @@ async function assertCanUseSongQueue(
  * So "kesariya" typed and "Kesariya / Arijit Singh" picked from search end
  * up as one song, but two different songs that share a name stay apart.
  *
- * Idempotent per guest per song: the log doc id is `<queueId>_<uid>`, so
+ * No limit on how many different songs a guest adds (owner's call). But it's
+ * idempotent per guest per song: the log doc id is `<queueId>_<uid>`, so
  * asking twice returns `alreadyRequested: true` without counting twice.
  * Requesting does not cast a vote; voting is setSongVote.
  */
@@ -1981,14 +1980,6 @@ export const submitSongRequest = onCall(
     const titleRef = db.collection("songQueue").doc(songDocId(eventId, titleKey));
     const trackRef = key ? db.collection("songQueue").doc(songDocId(eventId, key)) : null;
 
-    // Soft cap, outside the transaction: a race can overshoot by one, which is fine.
-    const countSnap = await db
-      .collection("songRequests")
-      .where("ownerUid", "==", uid)
-      .count()
-      .get();
-    const atCap = countSnap.data().count >= MAX_SONGS_PER_GUEST;
-
     const result = await db.runTransaction(async (tx) => {
       const [titleSnap, trackSnap] = await Promise.all([
         tx.get(titleRef),
@@ -2034,12 +2025,6 @@ export const submitSongRequest = onCall(
       const logSnap = await tx.get(logRef);
       if (logSnap.exists) {
         return { queueId: target.id, merged: true, alreadyRequested: true };
-      }
-      if (atCap) {
-        throw new HttpsError(
-          "resource-exhausted",
-          `You can request up to ${MAX_SONGS_PER_GUEST} songs.`
-        );
       }
 
       if (existing) {

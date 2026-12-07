@@ -7,7 +7,7 @@ Branch: `feat/sangeet-songs-venue-join`
   - Enable Google as a sign-in provider.
   - Add `amrutashubham.com` and `www.amrutashubham.com` to the authorised domains.
   - Without both, `/join`'s redirect fallback fails.
-- [ ] **Deploy the song queue functions** (`submitSongRequest`, `setSongVote`, `setSongStatus`) and the new Firestore rules and indexes. Until then, production keeps the old rules: attendance required, no queue, no dedup and no 10-song cap.
+- [ ] **Deploy the song queue functions** (`submitSongRequest`, `setSongVote`, `setSongStatus`) and the new Firestore rules and indexes. Until then, production keeps the old rules: attendance required, no queue, no dedup.
 - [ ] **Switch off the song queue for events without a DJ** (dashboard, per-event switch). The queue now works for any event, not only the Sangeet.
 - [ ] **Accept that phone OTP replaces an earlier session.** A guest who used chat or polls anonymously or through Google, and then signs in by phone, does not keep that earlier activity.
 - [ ] **Have a native speaker check the new Hindi, Kannada and Odia strings.** All the new strings were machine-written: `today.songRequests.*`, the `join.*` namespace and `chat.signIn*`.

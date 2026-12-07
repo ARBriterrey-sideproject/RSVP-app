@@ -1037,12 +1037,10 @@ describe("song queue: submitSongRequest + setSongVote", () => {
     expect(song.get("artworkUrl")).toBeNull();
   });
 
-  it("caps one guest at 10 distinct songs", async () => {
+  it("puts no limit on how many different songs one guest adds", async () => {
     const g = await seedGuest();
-    for (let i = 0; i < 10; i++) await request(g.token, `cap song ${i}`);
-    const over = await callFunction("submitSongRequest", { eventId: "reception", title: "one too many" }, g.token);
-    expect(over.status).toBe(429);
-    expect(over.error?.status).toBe("RESOURCE_EXHAUSTED");
+    for (let i = 0; i < 12; i++) await request(g.token, `many song ${i}`);
+    expect((await adminDb().collection("songRequests").where("ownerUid", "==", g.uid).get()).size).toBe(12);
   });
 
   it("allows one vote per song, with no cap across songs, and toggles back off", async () => {
