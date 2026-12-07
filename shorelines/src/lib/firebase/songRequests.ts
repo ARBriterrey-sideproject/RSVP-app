@@ -72,14 +72,12 @@ export interface SongRequestInput {
 
 interface SubmitSongRequestResult {
   ok: boolean;
-  /** The private `songRequests` log entry, `<queueId>_<uid>`. */
+  /** The private `songRequests` log entry. */
   id: string;
   /** The public `songQueue` entry this request landed on. */
   queueId: string;
   /** True when someone had already requested this song, so it merged. */
   merged: boolean;
-  /** True when *you* had already requested it: nothing was counted twice. */
-  alreadyRequested: boolean;
 }
 
 /**

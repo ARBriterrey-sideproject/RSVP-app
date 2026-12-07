@@ -975,7 +975,7 @@ describe("song queue: submitSongRequest + setSongVote", () => {
     trackId: number,
     extra: Record<string, unknown> = {}
   ) {
-    const res = await callFunction<{ queueId: string; merged: boolean; alreadyRequested: boolean }>(
+    const res = await callFunction<{ queueId: string; merged: boolean }>(
       "submitSongRequest",
       { eventId: "reception", title, artist, trackId, ...extra },
       token
@@ -1023,17 +1023,20 @@ describe("song queue: submitSongRequest + setSongVote", () => {
     expect(sameAsOther.queueId).toBe(other.queueId);
   });
 
-  it("counts a guest once per song, and drops artwork that isn't Apple's", async () => {
+  it("counts a guest's repeat request again, without adding a vote, and drops artwork that isn't Apple's", async () => {
     const g = await seedGuest();
     const first = await requestTrack(g.token, "Once", "Band", 5, {
       artworkUrl: "https://evil.example.com/x.jpg",
     });
     const again = await request(g.token, "once");
     expect(again.queueId).toBe(first.queueId);
-    expect(again).toMatchObject({ alreadyRequested: true });
+    expect(again.merged).toBe(true);
 
     const song = await adminDb().collection("songQueue").doc(first.queueId).get();
-    expect(song.get("requestCount")).toBe(1);
+    expect(song.get("requestCount")).toBe(2);
+    expect(song.get("votes")).toBe(0);
+    const log = await adminDb().collection("songRequests").where("ownerUid", "==", g.uid).get();
+    expect(log.size).toBe(2);
     expect(song.get("artworkUrl")).toBeNull();
   });
 

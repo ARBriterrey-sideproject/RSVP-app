@@ -639,7 +639,8 @@ function votesLabel(n: number) {
 }
 
 function askedLabel(n: number) {
-  return `asked by ${n} ${n === 1 ? "guest" : "guests"}`;
+  // Counts requests, not people: a guest can ask for the same song again.
+  return n === 1 ? "asked once" : `asked ${n} times`;
 }
 
 function Eyebrow({ children }: { children: React.ReactNode }) {

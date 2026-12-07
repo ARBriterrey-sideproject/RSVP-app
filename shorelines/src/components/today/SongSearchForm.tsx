@@ -26,7 +26,7 @@ const DEBOUNCE_MS = 350;
 
 type SearchStatus = "idle" | "searching" | "done" | "failed";
 type Choice = { kind: "track"; hit: TrackHit } | { kind: "typed" } | null;
-type Outcome = "sent" | "merged" | "already" | null;
+type Outcome = "sent" | "merged" | null;
 
 const INPUT_CLASS =
   "w-full rounded-card bg-card px-3.5 py-2.5 font-sans text-[14px] text-driftwood outline-none placeholder:text-driftwood-faint focus-visible:ring-2 focus-visible:ring-deeptide/40";
@@ -138,9 +138,7 @@ export function SongSearchForm({ eventId }: { eventId: EventId }) {
         album: hit?.album || undefined,
         artworkUrl: hit?.artworkUrl || undefined,
       });
-      setOutcome(
-        result.alreadyRequested ? "already" : result.merged ? "merged" : "sent"
-      );
+      setOutcome(result.merged ? "merged" : "sent");
     } catch (cause) {
       const key = songRequestErrorKey(cause);
       // "Already played" and "queue switched off" share failed-precondition
@@ -164,17 +162,10 @@ export function SongSearchForm({ eventId }: { eventId: EventId }) {
     <div className="flex flex-col gap-2.5">
       {outcome ? (
         <>
-          <p
-            role="status"
-            className={`font-sans text-[13px] ${
-              outcome !== "already" ? "text-palm" : "text-driftwood-soft"
-            }`}
-          >
+          <p role="status" className="font-sans text-[13px] text-palm">
             {outcome === "sent"
               ? t("songRequests.sent")
-              : outcome === "merged"
-                ? t("songRequests.merged")
-                : t("songRequests.alreadyRequested")}
+              : t("songRequests.merged")}
           </p>
           <button
             type="button"

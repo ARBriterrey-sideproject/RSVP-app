@@ -1920,9 +1920,10 @@ async function assertCanUseSongQueue(
  * So "kesariya" typed and "Kesariya / Arijit Singh" picked from search end
  * up as one song, but two different songs that share a name stay apart.
  *
- * No limit on how many different songs a guest adds (owner's call). But it's
- * idempotent per guest per song: the log doc id is `<queueId>_<uid>`, so
- * asking twice returns `alreadyRequested: true` without counting twice.
+ * No per-guest limits (owner's call, 2026-12-07): a guest may add any number
+ * of songs, and asking for the same song again counts again — requestCount
+ * goes up and staff get another log entry. That never touches votes (one per
+ * song per guest, setSongVote) or the order (votes, then first asked).
  * Requesting does not cast a vote; voting is setSongVote.
  */
 export const submitSongRequest = onCall(
@@ -2021,11 +2022,7 @@ export const submitSongRequest = onCall(
         }
       }
 
-      const logRef = db.collection("songRequests").doc(`${target.id}_${uid}`);
-      const logSnap = await tx.get(logRef);
-      if (logSnap.exists) {
-        return { queueId: target.id, merged: true, alreadyRequested: true };
-      }
+      const logRef = db.collection("songRequests").doc();
 
       if (existing) {
         const update: Record<string, unknown> = {
@@ -2075,10 +2072,10 @@ export const submitSongRequest = onCall(
         createdAt: FieldValue.serverTimestamp(),
       });
 
-      return { queueId: target.id, merged: existing !== null, alreadyRequested: false };
+      return { queueId: target.id, logId: logRef.id, merged: existing !== null };
     });
 
-    return { ok: true, id: `${result.queueId}_${uid}`, ...result };
+    return { ok: true, id: result.logId, queueId: result.queueId, merged: result.merged };
   }
 );
 
