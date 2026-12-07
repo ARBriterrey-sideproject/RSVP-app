@@ -16,7 +16,7 @@
  *
  * Any real sign-in may request and vote — no RSVP needed — but an anonymous
  * session (left behind by /polls or /memories) doesn't count, so those guests
- * get a link to /join instead of the form and arrows.
+ * get a link to /join instead of the form, and their arrows are disabled.
  *
  * Tapping an arrow flips it immediately (an "optimistic" update) and then asks
  * the server; if the server refuses, the arrow flips back and an error shows.
@@ -80,7 +80,7 @@ export function SongQueue({
     return onSnapshot(
       songQueueQuery(db, event.id),
       (snap) => setSongs(snap.docs.map(queuedSongFromDoc)),
-      () => setSongs([]),
+      () => setSongs([])
     );
   }, [open, event.id]);
 
@@ -88,7 +88,7 @@ export function SongQueue({
     if (!open || !uid) return;
     const { db } = getFirebase();
     return onSnapshot(myVotesQuery(db, uid, event.id), (snap) =>
-      setMyVotes(new Set(snap.docs.map((d) => d.get("songId") as string))),
+      setMyVotes(new Set(snap.docs.map((d) => d.get("songId") as string)))
     );
   }, [open, uid, event.id]);
 
@@ -110,9 +110,7 @@ export function SongQueue({
     try {
       await setSongVote(song.id, want);
     } catch (cause) {
-      setVoteError(
-        cause instanceof Error ? cause.message : t("songRequests.voteFailed"),
-      );
+      setVoteError(cause instanceof Error ? cause.message : t("songRequests.voteFailed"));
     } finally {
       setPending((m) => {
         const next = new Map(m);
@@ -144,8 +142,7 @@ export function SongQueue({
     .sort(
       (a, b) =>
         b.count - a.count ||
-        (a.song.createdAt?.toMillis() ?? 0) -
-          (b.song.createdAt?.toMillis() ?? 0),
+        (a.song.createdAt?.toMillis() ?? 0) - (b.song.createdAt?.toMillis() ?? 0)
     );
 
   // Guests who've asked their OS for less motion get instant reorders.
@@ -207,69 +204,61 @@ export function SongQueue({
                 stops the whole list fading in when the card first opens.
               */}
               <AnimatePresence initial={false} mode="popLayout">
-                {orderedSongs.map(({ song, count }) => {
-                  const voted = shownVotes.has(song.id);
-                  return (
-                    <motion.li
-                      key={song.id}
-                      layout={reduceMotion ? false : "position"}
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: 1 }}
-                      exit={{ opacity: 0 }}
-                      transition={{
-                        layout: { duration: 0.55, ease: "easeOut" },
-                        opacity: { duration: 0.2 },
-                      }}
-                      className="flex items-center gap-3 border-b border-driftwood/[0.06] bg-foam py-2.5 last:border-b-0"
-                    >
-                      {song.artworkUrl ? (
-                        <Artwork url={song.artworkUrl} size={40} />
-                      ) : null}
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate font-sans text-[14px] font-medium text-driftwood">
-                          {song.title}
+              {orderedSongs.map(({ song, count }) => {
+                const voted = shownVotes.has(song.id);
+                return (
+                  <motion.li
+                    key={song.id}
+                    layout={reduceMotion ? false : "position"}
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{
+                      layout: { duration: 0.55, ease: "easeOut" },
+                      opacity: { duration: 0.2 },
+                    }}
+                    className="flex items-center gap-3 border-b border-driftwood/[0.06] bg-foam py-2.5 last:border-b-0"
+                  >
+                    {song.artworkUrl ? <Artwork url={song.artworkUrl} size={40} /> : null}
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-sans text-[14px] font-medium text-driftwood">
+                        {song.title}
+                      </p>
+                      {song.artist ? (
+                        <p className="truncate font-sans text-[12px] text-driftwood-soft">
+                          {song.artist}
                         </p>
-                        {song.artist ? (
-                          <p className="truncate font-sans text-[12px] text-driftwood-soft">
-                            {song.artist}
-                          </p>
-                        ) : null}
-                      </div>
-                      <button
-                        type="button"
-                        disabled={!canAct}
-                        onClick={() => void toggleVote(song)}
-                        aria-pressed={voted}
-                        aria-label={
-                          voted
-                            ? t("songRequests.removeVote", { song: song.title })
-                            : t("songRequests.upvote", { song: song.title })
-                        }
-                        className={`flex w-11 flex-none flex-col items-center rounded-card py-1 transition-colors disabled:opacity-50 ${
-                          voted
-                            ? "bg-coral text-foam"
-                            : "text-driftwood-faint ring-1 ring-hairline/60 hover:text-driftwood"
-                        }`}
-                      >
-                        <ChevronUp
-                          aria-hidden
-                          className="size-4.5"
-                          strokeWidth={2.5}
-                        />
-                        <span className="font-sans text-[12px] font-semibold tabular-nums">
-                          {count}
-                        </span>
-                      </button>
-                    </motion.li>
-                  );
-                })}
+                      ) : null}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!canAct}
+                      onClick={() => void toggleVote(song)}
+                      aria-pressed={voted}
+                      aria-label={
+                        voted
+                          ? t("songRequests.removeVote", { song: song.title })
+                          : t("songRequests.upvote", { song: song.title })
+                      }
+                      className={`flex w-11 flex-none flex-col items-center rounded-card py-1 transition-colors disabled:opacity-50 ${
+                        voted
+                          ? "bg-coral text-foam"
+                          : "text-driftwood-faint ring-1 ring-hairline/60 hover:text-driftwood"
+                      }`}
+                    >
+                      <ChevronUp aria-hidden className="size-4.5" strokeWidth={2.5} />
+                      <span className="font-sans text-[12px] font-semibold tabular-nums">
+                        {count}
+                      </span>
+                    </button>
+                  </motion.li>
+                );
+              })}
               </AnimatePresence>
             </ol>
           )}
           {voteError ? (
-            <p className="mt-2 font-sans text-[12.5px] text-coral-ink">
-              {voteError}
-            </p>
+            <p className="mt-2 font-sans text-[12.5px] text-coral-ink">{voteError}</p>
           ) : null}
 
           <div className="mt-4 flex flex-col gap-2.5 border-t border-driftwood/[0.08] pt-3.5">
@@ -324,15 +313,14 @@ export function NowPlaying({ event, t }: { event: WeddingEvent; t: Lookup }) {
         setNow(Date.now());
         setSong(snap.docs[0] ? queuedSongFromDoc(snap.docs[0]) : null);
       },
-      () => setSong(null),
+      () => setSong(null)
     );
   }, [event.id]);
 
   if (!song) return null;
   // No timestamp yet means the write is still landing — it just started.
   const startedAt = song.statusUpdatedAt?.toMillis();
-  if (startedAt !== undefined && now - startedAt > NOW_PLAYING_STALE_MS)
-    return null;
+  if (startedAt !== undefined && now - startedAt > NOW_PLAYING_STALE_MS) return null;
   return (
     <div
       className="flex items-center gap-3 rounded-card border border-driftwood/[0.08] bg-foam px-5 py-3.5"
@@ -346,10 +334,7 @@ export function NowPlaying({ event, t }: { event: WeddingEvent; t: Lookup }) {
         <p className="mt-0.5 truncate font-sans text-[14px] font-medium text-driftwood">
           {song.title}
           {song.artist ? (
-            <span className="font-normal text-driftwood-soft">
-              {" "}
-              · {song.artist}
-            </span>
+            <span className="font-normal text-driftwood-soft"> · {song.artist}</span>
           ) : null}
         </p>
       </div>

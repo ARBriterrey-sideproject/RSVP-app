@@ -139,7 +139,7 @@ export function SongSearchForm({ eventId }: { eventId: EventId }) {
         artworkUrl: hit?.artworkUrl || undefined,
       });
       setOutcome(
-        result.alreadyRequested ? "already" : result.merged ? "merged" : "sent",
+        result.alreadyRequested ? "already" : result.merged ? "merged" : "sent"
       );
     } catch (cause) {
       const key = songRequestErrorKey(cause);
@@ -148,7 +148,7 @@ export function SongSearchForm({ eventId }: { eventId: EventId }) {
       setError(
         key === "closed" && cause instanceof Error && cause.message
           ? cause.message
-          : t(`songRequests.error.${key}`),
+          : t(`songRequests.error.${key}`)
       );
     } finally {
       submitRef.current = false;
@@ -319,10 +319,7 @@ export function SongSearchForm({ eventId }: { eventId: EventId }) {
                 className={INPUT_CLASS}
               />
               {error ? (
-                <p
-                  role="alert"
-                  className="font-sans text-[12.5px] text-coral-ink"
-                >
+                <p role="alert" className="font-sans text-[12.5px] text-coral-ink">
                   {error}
                 </p>
               ) : null}
