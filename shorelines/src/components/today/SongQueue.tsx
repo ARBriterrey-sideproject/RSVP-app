@@ -11,6 +11,13 @@
  *   - songVotes filtered to *your* uid, which is just the set of song ids
  *     you've upvoted — that's what decides each arrow's colour.
  *
+ * Adding a song is SongSearchForm: search iTunes, tap the real track (or send
+ * it as typed). Matched songs show their album artwork in the list.
+ *
+ * Any real sign-in may request and vote — no RSVP needed — but an anonymous
+ * session (left behind by /polls or /memories) doesn't count, so those guests
+ * get a link to /join instead of the form and arrows.
+ *
  * Tapping an arrow flips it immediately (an "optimistic" update) and then asks
  * the server; if the server refuses, the arrow flips back and an error shows.
  * The one-vote-per-song rule and the 30-minute cutoff are enforced in the
@@ -18,6 +25,7 @@
  */
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { onAuthStateChanged } from "firebase/auth";
 import { onSnapshot } from "firebase/firestore";
 import { ChevronUp, Music2 } from "lucide-react";
@@ -29,14 +37,11 @@ import {
   queuedSongFromDoc,
   setSongVote,
   songQueueQuery,
-  submitSongRequest,
   type QueuedSong,
 } from "@/lib/firebase/songRequests";
+import { Artwork, SongSearchForm } from "@/components/today/SongSearchForm";
 import type { WeddingEvent } from "@/content/wedding";
 import type { Lookup } from "@/i18n/weddingCopy";
-
-const inputClass =
-  "rounded-card bg-card px-3.5 py-2.5 font-sans text-[14px] text-driftwood outline-none placeholder:text-driftwood-faint";
 
 export function SongQueue({
   event,
@@ -51,22 +56,20 @@ export function SongQueue({
 }) {
   const [open, setOpen] = useState(false);
   const [uid, setUid] = useState<string | null>(null);
+  /** A real sign-in (phone, Google, recovery link) — not an anonymous session. */
+  const [canAct, setCanAct] = useState(false);
   const [songs, setSongs] = useState<QueuedSong[] | null>(null);
   const [myVotes, setMyVotes] = useState<Set<string>>(new Set());
   /** Arrows tapped but not yet confirmed: songId -> the state we're asking for. */
   const [pending, setPending] = useState<Map<string, boolean>>(new Map());
   const [voteError, setVoteError] = useState<string | null>(null);
 
-  const [title, setTitle] = useState("");
-  const [artist, setArtist] = useState("");
-  const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [sent, setSent] = useState<"new" | "merged" | null>(null);
-
   useEffect(() => {
     const { auth } = getFirebase();
-    return onAuthStateChanged(auth, (user) => setUid(user?.uid ?? null));
+    return onAuthStateChanged(auth, (user) => {
+      setUid(user?.uid ?? null);
+      setCanAct(user !== null && !user.isAnonymous);
+    });
   }, []);
 
   // Only listen while expanded: a collapsed banner shouldn't hold a live
@@ -77,7 +80,7 @@ export function SongQueue({
     return onSnapshot(
       songQueueQuery(db, event.id),
       (snap) => setSongs(snap.docs.map(queuedSongFromDoc)),
-      () => setSongs([])
+      () => setSongs([]),
     );
   }, [open, event.id]);
 
@@ -85,7 +88,7 @@ export function SongQueue({
     if (!open || !uid) return;
     const { db } = getFirebase();
     return onSnapshot(myVotesQuery(db, uid, event.id), (snap) =>
-      setMyVotes(new Set(snap.docs.map((d) => d.get("songId") as string)))
+      setMyVotes(new Set(snap.docs.map((d) => d.get("songId") as string))),
     );
   }, [open, uid, event.id]);
 
@@ -107,36 +110,15 @@ export function SongQueue({
     try {
       await setSongVote(song.id, want);
     } catch (cause) {
-      setVoteError(cause instanceof Error ? cause.message : t("songRequests.voteFailed"));
+      setVoteError(
+        cause instanceof Error ? cause.message : t("songRequests.voteFailed"),
+      );
     } finally {
       setPending((m) => {
         const next = new Map(m);
         next.delete(song.id);
         return next;
       });
-    }
-  }
-
-  async function handleSubmit() {
-    if (!title.trim() || busy) return;
-    setBusy(true);
-    setError(null);
-    setSent(null);
-    try {
-      const result = await submitSongRequest(
-        event.id,
-        title.trim(),
-        artist.trim() || undefined,
-        note.trim() || undefined
-      );
-      setTitle("");
-      setArtist("");
-      setNote("");
-      setSent(result.merged ? "merged" : "new");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t("songRequests.sendFailed"));
-    } finally {
-      setBusy(false);
     }
   }
 
@@ -162,7 +144,8 @@ export function SongQueue({
     .sort(
       (a, b) =>
         b.count - a.count ||
-        (a.song.createdAt?.toMillis() ?? 0) - (b.song.createdAt?.toMillis() ?? 0)
+        (a.song.createdAt?.toMillis() ?? 0) -
+          (b.song.createdAt?.toMillis() ?? 0),
     );
 
   // Guests who've asked their OS for less motion get instant reorders.
@@ -175,8 +158,6 @@ export function SongQueue({
         aria-expanded={open}
         onClick={() => {
           setOpen((v) => !v);
-          setSent(null);
-          setError(null);
           setVoteError(null);
         }}
         className="flex w-full items-center justify-between gap-3 text-left"
@@ -226,106 +207,85 @@ export function SongQueue({
                 stops the whole list fading in when the card first opens.
               */}
               <AnimatePresence initial={false} mode="popLayout">
-              {orderedSongs.map(({ song, count }) => {
-                const voted = shownVotes.has(song.id);
-                return (
-                  <motion.li
-                    key={song.id}
-                    layout={reduceMotion ? false : "position"}
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    transition={{
-                      layout: { duration: 0.55, ease: "easeOut" },
-                      opacity: { duration: 0.2 },
-                    }}
-                    className="flex items-center gap-3 border-b border-driftwood/[0.06] bg-foam py-2.5 last:border-b-0"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-sans text-[14px] font-medium text-driftwood">
-                        {song.title}
-                      </p>
-                      {song.artist ? (
-                        <p className="truncate font-sans text-[12px] text-driftwood-soft">
-                          {song.artist}
-                        </p>
-                      ) : null}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void toggleVote(song)}
-                      aria-pressed={voted}
-                      aria-label={
-                        voted
-                          ? t("songRequests.removeVote", { song: song.title })
-                          : t("songRequests.upvote", { song: song.title })
-                      }
-                      className={`flex w-11 flex-none flex-col items-center rounded-card py-1 transition-colors ${
-                        voted
-                          ? "bg-coral text-foam"
-                          : "text-driftwood-faint ring-1 ring-hairline/60 hover:text-driftwood"
-                      }`}
+                {orderedSongs.map(({ song, count }) => {
+                  const voted = shownVotes.has(song.id);
+                  return (
+                    <motion.li
+                      key={song.id}
+                      layout={reduceMotion ? false : "position"}
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={{
+                        layout: { duration: 0.55, ease: "easeOut" },
+                        opacity: { duration: 0.2 },
+                      }}
+                      className="flex items-center gap-3 border-b border-driftwood/[0.06] bg-foam py-2.5 last:border-b-0"
                     >
-                      <ChevronUp aria-hidden className="size-4.5" strokeWidth={2.5} />
-                      <span className="font-sans text-[12px] font-semibold tabular-nums">
-                        {count}
-                      </span>
-                    </button>
-                  </motion.li>
-                );
-              })}
+                      {song.artworkUrl ? (
+                        <Artwork url={song.artworkUrl} size={40} />
+                      ) : null}
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-sans text-[14px] font-medium text-driftwood">
+                          {song.title}
+                        </p>
+                        {song.artist ? (
+                          <p className="truncate font-sans text-[12px] text-driftwood-soft">
+                            {song.artist}
+                          </p>
+                        ) : null}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!canAct}
+                        onClick={() => void toggleVote(song)}
+                        aria-pressed={voted}
+                        aria-label={
+                          voted
+                            ? t("songRequests.removeVote", { song: song.title })
+                            : t("songRequests.upvote", { song: song.title })
+                        }
+                        className={`flex w-11 flex-none flex-col items-center rounded-card py-1 transition-colors disabled:opacity-50 ${
+                          voted
+                            ? "bg-coral text-foam"
+                            : "text-driftwood-faint ring-1 ring-hairline/60 hover:text-driftwood"
+                        }`}
+                      >
+                        <ChevronUp
+                          aria-hidden
+                          className="size-4.5"
+                          strokeWidth={2.5}
+                        />
+                        <span className="font-sans text-[12px] font-semibold tabular-nums">
+                          {count}
+                        </span>
+                      </button>
+                    </motion.li>
+                  );
+                })}
               </AnimatePresence>
             </ol>
           )}
           {voteError ? (
-            <p className="mt-2 font-sans text-[12.5px] text-coral-ink">{voteError}</p>
+            <p className="mt-2 font-sans text-[12.5px] text-coral-ink">
+              {voteError}
+            </p>
           ) : null}
 
           <div className="mt-4 flex flex-col gap-2.5 border-t border-driftwood/[0.08] pt-3.5">
             <p className="font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-faint">
               {t("songRequests.addHeading")}
             </p>
-            {/*
-              The placeholder is the only visible copy here, so it has to be
-              mirrored into aria-label: a placeholder is not an accessible name.
-            */}
-            <input
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              aria-label={t("songRequests.titleLabel")}
-              placeholder={t("songRequests.titleLabel")}
-              className={inputClass}
-            />
-            <input
-              value={artist}
-              onChange={(e) => setArtist(e.target.value)}
-              aria-label={t("songRequests.artistLabel")}
-              placeholder={t("songRequests.artistLabel")}
-              className={inputClass}
-            />
-            <input
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              aria-label={t("songRequests.noteLabel")}
-              placeholder={t("songRequests.noteLabel")}
-              className={inputClass}
-            />
-            {error ? (
-              <p className="font-sans text-[12.5px] text-coral-ink">{error}</p>
-            ) : null}
-            {sent && !error ? (
-              <p className="font-sans text-[12.5px] text-palm">
-                {sent === "merged" ? t("songRequests.merged") : t("songRequests.sent")}
-              </p>
-            ) : null}
-            <button
-              type="button"
-              disabled={!title.trim() || busy}
-              onClick={() => void handleSubmit()}
-              className="self-start rounded-pill bg-coral px-5 py-2.5 font-sans text-[13.5px] font-medium text-foam disabled:opacity-40"
-            >
-              {busy ? t("songRequests.submitting") : t("songRequests.submit")}
-            </button>
+            {canAct ? (
+              <SongSearchForm eventId={event.id} />
+            ) : (
+              <Link
+                href="/join"
+                className="self-start font-sans text-[12.5px] font-medium text-coral-ink"
+              >
+                {t("songRequests.signIn")}
+              </Link>
+            )}
           </div>
         </div>
       ) : null}
@@ -364,14 +324,15 @@ export function NowPlaying({ event, t }: { event: WeddingEvent; t: Lookup }) {
         setNow(Date.now());
         setSong(snap.docs[0] ? queuedSongFromDoc(snap.docs[0]) : null);
       },
-      () => setSong(null)
+      () => setSong(null),
     );
   }, [event.id]);
 
   if (!song) return null;
   // No timestamp yet means the write is still landing — it just started.
   const startedAt = song.statusUpdatedAt?.toMillis();
-  if (startedAt !== undefined && now - startedAt > NOW_PLAYING_STALE_MS) return null;
+  if (startedAt !== undefined && now - startedAt > NOW_PLAYING_STALE_MS)
+    return null;
   return (
     <div
       className="flex items-center gap-3 rounded-card border border-driftwood/[0.08] bg-foam px-5 py-3.5"
@@ -385,7 +346,10 @@ export function NowPlaying({ event, t }: { event: WeddingEvent; t: Lookup }) {
         <p className="mt-0.5 truncate font-sans text-[14px] font-medium text-driftwood">
           {song.title}
           {song.artist ? (
-            <span className="font-normal text-driftwood-soft"> · {song.artist}</span>
+            <span className="font-normal text-driftwood-soft">
+              {" "}
+              · {song.artist}
+            </span>
           ) : null}
         </p>
       </div>

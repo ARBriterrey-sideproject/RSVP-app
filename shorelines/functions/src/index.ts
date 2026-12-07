@@ -1767,29 +1767,89 @@ export const castVote = onCall(
 
 type SongStatus = "queued" | "playing" | "played" | "removed";
 
-/**
- * What makes two requests "the same song": the title only, folded to
- * lowercase letters/digits/combining marks (marks matter — Devanagari vowel
- * signs are \p{M}, and dropping them would merge different Hindi titles).
- * Artist is deliberately left out: most guests skip it, and "Mr Brightside"
- * with no artist splitting from "Mr Brightside / The Killers" would halve the
- * song's votes, which is the exact failure a shared queue exists to avoid.
+/*
+ * Song identity. DUPLICATED VERBATIM in src/lib/music/songKey.ts — Cloud
+ * Functions can't import from src/, same pattern as `normaliseDietary`. Keep
+ * the two in sync. The server always computes keys itself; it never trusts
+ * one sent by the client.
  */
-function songDedupeKey(title: string): string {
-  return title
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
+
+/** Fold case and Latin diacritics only — Indic combining marks are meaningful and must survive. */
+function songFold(s: string): string {
+  return s.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase();
+}
+
+/** Punctuation to spaces, whitespace collapsed. \p{M} kept so Devanagari/Odia/Kannada vowel signs survive. */
+function songSquash(s: string): string {
+  return s
+    .replace(/[^\p{L}\p{N}\p{M}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 /**
- * Deterministic queue doc id, so "does this song already exist?" is a single
- * doc read inside the transaction rather than a query — two guests requesting
- * the same song at the same instant both land on the same doc.
+ * Title-ish text: drops "(From "Film")" / "[Remix]" segments, a trailing
+ * " - Trending Version" style suffix and any "feat./ft." clause.
  */
-function songQueueId(eventId: string, title: string): string {
-  const digest = createHash("sha256").update(songDedupeKey(title)).digest("hex");
+function normaliseSongText(s: string): string {
+  let t = songFold(s);
+  t = t.replace(/\([^)]*\)|\[[^\]]*\]/g, " ");
+  t = t.replace(/\s[-–—]\s.*$/, " ");
+  t = t.replace(/\s(?:feat|ft)\b.*$/, " ");
+  return songSquash(t);
+}
+
+/** First credited artist only: "A, B & C" and "A feat. B" both become "A". */
+function songFirstArtist(artist: string): string {
+  const t = songFold(artist);
+  const first = t.split(/\s*,\s*|\s*&\s*|\s+x\s+|\s+feat\b|\s+ft\b|\s+and\s+/)[0] ?? "";
+  return songSquash(first.replace(/\([^)]*\)|\[[^\]]*\]/g, " "));
+}
+
+/** "title|first artist", both normalised. The identity of a specific recording. */
+function songKey(title: string, artist: string): string {
+  return `${normaliseSongText(title)}|${songFirstArtist(artist ?? "")}`;
+}
+
+/** The title alone, spaces removed too, so "Mr. Brightside" and "mr brightside" meet. */
+function songTitleKey(title: string): string {
+  return normaliseSongText(title).replace(/\s+/g, "");
+}
+
+/**
+ * Queue doc ids are deterministic, so "does this song already exist?" is a
+ * single doc read inside the transaction rather than a query, and two guests
+ * requesting the same song at the same instant land on the same doc.
+ *
+ * Two kinds of id share one shape (`<event>_<24 hex>`):
+ *   - the TITLE id, hash(title key): the first request for a title claims it,
+ *     matched or not. Unmatched requests always land here.
+ *   - the TRACK id, hash(songKey): only used for a matched song whose title
+ *     is already claimed by a *different* artist (two songs, same name).
+ * songKey always contains "|", a title key never does, so they can't collide.
+ */
+function songDocId(eventId: string, key: string): string {
+  const digest = createHash("sha256").update(key).digest("hex");
   return `${eventId}_${digest.slice(0, 24)}`;
+}
+
+/** Distinct songs one guest may request — a soft guard against a runaway client. */
+const MAX_SONGS_PER_GUEST = 10;
+const MAX_ALBUM_LEN = 160;
+
+/** Artwork is hot-linked from Apple's CDN only; anything else is dropped, not rejected. */
+function cleanArtworkUrl(value: unknown): string | null {
+  if (typeof value !== "string" || value.length === 0 || value.length > 500) {
+    return null;
+  }
+  try {
+    const u = new URL(value);
+    if (u.protocol !== "https:") return null;
+    if (!u.hostname.endsWith(".mzstatic.com")) return null;
+    return u.toString();
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -1814,24 +1874,26 @@ function songQueueOpen(
 }
 
 /**
- * Shared by submitSongRequest and setSongVote: attending, not hidden, and the
- * event's queue not switched off on the dashboard (songQueueOffEventIds).
+ * Shared by submitSongRequest and setSongVote. Any signed-in, non-anonymous
+ * account may use the queue — no RSVP needed, so walk-ins who sign in through
+ * the venue QR (/join) can request and vote (owner's call, 2026-12-07). The
+ * event must be real, not hidden, and its queue not switched off on the
+ * dashboard (songQueueOffEventIds).
  */
-async function assertCanUseSongQueue(uid: string, eventId: unknown) {
+async function assertCanUseSongQueue(
+  auth: { token: { firebase?: { sign_in_provider?: string } } } | undefined,
+  eventId: unknown
+) {
+  if (auth?.token.firebase?.sign_in_provider === "anonymous") {
+    throw new HttpsError("unauthenticated", "Sign in before using the song queue.");
+  }
   assert(
     typeof eventId === "string" &&
       Object.prototype.hasOwnProperty.call(EVENT_START_TIMES, eventId),
     "eventId is not a recognised event"
   );
 
-  const [rsvpSnap, overlaySnap] = await Promise.all([
-    db.collection("rsvps").doc(uid).get(),
-    db.collection("config").doc("live").get(),
-  ]);
-  assert(
-    rsvpSnap.exists && rsvpSnap.get(`perEventAttendance.${eventId}`) === true,
-    "You're not attending that event."
-  );
+  const overlaySnap = await db.collection("config").doc("live").get();
   const hidden = effectiveHiddenIds(overlaySnap.get("hiddenEventIds"));
   assert(!hidden.includes(eventId), "eventId is not a recognised event");
   const queueOff = overlaySnap.get("songQueueOffEventIds");
@@ -1844,12 +1906,24 @@ async function assertCanUseSongQueue(uid: string, eventId: unknown) {
 
 /**
  * Add a song to an event's public queue (`songQueue`), or merge into the
- * existing entry if someone already asked for the same title (see
- * songDedupeKey). Every request is still logged privately in `songRequests`
- * with who asked and their note, for staff — the public queue carries no uid
- * and no note, which is why it's a separate collection rather than opening
- * `songRequests` to guests.
+ * existing entry for the same song. Every request is also logged privately in
+ * `songRequests` with who asked and their note, for staff — the public queue
+ * carries no uid and no note.
  *
+ * The phone may first match the request to a real iTunes track (metadata
+ * only: trackId, album, artwork). Which entry a request joins:
+ *   matched  → the entry already holding this exact track (title + first
+ *              artist), else the title's entry if it's unmatched or has the
+ *              same artist (and it gains the track's details), else a new
+ *              entry of its own.
+ *   typed    → the entry for that exact track if the typed artist matches
+ *              one, otherwise the title's entry, new or existing. A typed
+ *              artist is too unreliable to split a song off on its own.
+ * So "kesariya" typed and "Kesariya / Arijit Singh" picked from search end
+ * up as one song, but two different songs that share a name stay apart.
+ *
+ * Idempotent per guest per song: the log doc id is `<queueId>_<uid>`, so
+ * asking twice returns `alreadyRequested: true` without counting twice.
  * Requesting does not cast a vote; voting is setSongVote.
  */
 export const submitSongRequest = onCall(
@@ -1860,52 +1934,143 @@ export const submitSongRequest = onCall(
       throw new HttpsError("unauthenticated", "Sign in before requesting a song.");
     }
 
-    const { eventId: rawEventId, title, artist, note } = (request.data ?? {}) as {
-      eventId?: unknown;
-      title?: unknown;
-      artist?: unknown;
-      note?: unknown;
-    };
-    const { eventId, overlaySnap } = await assertCanUseSongQueue(uid, rawEventId);
+    const { eventId: rawEventId, title, artist, note, trackId, album, artworkUrl } =
+      (request.data ?? {}) as {
+        eventId?: unknown;
+        title?: unknown;
+        artist?: unknown;
+        note?: unknown;
+        trackId?: unknown;
+        album?: unknown;
+        artworkUrl?: unknown;
+      };
+    const { eventId, overlaySnap } = await assertCanUseSongQueue(request.auth, rawEventId);
 
-    assert(
-      songQueueOpen(overlaySnap, eventId, Date.now()),
-      "Song requests for this event are closed right now."
-    );
+    if (!songQueueOpen(overlaySnap, eventId, Date.now())) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Song requests for this event are closed right now."
+      );
+    }
 
     const cleanTitle = cleanString(title, MAX_SONG_LEN, "title");
     const cleanArtist = optionalString(artist, MAX_ARTIST_LEN, "artist");
     const cleanNote = optionalString(note, MAX_NOTE_LEN, "note");
+    const cleanAlbum = optionalString(album, MAX_ALBUM_LEN, "album");
     assert(
-      songDedupeKey(cleanTitle).length > 0,
-      "title must contain at least one letter or number"
+      trackId === undefined ||
+        trackId === null ||
+        (typeof trackId === "number" && Number.isSafeInteger(trackId) && trackId > 0),
+      "trackId must be a positive integer"
     );
+    const cleanTrackId = typeof trackId === "number" ? trackId : null;
+    const matched = cleanTrackId !== null;
+    // A track without an artist isn't a usable match; treat it as typed.
+    const track = matched && cleanArtist
+      ? {
+          trackId: cleanTrackId,
+          album: cleanAlbum,
+          artworkUrl: cleanArtworkUrl(artworkUrl),
+        }
+      : null;
 
-    const queueRef = db.collection("songQueue").doc(songQueueId(eventId, cleanTitle));
-    const requestRef = db.collection("songRequests").doc();
+    const titleKey = songTitleKey(cleanTitle);
+    assert(titleKey.length > 0, "title must contain at least one letter or number");
+    const key = cleanArtist ? songKey(cleanTitle, cleanArtist) : null;
 
-    const merged = await db.runTransaction(async (tx) => {
-      const queueSnap = await tx.get(queueRef);
+    const titleRef = db.collection("songQueue").doc(songDocId(eventId, titleKey));
+    const trackRef = key ? db.collection("songQueue").doc(songDocId(eventId, key)) : null;
 
-      if (queueSnap.exists) {
-        const status = queueSnap.get("status") as SongStatus;
+    // Soft cap, outside the transaction: a race can overshoot by one, which is fine.
+    const countSnap = await db
+      .collection("songRequests")
+      .where("ownerUid", "==", uid)
+      .count()
+      .get();
+    const atCap = countSnap.data().count >= MAX_SONGS_PER_GUEST;
+
+    const result = await db.runTransaction(async (tx) => {
+      const [titleSnap, trackSnap] = await Promise.all([
+        tx.get(titleRef),
+        trackRef ? tx.get(trackRef) : Promise.resolve(null),
+      ]);
+
+      // Pick the entry this request joins (see the doc comment above).
+      let target: FirebaseFirestore.DocumentReference;
+      let existing: FirebaseFirestore.DocumentSnapshot | null;
+      if (trackSnap?.exists) {
+        target = trackRef!;
+        existing = trackSnap;
+      } else if (!titleSnap.exists) {
+        target = titleRef;
+        existing = null;
+      } else {
+        const entryKey = titleSnap.get("songKey") as string | null | undefined;
+        const entryArtist = titleSnap.get("artist") as string | null | undefined;
+        const sameSong =
+          !track || // typed: the title is all we trust, as before matching existed
+          entryKey === key ||
+          (!entryKey && (!entryArtist || songKey(cleanTitle, entryArtist) === key));
+        if (sameSong) {
+          target = titleRef;
+          existing = titleSnap;
+        } else {
+          target = trackRef!;
+          existing = null;
+        }
+      }
+
+      if (existing) {
+        const status = existing.get("status") as SongStatus;
         if (status === "played" || status === "playing") {
           throw new HttpsError("failed-precondition", "That song has already been played.");
         }
         if (status === "removed") {
           throw new HttpsError("failed-precondition", "That song can't be requested.");
         }
+      }
+
+      const logRef = db.collection("songRequests").doc(`${target.id}_${uid}`);
+      const logSnap = await tx.get(logRef);
+      if (logSnap.exists) {
+        return { queueId: target.id, merged: true, alreadyRequested: true };
+      }
+      if (atCap) {
+        throw new HttpsError(
+          "resource-exhausted",
+          `You can request up to ${MAX_SONGS_PER_GUEST} songs.`
+        );
+      }
+
+      if (existing) {
         const update: Record<string, unknown> = {
           requestCount: FieldValue.increment(1),
         };
-        // First guest to name the artist fills it in for everyone.
-        if (cleanArtist && !queueSnap.get("artist")) update.artist = cleanArtist;
-        tx.update(queueRef, update);
+        if (track && !existing.get("trackId")) {
+          // First real match upgrades a typed entry: the track's own title,
+          // artist and artwork replace whatever was typed.
+          update.title = cleanTitle;
+          update.artist = cleanArtist;
+          update.songKey = key;
+          update.trackId = track.trackId;
+          update.album = track.album;
+          update.artworkUrl = track.artworkUrl;
+        } else if (cleanArtist && !existing.get("artist")) {
+          // First guest to name the artist fills it in for everyone.
+          update.artist = cleanArtist;
+        }
+        tx.update(target, update);
       } else {
-        tx.create(queueRef, {
+        tx.create(target, {
           eventId,
           title: cleanTitle,
           artist: cleanArtist,
+          // Only a matched entry pins a specific recording; a typed one stays
+          // open for the first match to claim it.
+          songKey: track ? key : null,
+          trackId: track?.trackId ?? null,
+          album: track?.album ?? null,
+          artworkUrl: track?.artworkUrl ?? null,
           votes: 0,
           requestCount: 1,
           status: "queued" satisfies SongStatus,
@@ -1913,20 +2078,22 @@ export const submitSongRequest = onCall(
         });
       }
 
-      tx.create(requestRef, {
+      tx.create(logRef, {
         eventId,
         ownerUid: uid,
         title: cleanTitle,
         artist: cleanArtist,
         note: cleanNote,
-        queueId: queueRef.id,
+        trackId: track?.trackId ?? null,
+        matched: track !== null,
+        queueId: target.id,
         createdAt: FieldValue.serverTimestamp(),
       });
 
-      return queueSnap.exists;
+      return { queueId: target.id, merged: existing !== null, alreadyRequested: false };
     });
 
-    return { ok: true, id: requestRef.id, queueId: queueRef.id, merged };
+    return { ok: true, id: `${result.queueId}_${uid}`, ...result };
   }
 );
 
@@ -1969,7 +2136,7 @@ export const setSongVote = onCall(
       throw new HttpsError("not-found", "That song isn't in the queue.");
     }
     const { eventId, overlaySnap } = await assertCanUseSongQueue(
-      uid,
+      request.auth,
       preSnap.get("eventId")
     );
     assert(

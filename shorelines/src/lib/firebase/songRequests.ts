@@ -22,6 +22,8 @@ export interface SongRequest {
   note: string | null;
   /** The `songQueue` entry this request merged into; null for pre-queue requests. */
   queueId: string | null;
+  /** iTunes trackId when the guest picked a search result; null when typed. */
+  trackId: number | null;
   createdAt: Timestamp | null;
 }
 
@@ -35,6 +37,7 @@ export function songRequestFromDoc(docSnap: QueryDocumentSnapshot): SongRequest 
     artist: data.artist ?? null,
     note: data.note ?? null,
     queueId: data.queueId ?? null,
+    trackId: typeof data.trackId === "number" ? data.trackId : null,
     createdAt: data.createdAt ?? null,
   };
 }
@@ -57,35 +60,68 @@ export async function listSongRequests(): Promise<SongRequest[]> {
   return snap.docs.map((doc) => songRequestFromDoc(doc));
 }
 
+export interface SongRequestInput {
+  title: string;
+  artist?: string;
+  note?: string;
+  /** Set only when the guest picked an iTunes search result (see lib/music/itunes.ts). */
+  trackId?: number;
+  album?: string;
+  artworkUrl?: string;
+}
+
 interface SubmitSongRequestResult {
   ok: boolean;
-  /** The private `songRequests` log entry. */
+  /** The private `songRequests` log entry, `<queueId>_<uid>`. */
   id: string;
   /** The public `songQueue` entry this request landed on. */
   queueId: string;
-  /** True when someone had already requested this title, so it merged. */
+  /** True when someone had already requested this song, so it merged. */
   merged: boolean;
+  /** True when *you* had already requested it: nothing was counted twice. */
+  alreadyRequested: boolean;
 }
 
 /**
  * The only write path — `songRequests` and `songQueue` deny every direct
- * client write. The server re-checks attendance and whether the queue is open
- * (until 30 minutes before the event, unless staff lifted the cutoff), and merges
- * duplicate titles; this is a convenience wrapper, not the enforcement.
+ * client write. The server re-checks sign-in, whether the queue is open
+ * (until 30 minutes before the event, unless staff lifted the cutoff), the
+ * 10-song cap, and works out which queue entry the song belongs to; this is a
+ * convenience wrapper, not the enforcement.
  */
 export async function submitSongRequest(
   eventId: EventId,
-  title: string,
-  artist?: string,
-  note?: string
+  input: SongRequestInput
 ): Promise<SubmitSongRequestResult> {
   const { functions } = getFirebase();
   const call = httpsCallable<
-    { eventId: EventId; title: string; artist?: string; note?: string },
+    SongRequestInput & { eventId: EventId },
     SubmitSongRequestResult
   >(functions, "submitSongRequest");
-  const result = await call({ eventId, title, artist, note });
+  const result = await call({ ...input, eventId });
   return result.data;
+}
+
+/** Maps a failed `submitSongRequest` onto a translatable message key. */
+export function songRequestErrorKey(
+  cause: unknown
+): "signIn" | "closed" | "limit" | "invalid" | "sendFailed" {
+  const code =
+    typeof cause === "object" && cause !== null && "code" in cause
+      ? String((cause as { code: unknown }).code)
+      : "";
+  switch (code) {
+    case "functions/unauthenticated":
+      return "signIn";
+    case "functions/failed-precondition":
+      return "closed";
+    case "functions/resource-exhausted":
+      return "limit";
+    case "functions/invalid-argument":
+      return "invalid";
+    default:
+      return "sendFailed";
+  }
 }
 
 /** Mirrors a `songQueue/{songId}` doc — the public, upvotable entry. */
@@ -97,6 +133,9 @@ export interface QueuedSong {
   status: SongStatus;
   title: string;
   artist: string | null;
+  /** Hot-linked Apple artwork, only when the entry is matched to a real track. */
+  artworkUrl: string | null;
+  trackId: number | null;
   votes: number;
   requestCount: number;
   createdAt: Timestamp | null;
@@ -130,6 +169,8 @@ export function queuedSongFromDoc(docSnap: QueryDocumentSnapshot): QueuedSong {
     status: data.status ?? "queued",
     title: data.title,
     artist: data.artist ?? null,
+    artworkUrl: typeof data.artworkUrl === "string" ? data.artworkUrl : null,
+    trackId: typeof data.trackId === "number" ? data.trackId : null,
     votes: typeof data.votes === "number" ? data.votes : 0,
     requestCount: typeof data.requestCount === "number" ? data.requestCount : 1,
     createdAt: data.createdAt ?? null,

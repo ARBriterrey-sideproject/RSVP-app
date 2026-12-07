@@ -953,10 +953,96 @@ describe("song queue: submitSongRequest + setSongVote", () => {
     expect(log.size).toBe(2); // every request is still logged for staff
   });
 
-  it("refuses a guest who isn't attending that event", async () => {
-    const g = await seedGuest({ reception: false });
-    const res = await callFunction("submitSongRequest", { eventId: "reception", title: "x" }, g.token);
-    expect(res.status).toBe(400);
+  it("lets any real sign-in request and vote with no RSVP, but never an anonymous session", async () => {
+    const walkIn = freshUid("guest"); // no rsvps doc at all
+    const token = forgedToken(walkIn);
+    const { queueId } = await request(token, "walk in");
+    expect((await callFunction("setSongVote", { songId: queueId, voted: true }, token)).status).toBe(200);
+
+    const anon = forgedToken(freshUid("guest"), {
+      firebase: { sign_in_provider: "anonymous", identities: {} },
+    });
+    const res = await callFunction("submitSongRequest", { eventId: "reception", title: "x" }, anon);
+    expect(res.status).toBe(401);
+    const vote = await callFunction("setSongVote", { songId: queueId, voted: true }, anon);
+    expect(vote.status).toBe(401);
+  });
+
+  async function requestTrack(
+    token: string,
+    title: string,
+    artist: string,
+    trackId: number,
+    extra: Record<string, unknown> = {}
+  ) {
+    const res = await callFunction<{ queueId: string; merged: boolean; alreadyRequested: boolean }>(
+      "submitSongRequest",
+      { eventId: "reception", title, artist, trackId, ...extra },
+      token
+    );
+    expect(res.status).toBe(200);
+    return res.result!;
+  }
+
+  it("upgrades a typed request when someone picks the real track, and merges both ways", async () => {
+    const a = await seedGuest();
+    const b = await seedGuest();
+    const c = await seedGuest();
+
+    const typed = await request(a.token, "kesariya");
+    const matched = await requestTrack(b.token, 'Kesariya (From "Brahmastra")', "Arijit Singh, Pritam", 1, {
+      album: "Brahmastra",
+      artworkUrl: "https://is1-ssl.mzstatic.com/image/thumb/x/200x200bb.jpg",
+    });
+    expect(matched.queueId).toBe(typed.queueId);
+    expect(matched.merged).toBe(true);
+
+    const song = await adminDb().collection("songQueue").doc(typed.queueId).get();
+    expect(song.get("trackId")).toBe(1);
+    expect(song.get("artist")).toBe("Arijit Singh, Pritam");
+    expect(song.get("artworkUrl")).toContain("mzstatic.com");
+    expect(song.get("requestCount")).toBe(2);
+
+    // A later typed request for the same title still lands on it.
+    const typedAgain = await request(c.token, "Kesariya!");
+    expect(typedAgain.queueId).toBe(typed.queueId);
+  });
+
+  it("keeps two different songs with the same name apart once both are matched", async () => {
+    const a = await seedGuest();
+    const b = await seedGuest();
+    const c = await seedGuest();
+
+    const first = await requestTrack(a.token, "Tum Hi Ho", "Arijit Singh", 10);
+    const other = await requestTrack(b.token, "Tum Hi Ho", "Someone Else", 20);
+    expect(other.queueId).not.toBe(first.queueId);
+    expect(other.merged).toBe(false);
+
+    // Another listing of the second recording finds its own entry.
+    const sameAsOther = await requestTrack(c.token, "Tum Hi Ho (Reprise Edit)", "Someone Else & Friend", 21);
+    expect(sameAsOther.queueId).toBe(other.queueId);
+  });
+
+  it("counts a guest once per song, and drops artwork that isn't Apple's", async () => {
+    const g = await seedGuest();
+    const first = await requestTrack(g.token, "Once", "Band", 5, {
+      artworkUrl: "https://evil.example.com/x.jpg",
+    });
+    const again = await request(g.token, "once");
+    expect(again.queueId).toBe(first.queueId);
+    expect(again).toMatchObject({ alreadyRequested: true });
+
+    const song = await adminDb().collection("songQueue").doc(first.queueId).get();
+    expect(song.get("requestCount")).toBe(1);
+    expect(song.get("artworkUrl")).toBeNull();
+  });
+
+  it("caps one guest at 10 distinct songs", async () => {
+    const g = await seedGuest();
+    for (let i = 0; i < 10; i++) await request(g.token, `cap song ${i}`);
+    const over = await callFunction("submitSongRequest", { eventId: "reception", title: "one too many" }, g.token);
+    expect(over.status).toBe(429);
+    expect(over.error?.status).toBe("RESOURCE_EXHAUSTED");
   });
 
   it("allows one vote per song, with no cap across songs, and toggles back off", async () => {
@@ -1006,6 +1092,7 @@ describe("song queue: submitSongRequest + setSongVote", () => {
 
     const closedRequest = await callFunction("submitSongRequest", { eventId: "reception", title: "late" }, g.token);
     expect(closedRequest.status).toBe(400);
+    expect(closedRequest.error?.status).toBe("FAILED_PRECONDITION");
     const closedVote = await callFunction("setSongVote", { songId: queueId, voted: true }, g.token);
     expect(closedVote.status).toBe(400);
 
