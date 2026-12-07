@@ -129,7 +129,6 @@
       "body": "Add a song or upvote what's queued for {event}. Most votes play first.",
       "cta": "See the queue",
       "overrideNote": "Normally closed by now — open a little longer tonight.",
-      "closed": "Song requests have closed for tonight.",
       "signIn": "Sign in to request a song",
       "searchLabel": "Search a song or artist",
       "searching": "Searching…",
@@ -153,14 +152,7 @@
       "addHeading": "Add a song",
       "merged": "Already in the queue, so your request was added to it.",
       "nowPlaying": "Now playing",
-      "another": "Request another",
-      "artworkCredit": "Artwork: Apple Music",
-      "error": {
-        "signIn": "Please sign in to request a song.",
-        "closed": "Song requests have closed.",
-        "invalid": "Please check the song details and try again.",
-        "sendFailed": "That didn’t send. Try again."
-      }
+      "artworkCredit": "Artwork: Apple Music"
     }
   },
   "upcoming": {

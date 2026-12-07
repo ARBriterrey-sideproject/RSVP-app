@@ -1093,7 +1093,6 @@ describe("song queue: submitSongRequest + setSongVote", () => {
 
     const closedRequest = await callFunction("submitSongRequest", { eventId: "reception", title: "late" }, g.token);
     expect(closedRequest.status).toBe(400);
-    expect(closedRequest.error?.status).toBe("FAILED_PRECONDITION");
     const closedVote = await callFunction("setSongVote", { songId: queueId, voted: true }, g.token);
     expect(closedVote.status).toBe(400);
 

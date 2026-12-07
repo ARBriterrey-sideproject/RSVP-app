@@ -131,8 +131,8 @@ function SongCard({
             <p className="mt-0.5 font-sans text-[12.5px] text-driftwood-soft">{song.artist}</p>
           ) : null}
           <p className="mt-1 font-sans text-[11.5px] text-driftwood-faint">
-            {song.votes} {song.votes === 1 ? "vote" : "votes"} · asked{" "}
-            {song.requestCount === 1 ? "once" : `${song.requestCount} times`}
+            {song.votes} {song.votes === 1 ? "vote" : "votes"} · asked by{" "}
+            {song.requestCount} {song.requestCount === 1 ? "guest" : "guests"}
             {song.status === "removed" ? " · removed" : ""}
           </p>
           {notes.map((note, i) => (

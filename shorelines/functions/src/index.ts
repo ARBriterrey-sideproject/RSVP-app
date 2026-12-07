@@ -1946,12 +1946,10 @@ export const submitSongRequest = onCall(
       };
     const { eventId, overlaySnap } = await assertCanUseSongQueue(request.auth, rawEventId);
 
-    if (!songQueueOpen(overlaySnap, eventId, Date.now())) {
-      throw new HttpsError(
-        "failed-precondition",
-        "Song requests for this event are closed right now."
-      );
-    }
+    assert(
+      songQueueOpen(overlaySnap, eventId, Date.now()),
+      "Song requests for this event are closed right now."
+    );
 
     const cleanTitle = cleanString(title, MAX_SONG_LEN, "title");
     const cleanArtist = optionalString(artist, MAX_ARTIST_LEN, "artist");

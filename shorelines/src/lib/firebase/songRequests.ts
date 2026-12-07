@@ -100,26 +100,6 @@ export async function submitSongRequest(
   return result.data;
 }
 
-/** Maps a failed `submitSongRequest` onto a translatable message key. */
-export function songRequestErrorKey(
-  cause: unknown
-): "signIn" | "closed" | "invalid" | "sendFailed" {
-  const code =
-    typeof cause === "object" && cause !== null && "code" in cause
-      ? String((cause as { code: unknown }).code)
-      : "";
-  switch (code) {
-    case "functions/unauthenticated":
-      return "signIn";
-    case "functions/failed-precondition":
-      return "closed";
-    case "functions/invalid-argument":
-      return "invalid";
-    default:
-      return "sendFailed";
-  }
-}
-
 /** Mirrors a `songQueue/{songId}` doc — the public, upvotable entry. */
 export type SongStatus = "queued" | "playing" | "played" | "removed";
 

@@ -15,10 +15,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { searchTracks, type TrackHit } from "@/lib/music/itunes";
-import {
-  songRequestErrorKey,
-  submitSongRequest,
-} from "@/lib/firebase/songRequests";
+import { submitSongRequest } from "@/lib/firebase/songRequests";
 import type { EventId } from "@/content/schema";
 
 const MAX_RESULTS = 8;
@@ -70,7 +67,7 @@ export function SongSearchForm({ eventId }: { eventId: EventId }) {
   const [outcome, setOutcome] = useState<Outcome>(null);
 
   const trimmed = query.trim();
-  const searchable = choice === null && outcome === null;
+  const searchable = choice === null;
 
   // Debounced search. Every state write happens inside the timer / promise
   // callbacks, never synchronously in the effect body; `onQueryChange` sets
@@ -101,6 +98,7 @@ export function SongSearchForm({ eventId }: { eventId: EventId }) {
   function onQueryChange(value: string) {
     setQuery(value);
     setError(null);
+    setOutcome(null);
     if (value.trim().length < 2) {
       setResults([]);
       setStatus("idle");
@@ -138,16 +136,12 @@ export function SongSearchForm({ eventId }: { eventId: EventId }) {
         album: hit?.album || undefined,
         artworkUrl: hit?.artworkUrl || undefined,
       });
+      // Same as the old three-field form: clear it, say whether it merged,
+      // and stay ready for the next song.
+      reset();
       setOutcome(result.merged ? "merged" : "sent");
     } catch (cause) {
-      const key = songRequestErrorKey(cause);
-      // "Already played" and "queue switched off" share failed-precondition
-      // with "closed"; the server's own sentence is the more accurate one.
-      setError(
-        key === "closed" && cause instanceof Error && cause.message
-          ? cause.message
-          : t(`songRequests.error.${key}`)
-      );
+      setError(cause instanceof Error ? cause.message : t("songRequests.sendFailed"));
     } finally {
       submitRef.current = false;
       setBusy(false);
@@ -161,22 +155,13 @@ export function SongSearchForm({ eventId }: { eventId: EventId }) {
   return (
     <div className="flex flex-col gap-2.5">
       {outcome ? (
-        <>
-          <p role="status" className="font-sans text-[13px] text-palm">
-            {outcome === "sent"
-              ? t("songRequests.sent")
-              : t("songRequests.merged")}
-          </p>
-          <button
-            type="button"
-            onClick={reset}
-            className="self-start rounded-pill border border-deeptide/40 px-4 py-2 font-sans text-[12.5px] font-medium text-deeptide"
-          >
-            {t("songRequests.another")}
-          </button>
-        </>
-      ) : (
-        <>
+        <p role="status" className="font-sans text-[12.5px] text-palm">
+          {outcome === "sent"
+            ? t("songRequests.sent")
+            : t("songRequests.merged")}
+        </p>
+      ) : null}
+      <>
           {choice === null ? (
             <>
               <input
@@ -331,7 +316,6 @@ export function SongSearchForm({ eventId }: { eventId: EventId }) {
             </p>
           ) : null}
         </>
-      )}
     </div>
   );
 }
