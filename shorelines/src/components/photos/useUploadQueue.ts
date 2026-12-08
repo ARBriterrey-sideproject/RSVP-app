@@ -18,6 +18,7 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { imageContentType, MAX_GALLERY_BYTES, uploadGalleryPhoto } from "@/lib/firebase/gallery";
+import { logGalleryEvent } from "@/lib/firebase/galleryExtras";
 
 export type QueueStatus = "queued" | "uploading" | "waiting" | "done" | "failed";
 
@@ -168,7 +169,10 @@ export function useUploadQueue(ownerUid: string | null) {
     patch({ status: "uploading", fraction: 0 });
 
     uploadGalleryPhoto(ownerUid, next.file, (fraction) => patch({ fraction }))
-      .then(() => patch({ status: "done", fraction: 1 }))
+      .then((photoId) => {
+        patch({ status: "done", fraction: 1 });
+        logGalleryEvent("upload", { photoId });
+      })
       .catch(() => {
         const attempts = next.attempts + 1;
         const wait = BACKOFF_MS[attempts - 1];

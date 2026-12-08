@@ -39,6 +39,8 @@ export default async function PhotosPage({ searchParams }: PageProps<"/photos">)
       // to look.
       initialView={live ? "share" : "gallery"}
       live={live}
+      // The printed table-card QR (docs/face-search/Gallery_Extras.md).
+      fromQr={params.src === "qr"}
     />
   );
 }

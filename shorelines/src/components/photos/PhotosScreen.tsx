@@ -22,9 +22,11 @@ import { BOTTOM_TAB_BAR_HEIGHT } from "@/components/nav/BottomTabBar";
 import { AppShell } from "@/components/layout/AppShell";
 import { getFirebase } from "@/lib/firebase/client";
 import { subscribeGallery, type GalleryPhoto } from "@/lib/firebase/gallery";
-import { eventsForTier, isTier, type Tier } from "@/content/wedding";
+import { logGalleryEventOnce } from "@/lib/firebase/galleryExtras";
+import { eventsForTier, galleryDownloads, isTier, type Tier } from "@/content/wedding";
 import type { WeddingConfig } from "@/content/schema";
 import { GalleryView } from "./GalleryView";
+import { useFavourites } from "./useFavourites";
 import { useUploadQueue, type QueueItem } from "./useUploadQueue";
 
 let signInStarted = false;
@@ -38,6 +40,7 @@ export function PhotosScreen({
   galleryOpen,
   initialView,
   live,
+  fromQr = false,
 }: {
   tier: Tier;
   config: WeddingConfig;
@@ -49,6 +52,8 @@ export function PhotosScreen({
    * bar can't assume it — Chat must drop out after the weekend.
    */
   live: boolean;
+  /** Arrived from the printed table-card QR (`/photos?src=qr`). */
+  fromQr?: boolean;
 }) {
   const t = useTranslations("photos");
 
@@ -91,6 +96,21 @@ export function PhotosScreen({
     if (!uid || !galleryOpen || view !== "gallery") return;
     return subscribeGallery({ kind: "guest" }, setEveryone, () => setGalleryError(true));
   }, [uid, galleryOpen, view]);
+
+  const favourites = useFavourites(uid);
+  const downloads = useMemo(() => galleryDownloads(config), [config]);
+
+  // Activity counts (docs/face-search/Gallery_Extras.md): once per tab
+  // session, and only once a uid exists — anonymous sign-in may still be
+  // under way on first render.
+  useEffect(() => {
+    if (!uid || !fromQr) return;
+    logGalleryEventOnce("qr_open", "qr_open", { meta: { src: "qr" } });
+  }, [uid, fromQr]);
+  useEffect(() => {
+    if (!uid || !galleryOpen || view !== "gallery") return;
+    logGalleryEventOnce("gallery_open", "gallery_open", fromQr ? { meta: { src: "qr" } } : {});
+  }, [uid, galleryOpen, view, fromQr]);
 
   const tierEvents = useMemo(
     () => eventsForTier(effectiveTier, config),
@@ -136,6 +156,8 @@ export function PhotosScreen({
             uid={uid}
             error={galleryError}
             photographerUrl={config.photos?.photographerGalleryUrl}
+            favourites={favourites}
+            downloads={downloads}
           />
         ) : (
           <SharePanel

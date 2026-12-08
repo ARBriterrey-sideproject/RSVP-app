@@ -13,6 +13,9 @@
  * codes in URLs are opaque. Uncategorized photos are never shown to guests:
  * approval requires an event, and anything that still lands nowhere (its event
  * hidden, or its time moved) stays out rather than in a catch-all.
+ *
+ * Favourites (docs/face-search/Gallery_Extras.md) filter the same feed, so a
+ * hearted photo the couple later hide drops out of the list by itself.
  */
 
 import { useMemo, useState } from "react";
@@ -22,6 +25,10 @@ import { eventCopy } from "@/i18n/weddingCopy";
 import type { GalleryPhoto } from "@/lib/firebase/gallery";
 import { groupIntoSections } from "@/lib/gallery/sections";
 import { Lightbox } from "./Lightbox";
+import { HeartButton, type DownloadPolicy } from "./PhotoActions";
+import type { Favourites } from "./useFavourites";
+
+type Filter = "all" | "mine" | "favourites";
 
 export function GalleryView({
   photos,
@@ -30,6 +37,8 @@ export function GalleryView({
   uid,
   error,
   photographerUrl,
+  favourites,
+  downloads,
 }: {
   /** Visible, processed photos — the guest feed. `null` while loading. */
   photos: GalleryPhoto[] | null;
@@ -40,18 +49,26 @@ export function GalleryView({
   uid: string | null;
   error: boolean;
   photographerUrl?: string;
+  favourites: Favourites;
+  downloads: DownloadPolicy;
 }) {
   const t = useTranslations("photos");
+  const tExtras = useTranslations("galleryExtras");
   const tWedding = useTranslations("wedding");
-  const [mineOnly, setMineOnly] = useState(false);
+  const [filter, setFilter] = useState<Filter>("all");
   const [open, setOpen] = useState<{ section: string; index: number } | null>(null);
 
   const sections = useMemo(() => {
     if (!photos) return [];
-    const shown = mineOnly ? photos.filter((p) => p.ownerUid === uid) : photos;
+    const shown =
+      filter === "mine"
+        ? photos.filter((p) => p.ownerUid === uid)
+        : filter === "favourites"
+          ? photos.filter((p) => favourites.ids.has(p.id))
+          : photos;
     const allowed = new Set<string>(events.map((e) => e.id));
     return groupIntoSections(shown, allEvents).filter((s) => allowed.has(s.id));
-  }, [photos, mineOnly, uid, events, allEvents]);
+  }, [photos, filter, uid, favourites.ids, events, allEvents]);
 
   const eventById = useMemo(
     () => new Map<string, WeddingEvent>(allEvents.map((event) => [event.id, event])),
@@ -84,18 +101,23 @@ export function GalleryView({
       ) : null}
 
       <div className="flex gap-2">
-        {([false, true] as const).map((mine) => (
+        {(["all", "mine", "favourites"] as const).map((option) => (
           <button
-            key={String(mine)}
+            key={option}
             type="button"
-            onClick={() => setMineOnly(mine)}
+            onClick={() => setFilter(option)}
+            aria-pressed={filter === option}
             className={`rounded-pill px-3.5 py-2 font-sans text-[13px] font-medium transition-colors ${
-              mineOnly === mine
+              filter === option
                 ? "bg-deeptide text-foam"
                 : "border border-deeptide/30 text-deeptide"
             }`}
           >
-            {mine ? t("gallery.filterMine") : t("gallery.filterAll")}
+            {option === "mine"
+              ? t("gallery.filterMine")
+              : option === "favourites"
+                ? tExtras("filterFavourites")
+                : t("gallery.filterAll")}
           </button>
         ))}
       </div>
@@ -110,7 +132,11 @@ export function GalleryView({
         </p>
       ) : sections.length === 0 ? (
         <p className="pt-8 text-center font-sans text-sm text-driftwood-faint">
-          {mineOnly ? t("gallery.emptyMine") : t("gallery.empty")}
+          {filter === "mine"
+            ? t("gallery.emptyMine")
+            : filter === "favourites"
+              ? tExtras("emptyFavourites")
+              : t("gallery.empty")}
         </p>
       ) : (
         sections.map((section) => {
@@ -127,7 +153,7 @@ export function GalleryView({
               </h2>
               <ul className="mt-3 grid grid-cols-3 gap-1.5">
                 {section.photos.map((photo, index) => (
-                  <li key={photo.id} className="aspect-square overflow-hidden rounded-[6px] bg-shell">
+                  <li key={photo.id} className="relative aspect-square overflow-hidden rounded-[6px] bg-shell">
                     <button
                       type="button"
                       onClick={() => setOpen({ section: section.id, index })}
@@ -144,6 +170,12 @@ export function GalleryView({
                         />
                       ) : null}
                     </button>
+                    <HeartButton
+                      tone="tile"
+                      on={favourites.isFavourite(photo.id)}
+                      onToggle={() => favourites.toggle(photo.id)}
+                      className="absolute right-1 bottom-1 h-7 w-7"
+                    />
                   </li>
                 ))}
               </ul>
@@ -158,6 +190,8 @@ export function GalleryView({
           index={Math.min(open.index, openSection.photos.length - 1)}
           onIndex={(index) => setOpen({ section: open.section, index })}
           onClose={() => setOpen(null)}
+          favourites={favourites}
+          downloads={downloads}
         />
       ) : null}
     </div>

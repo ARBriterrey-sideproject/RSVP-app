@@ -6,22 +6,36 @@
  * screen is never blank on a slow connection.
  *
  * Keyboard: arrows move, Escape closes. Touch: a horizontal swipe moves.
+ *
+ * With `favourites` and `downloads` (docs/face-search/Gallery_Extras.md) it
+ * also carries a heart and the download buttons, and each photo shown is
+ * logged once per tab session as a `view`.
  */
 
 import { useEffect, useRef } from "react";
 import { useTranslations } from "next-intl";
 import type { GalleryPhoto } from "@/lib/firebase/gallery";
+import { logGalleryEvent } from "@/lib/firebase/galleryExtras";
+import { DownloadControls, HeartButton, type DownloadPolicy } from "./PhotoActions";
+
+/** Photos already logged as viewed this tab session; swiping back adds nothing. */
+const viewed = new Set<string>();
 
 export function Lightbox({
   photos,
   index,
   onIndex,
   onClose,
+  favourites,
+  downloads,
 }: {
   photos: GalleryPhoto[];
   index: number;
   onIndex: (index: number) => void;
   onClose: () => void;
+  favourites?: { isFavourite: (photoId: string) => boolean; toggle: (photoId: string) => void };
+  /** Omitted: the old "Open full size" link. Given: download buttons or the paused note. */
+  downloads?: DownloadPolicy;
 }) {
   const t = useTranslations("photos.lightbox");
   const photo = photos[index];
@@ -53,6 +67,13 @@ export function Lightbox({
     img.src = upcoming;
   }, [upcoming]);
 
+  const photoId = photo?.id;
+  useEffect(() => {
+    if (!photoId || viewed.has(photoId)) return;
+    viewed.add(photoId);
+    logGalleryEvent("view", { photoId });
+  }, [photoId]);
+
   if (!photo) return null;
 
   return (
@@ -76,6 +97,14 @@ export function Lightbox({
     >
       <div className="flex flex-none items-center justify-between px-4 py-3 font-sans text-[13px] text-foam/80">
         <span>{t("position", { index: index + 1, total: photos.length })}</span>
+        {favourites ? (
+          <HeartButton
+            tone="dark"
+            on={favourites.isFavourite(photo.id)}
+            onToggle={() => favourites.toggle(photo.id)}
+            className="ml-auto mr-2 h-9 w-9"
+          />
+        ) : null}
         <button
           type="button"
           onClick={onClose}
@@ -133,7 +162,9 @@ export function Lightbox({
         >
           {t("previous")}
         </button>
-        {photo.displayUrl ? (
+        {downloads ? (
+          <DownloadControls key={photo.id} photo={photo} policy={downloads} />
+        ) : photo.displayUrl ? (
           <a href={photo.displayUrl} target="_blank" rel="noreferrer" className="underline underline-offset-4">
             {t("openFull")}
           </a>

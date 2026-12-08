@@ -392,5 +392,17 @@
     "openInMaps": "Open in Google Maps",
     "askHost": "Travelling separately, or need your own seat counted? Ask {name} to add you to the reply.",
     "askWhoeverShared": "Travelling separately, or need your own seat counted? Ask whoever shared this to add you to the reply."
+  },
+  "galleryExtras": {
+    "filterFavourites": "Favourites",
+    "emptyFavourites": "Tap the heart on any photo to keep it here.",
+    "favourite": "Add to favourites",
+    "unfavourite": "Remove from favourites",
+    "download": "Download",
+    "downloadFull": "Full size",
+    "downloading": "Saving…",
+    "downloadsPaused": "Downloads are paused by the hosts.",
+    "fullSizeUnavailable": "The full-size photo isn't available, so we saved the standard size.",
+    "openInstead": "Open the photo to save it"
   }
 }
