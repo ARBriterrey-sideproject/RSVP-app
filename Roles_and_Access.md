@@ -205,6 +205,7 @@ If `syncRole` fails for any reason *other* than `failed-precondition`, the provi
 | `chats/{roomId}/messages/{id}` | `read` | `group`: `isSignedIn() \|\| isStaff()`. `dm_{uid}`: `isStaff() \|\| (isSignedIn() && roomId == "dm_" + auth.uid)` | One open room for everyone attending, plus one concierge thread per guest. No guest-to-guest DMs |
 | | `write` | `false` | Only `sendChatMessage` / `moderateChatMessage`; a guest may address `group` or their own `dm_` room only, enforced server-side, plus a 3-second per-guest send cooldown (`chatCooldowns/{uid}`) that staff are exempt from |
 | `galleryPhotos/{photoId}` | `read` | the uploader (`ownerUid == auth.uid`); `isCouple()`; staff with a `staffPhotoAccess` grant; any staff for an approved, ready, starred photo (the slideshow); any signed-in user for an approved (`visible`), ready photo while `config/live.galleryOpen == true` | Written only by `processGalleryPhoto` / `moderateGalleryPhoto` |
+| `officialShots/{sha1}`, `officialPhotographers/{slug}`, `config/relay` | `read` | `isCouple()` (`manageGallery`). No client writes, admin included — written only by `relay`, `decideOfficialShots`, `updateRelaySettings` and the scheduled auto-approve. See [docs/face-search/Camera_Relay.md](docs/face-search/Camera_Relay.md) |
 | | `write` | `false` | |
 | `staffPhotoAccess/{identity}` | `read`, `write` | `false` | Only `setStaffPhotoAccess` (admin) reads/writes this — same as `config/live`, nobody gets a client path, admin included |
 | `aggregates/{docId}` | `read` | `isStaff()` | |
@@ -220,6 +221,7 @@ Note `memories` has **no read rule for guests at all** — not even for their ow
 | `gallery/{ownerUid}/{photoId}` | `read` | `isCouple()` |
 | | `create` | own `ownerUid` + object doesn't exist yet + under 25 MB + `image/*` + photoId matches `[A-Za-z0-9_-]{8,64}`. No update, no delete |
 | `gallery-derived/{photoId}/…` | `read/write` | `false` — the display and thumbnail copies are served by download-token URL only, and that token is rotated when a photo is hidden |
+| `official-proxies/…` | `read/write` | `false` — the official photographers' review previews, served by download-token URL to the couple only. The `gallery/` create rule also refuses an `official-…` folder: only the relay function publishes there |
 | `memories/{ownerUid}/{fileId}` | `read` | `isCouple()` |
 | | `write` | own `ownerUid` + under 25 MB + `audio/*` |
 | `{allPaths=**}` | `read/write` | `false` |
@@ -248,6 +250,9 @@ The per-event albums that came before (`photos/{eventId}/…`, `albumSettings`, 
 | `processGalleryPhoto` | Storage trigger on `gallery/` | Not callable. Refuses uploads after `photoUploadsCloseAt`, over 25 MB or over 500 per uploader. Reads EXIF capture time and camera, flags duplicates by sha256, writes metadata-free 2048 px and 480 px copies |
 | `moderateGalleryPhoto` | rank ≥ `couple` | `approve` / `hide` / `star` / `unstar` / `delete`. Every upload starts unapproved. `approve` refuses a photo with no event (its camera time places it in none and no `eventId` was named), so guests never see an Uncategorized photo. Hiding rotates the copies' download tokens, so a link already handed out stops working |
 | `getGalleryOriginal` | rank ≥ `couple`, or a coordinator with a live `staffPhotoAccess` grant | Returns a download URL for the full-resolution original |
+| `relay` | bearer `RELAY_TOKEN` (HTTP, not callable) | The on-site camera relay's API: `/ingest` a preview, `/wanted`, `/original`. No user account involved |
+| `decideOfficialShots` | rank ≥ `couple` | Approve / reject official shots still waiting for review (spec says admin; couple per decision D4) |
+| `updateRelaySettings` | rank ≥ `couple` | The night-time auto-approve switch in `config/relay` |
 | `setStaffPhotoAccess` | rank ≥ `admin` | Writes or deletes `staffPhotoAccess/{identity}`. A grant for a couple/admin identity is accepted but never read, since they already pass by rank |
 
 ---
