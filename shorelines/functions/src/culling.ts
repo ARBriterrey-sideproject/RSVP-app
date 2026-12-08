@@ -50,11 +50,15 @@ export function isPhash(value: unknown): value is string {
 /** Bits that differ between two 64-bit hex pHashes. */
 export function hamming(a: string, b: string): number {
   if (!isPhash(a) || !isPhash(b)) return 64;
-  let x = BigInt(`0x${a}`) ^ BigInt(`0x${b}`);
+  // Two 32-bit halves, not BigInt: the app's tsconfig (which type-checks this
+  // file through tests/unit) targets below ES2020.
   let bits = 0;
-  while (x > 0n) {
-    bits += Number(x & 1n);
-    x >>= 1n;
+  for (const at of [0, 8]) {
+    let x = (parseInt(a.slice(at, at + 8), 16) ^ parseInt(b.slice(at, at + 8), 16)) >>> 0;
+    while (x) {
+      bits += x & 1;
+      x >>>= 1;
+    }
   }
   return bits;
 }

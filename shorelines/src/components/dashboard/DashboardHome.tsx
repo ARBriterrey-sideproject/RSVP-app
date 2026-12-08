@@ -10,6 +10,7 @@ import { InviteLinksPanel } from "./InviteLinksPanel";
 import { LiveChatPanel } from "./LiveChatPanel";
 import { MemoriesPanel } from "./MemoriesPanel";
 import { GalleryPanel } from "./GalleryPanel";
+import { PhotographerReviewPanel } from "./PhotographerReviewPanel";
 import { PollsPanel } from "./PollsPanel";
 import { PrivateEventsPanel } from "./PrivateEventsPanel";
 import { RepliesPanel } from "./RepliesPanel";
@@ -128,6 +129,17 @@ const PANELS = [
     ),
   },
   {
+    // Shares manageGallery with the Gallery entry below, so it carries its own
+    // id: panels are keyed and opened by `id ?? capability`.
+    id: "photographerReview",
+    capability: "manageGallery",
+    title: "Photographer review",
+    description: "Approve the official photographers' shots before they reach the gallery.",
+    group: "Live & engagement",
+    icon: "M4 7h4l2-3h4l2 3h4v12H4V7Zm8 9a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm5-6h.01",
+    render: () => <PhotographerReviewPanel />,
+  },
+  {
     capability: "manageGallery",
     title: "Gallery",
     description: "Every guest photo in one place. Open it to guests, hide, star for the slideshow.",
@@ -144,11 +156,15 @@ const PANELS = [
     render: () => <StaffAccessPanel />,
   },
 ] satisfies {
+  /** Only needed when two panels share a capability. */
+  id?: string;
   capability: Capability;
   title: string;
   description: string;
   group: PanelGroup;
   render?: (context: PanelContext) => React.ReactNode;
+  /** Overrides the capability's icon path. */
+  icon?: string;
 }[];
 
 /**
@@ -184,8 +200,10 @@ const PANEL_ICON_PATHS: Record<(typeof PANELS)[number]["capability"], string> = 
 
 function PanelIcon({
   capability,
+  path,
 }: {
   capability: (typeof PANELS)[number]["capability"];
+  path?: string;
 }) {
   return (
     <svg
@@ -198,7 +216,7 @@ function PanelIcon({
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      <path d={PANEL_ICON_PATHS[capability]} />
+      <path d={path ?? PANEL_ICON_PATHS[capability]} />
     </svg>
   );
 }
@@ -222,7 +240,7 @@ function ChevronIcon({ open }: { open: boolean }) {
 
 export function DashboardHome({ config, overlay }: PanelContext) {
   const { state, allows, signOut } = useStaffAuth();
-  const [open, setOpen] = useState<Capability | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
 
   if (state.status !== "ready") return null;
 
@@ -306,12 +324,13 @@ export function DashboardHome({ config, overlay }: PanelContext) {
           </h2>
           <ul className="flex flex-col gap-2.5">
             {section.panels.map((panel) => {
-              const expanded = open === panel.capability;
+              const key = ("id" in panel && panel.id) || panel.capability;
+              const expanded = open === key;
               const built = Boolean(panel.render);
 
               return (
                 <li
-                  key={panel.capability}
+                  key={key}
                   className={
                     built
                       ? `rounded-card bg-card p-4 transition-shadow ${
@@ -325,7 +344,7 @@ export function DashboardHome({ config, overlay }: PanelContext) {
                     disabled={!built}
                     aria-expanded={built ? expanded : undefined}
                     onClick={() =>
-                      setOpen(expanded ? null : panel.capability)
+                      setOpen(expanded ? null : key)
                     }
                     className="flex w-full items-start gap-3 text-left disabled:cursor-default"
                   >
@@ -336,7 +355,10 @@ export function DashboardHome({ config, overlay }: PanelContext) {
                           : "bg-shell text-driftwood-soft"
                       }`}
                     >
-                      <PanelIcon capability={panel.capability} />
+                      <PanelIcon
+                        capability={panel.capability}
+                        path={"icon" in panel ? panel.icon : undefined}
+                      />
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="flex items-baseline justify-between gap-3">
