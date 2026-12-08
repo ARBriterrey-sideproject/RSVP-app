@@ -163,6 +163,14 @@ function decodeOverlay(raw: unknown): WeddingOverlay | null {
         ? raw.songRequestsOverride
         : undefined,
     hiddenEventIds: asKnownEventIds(raw.hiddenEventIds),
+    galleryOpen: typeof raw.galleryOpen === "boolean" ? raw.galleryOpen : undefined,
+    photoUploadsCloseAt:
+      typeof raw.photoUploadsCloseAt === "string" ? raw.photoUploadsCloseAt : undefined,
+    photographerGalleryUrl:
+      typeof raw.photographerGalleryUrl === "string" &&
+      raw.photographerGalleryUrl.startsWith("https://")
+        ? raw.photographerGalleryUrl
+        : undefined,
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : undefined,
     updatedBy: typeof raw.updatedBy === "string" ? raw.updatedBy : undefined,
   };

@@ -57,6 +57,15 @@ export const weddingConfig: WeddingConfig = {
     timeZone: "Asia/Kolkata",
   },
 
+  /**
+   * Guests post most of their photos in the days after, so uploads stay open
+   * for a fortnight past the Reception. Movable from the dashboard. Mirrored
+   * as DEFAULT_PHOTO_UPLOADS_CLOSE_AT in functions/src/index.ts.
+   */
+  photos: {
+    uploadsCloseAt: "2027-01-15T23:59:59+05:30",
+  },
+
   /** CONFIRMED by the couple. Gopalpur-on-Sea, in Ganjam district. */
   destination: {
     label: "Gopalpur, Odisha, India",

@@ -9,7 +9,7 @@ import { EmergencyContactsPanel } from "./EmergencyContactsPanel";
 import { InviteLinksPanel } from "./InviteLinksPanel";
 import { LiveChatPanel } from "./LiveChatPanel";
 import { MemoriesPanel } from "./MemoriesPanel";
-import { PhotoAlbumsPanel } from "./PhotoAlbumsPanel";
+import { GalleryPanel } from "./GalleryPanel";
 import { PollsPanel } from "./PollsPanel";
 import { PrivateEventsPanel } from "./PrivateEventsPanel";
 import { RepliesPanel } from "./RepliesPanel";
@@ -128,11 +128,13 @@ const PANELS = [
     ),
   },
   {
-    capability: "manageAlbums",
-    title: "Photo albums",
-    description: "Toggle shared vs. private per event, and browse uploads.",
+    capability: "manageGallery",
+    title: "Gallery",
+    description: "Every guest photo in one place. Open it to guests, hide, star for the slideshow.",
     group: "Live & engagement",
-    render: ({ config }) => <PhotoAlbumsPanel config={config} canManage />,
+    render: ({ config, overlay }) => (
+      <GalleryPanel config={config} overlay={overlay} canManage />
+    ),
   },
   {
     capability: "manageStaff",
@@ -153,7 +155,7 @@ const PANELS = [
  * One small line icon per panel, hand-drawn to the identity's stroke weight
  * rather than pulling in an icon package for twelve glyphs. Keyed by
  * capability so the read-only "Photo albums" variant (see below) picks up
- * the same icon as the manageAlbums entry without repeating the markup.
+ * the same icon as the manageGallery entry without repeating the markup.
  */
 const PANEL_ICON_PATHS: Record<(typeof PANELS)[number]["capability"], string> = {
   viewResponses:
@@ -174,7 +176,7 @@ const PANEL_ICON_PATHS: Record<(typeof PANELS)[number]["capability"], string> = 
   managePolls: "M5 20V10m6 10V4m6 16v-7",
   viewSongRequests:
     "M9 18V6l11-2v12M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm11-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
-  manageAlbums:
+  manageGallery:
     "M4 8h3l1.5-2h7L17 8h3v11H4V8Zm8 8a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z",
   manageStaff:
     "M12 3l7 3v5c0 4.5-3 7.7-7 10-4-2.3-7-5.5-7-10V6l7-3Z",
@@ -227,22 +229,21 @@ export function DashboardHome({ config, overlay }: PanelContext) {
   const { user, role, photoAccess } = state;
   const visible = PANELS.filter((panel) => allows(panel.capability));
 
-  // A coordinator with no `manageAlbums` rank still gets a read-only "Photo
-  // albums" entry when the admin has granted them individual photo access
-  // (see setStaffPhotoAccess) — manageAlbums stays admin-only for the
-  // toggle/delete controls, this is a separate per-individual grant with its
-  // own view-only panel.
+  // A coordinator below `manageGallery` still gets a read-only "Gallery"
+  // entry when an admin has granted them individual photo access (see
+  // setStaffPhotoAccess) — a per-person grant, not a rank, so it is injected
+  // here rather than gated through CAPABILITIES.
   const panels =
-    !allows("manageAlbums") && photoAccess
+    !allows("manageGallery") && photoAccess
       ? [
           ...visible,
           {
-            capability: "manageAlbums" as const,
-            title: "Photo albums",
-            description: "Browse what guests have uploaded, per event.",
+            capability: "manageGallery" as const,
+            title: "Gallery",
+            description: "Browse every photo guests have shared.",
             group: "Live & engagement" as const,
-            render: ({ config }: PanelContext) => (
-              <PhotoAlbumsPanel config={config} canManage={false} />
+            render: ({ config, overlay }: PanelContext) => (
+              <GalleryPanel config={config} overlay={overlay} canManage={false} />
             ),
           },
         ]

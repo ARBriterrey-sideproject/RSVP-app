@@ -55,13 +55,64 @@
   },
   "photos": {
     "title": "Photos",
-    "intro": "Add a photo to the event's album — the couple will see it.",
-    "noEvents": "No events open for uploads yet.",
-    "uploadFor": "Upload to {event}",
-    "choosePhoto": "Choose a photo",
-    "sent": "Added — thank you!",
-    "sendFailed": "That didn’t upload. Try again.",
-    "sharedCount": "{count, plural, =1 {1 photo shared so far} other {# photos shared so far}}"
+    "intro": "Share what you capture. Everything goes into one gallery for the whole wedding.",
+    "introClosed": "Every photo guests shared, from the whole weekend.",
+    "tabGallery": "Gallery",
+    "tabShare": "Share yours",
+    "share": {
+      "choose": "Choose photos",
+      "hint": "Pick as many as you like. We sort them by when they were taken.",
+      "offline": "You're offline. Sending carries on when you're back.",
+      "progress": "{done} of {total} sent",
+      "keepOpen": "Keep this page open while your photos send.",
+      "retryFailed": "Retry failed",
+      "clear": "Clear list",
+      "refusedLarge": "Too large (25 MB at most)",
+      "refusedType": "Not a photo",
+      "status": {
+        "queued": "Waiting",
+        "uploading": "Sending",
+        "waiting": "Trying again shortly",
+        "done": "Sent",
+        "failed": "Didn't send"
+      },
+      "closed": "Sharing has closed. Thank you for every photo.",
+      "galleryLater": "The gallery opens once the couple share it. Everything you send now will be in it."
+    },
+    "mine": {
+      "title": "Your photos",
+      "preparing": "Preparing…",
+      "noPreview": "Saved, no preview",
+      "duplicate": "Already shared",
+      "rejected": {
+        "closed": "Sharing had closed",
+        "limit": "Upload limit reached",
+        "too-large": "Too large"
+      }
+    },
+    "gallery": {
+      "filterAll": "Everyone's",
+      "filterMine": "Mine",
+      "uncategorized": "More from the weekend",
+      "count": "{count, plural, =1 {1 photo} other {# photos}}",
+      "loading": "Loading photos…",
+      "empty": "No photos yet.",
+      "emptyMine": "You haven't shared any photos yet.",
+      "loadFailed": "Couldn't load the gallery. Check your connection."
+    },
+    "photographer": {
+      "title": "The photographer's gallery",
+      "body": "The professional photos, all in one place.",
+      "cta": "Open"
+    },
+    "lightbox": {
+      "label": "Photo",
+      "position": "{index} of {total}",
+      "close": "Close",
+      "previous": "Previous",
+      "next": "Next",
+      "openFull": "Open full size"
+    }
   },
   "schedule": {
     "title": "The schedule",

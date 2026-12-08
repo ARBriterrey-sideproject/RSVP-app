@@ -402,6 +402,47 @@ export function isWeddingLive(
   return now >= startsAt && now <= endsAt;
 }
 
+/**
+ * When guests can upload to the gallery: from the first event's start until
+ * `photos.uploadsCloseAt` (overlay first, then the literal). A config without
+ * a gallery closes uploads with the wedding window itself.
+ *
+ * The server refuses uploads after the close on its own (processGalleryPhoto);
+ * this only decides what the screen offers.
+ */
+export function photoUploadWindow(config: WeddingConfig = weddingConfig): {
+  opensAt: Date;
+  closesAt: Date;
+} {
+  const { startsAt, endsAt } = weddingWindow(config);
+  const close = Date.parse(config.photos?.uploadsCloseAt ?? "");
+  return { opensAt: startsAt, closesAt: Number.isNaN(close) ? endsAt : new Date(close) };
+}
+
+export function arePhotoUploadsOpen(
+  config: WeddingConfig = weddingConfig,
+  now: Date = new Date()
+): boolean {
+  const { opensAt, closesAt } = photoUploadWindow(config);
+  return now >= opensAt && now <= closesAt;
+}
+
+/** The couple's switch in the dashboard; off until they flip it. */
+export function isGalleryOpen(config: WeddingConfig = weddingConfig): boolean {
+  return config.photos?.galleryOpen === true;
+}
+
+/**
+ * Whether the Photos tab leads anywhere: during uploads, or whenever the
+ * gallery is open — which can be long after the weekend.
+ */
+export function isPhotosTabOpen(
+  config: WeddingConfig = weddingConfig,
+  now: Date = new Date()
+): boolean {
+  return arePhotoUploadsOpen(config, now) || isGalleryOpen(config);
+}
+
 /* -------------------------------------------------------------------------
  * Dietary and transport — core vocabularies, not instance facts.
  * ---------------------------------------------------------------------- */

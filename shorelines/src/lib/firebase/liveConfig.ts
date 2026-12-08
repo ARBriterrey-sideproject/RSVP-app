@@ -39,6 +39,12 @@ export interface LiveConfigUpdate {
    * Couple rank, like the times.
    */
   hiddenEventIds?: string[];
+  /** The single gallery's switch. Couple rank. */
+  galleryOpen?: boolean;
+  /** ISO 8601 with offset; `null` puts the compiled close date back. */
+  photoUploadsCloseAt?: string | null;
+  /** An https:// link; `null` or `""` removes it. */
+  photographerGalleryUrl?: string | null;
 }
 
 /**

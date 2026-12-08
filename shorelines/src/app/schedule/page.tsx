@@ -1,5 +1,5 @@
 import { ScheduleScreen } from "@/components/schedule/ScheduleScreen";
-import { isWeddingLive, resolveTier } from "@/content/wedding";
+import { isPhotosTabOpen, isWeddingLive, resolveTier } from "@/content/wedding";
 import { resolveAsOf } from "@/lib/wedding/asOf";
 import { getLiveWeddingConfig } from "@/lib/wedding/live";
 
@@ -13,12 +13,14 @@ export default async function SchedulePage({
 }: PageProps<"/schedule">) {
   const params = await searchParams;
   const config = await getLiveWeddingConfig();
+  const asOf = resolveAsOf(params.asOf);
 
   return (
     <ScheduleScreen
       tier={resolveTier(params.tier)}
       config={config}
-      live={isWeddingLive(config, resolveAsOf(params.asOf))}
+      live={isWeddingLive(config, asOf)}
+      photosTab={isPhotosTabOpen(config, asOf)}
     />
   );
 }

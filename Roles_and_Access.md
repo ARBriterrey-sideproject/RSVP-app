@@ -58,9 +58,9 @@ Defined in `CAPABILITIES` in [roles.ts](shorelines/src/lib/auth/roles.ts). UI as
 | `viewSongRequests` | coordinator | ✅ | ✅ | ✅ | Song requests |
 | `managePolls` | couple | ❌ | ✅ | ✅ | Polls |
 | `overrideSongDeadline` | admin | ❌ | ❌ | ✅ | *(within Song requests)* |
-| `manageAlbums` | admin | ❌ | ❌ | ✅ | Photo albums |
+| `manageGallery` | couple | ❌ | ✅ | ✅ | Gallery |
 
-A coordinator therefore sees **6 of the 12** panels; the couple see 10; an admin sees 12. A coordinator individually granted photo access (see below) sees a 7th, view-only "Photo albums" entry that isn't one of the 12 — it's injected client-side rather than gated through `CAPABILITIES`, since it belongs to one specific person rather than a rank.
+A coordinator therefore sees **6 of the 12** panels; the couple see 11; an admin sees 12. A coordinator individually granted photo access (see below) sees a 7th, view-only "Gallery" entry that isn't one of the 12 — it's injected client-side rather than gated through `CAPABILITIES`, since it belongs to one specific person rather than a rank.
 
 ### Why the four non-obvious lines sit where they do
 
@@ -72,11 +72,13 @@ A coordinator therefore sees **6 of the 12** panels; the couple see 10; an admin
 
 **`manageStaff` — admin only.** This is the single capability that widens access itself. Keeping it above `couple` means a phished couple account still cannot mint more admins.
 
-**`overrideSongDeadline` and `manageAlbums` — admin only, not couple.** Both are v2 additions from the live-wedding feature set. The song-request cutoff exists to stop requests arriving after a DJ can act on them; lifting it for an event is an on-the-night operational call, not something that needs to be reachable from a phone with a shaky connection at 11pm — admin already covers whoever is running the laptop at the venue. `manageAlbums` gates the shared/private toggle, which currently has no guest-facing effect (no gallery ships this round) — there is no urgency that would justify widening it to `couple`.
+**`overrideSongDeadline` — admin only, not couple.** The song-request cutoff exists to stop requests arriving after a DJ can act on them; lifting it for an event is an on-the-night operational call, not something that needs to be reachable from a phone with a shaky connection at 11pm — admin already covers whoever is running the laptop at the venue.
+
+**`manageGallery` — couple, not admin-only.** It replaced the admin-only `manageAlbums` when the per-event albums became one gallery (see [docs/Single_Gallery_Plan.md](docs/Single_Gallery_Plan.md)). Opening the gallery to guests, hiding a photo and choosing slideshow photos are the couple's calls about their own wedding, and hiding has to be reachable from a phone at 11pm.
 
 ### Photo access is not just rank-gated
 
-Unlike every other capability, blanket photo access stops at `couple` — a coordinator gets **none by default**, not even read access, because photos are the one thing guests upload that the couple didn't necessarily mean for every logistics helper to browse. `manageAlbums` (admin) still covers the shared/private toggle and delete. Viewing is separate: the couple/admin can grant one specific coordinator read-only access to uploads via a new per-individual mechanism, described below, rather than widening `manageAlbums` itself.
+Unlike every other capability, blanket photo access stops at `couple` — a coordinator gets **none by default**, not even read access, because photos are the one thing guests upload that the couple didn't necessarily mean for every logistics helper to browse. `manageGallery` (couple) covers opening the gallery, hide/show, the slideshow star and delete. Viewing is separate: an admin can grant one specific coordinator read-only access via a per-individual mechanism, described below, rather than widening `manageGallery` itself. A granted coordinator can read every `galleryPhotos` doc and fetch an original through `getGalleryOriginal`, but cannot moderate.
 
 - **`staffPhotoAccess/{identity}` (Firestore)** — one doc per grant, keyed by the same roster identity format as the two rosters (`email:<lowercased>` or `phone:<e164>`), so a grant survives someone switching sign-in method. Presence with `allowed: true` means granted; a missing doc means not granted. Nobody, including admin, writes this from the client — `allow read, write: if false` in `firestore.rules`, same as `config/live`.
 - **`setStaffPhotoAccess({ kind, value, allowed })`** — admin rank only. Writes or deletes the grant doc. Couple and admin identities never need an entry: they already pass the rank check below, so a grant for one of them is accepted but simply never read.
@@ -205,6 +207,8 @@ If `syncRole` fails for any reason *other* than `failed-precondition`, the provi
 | | `write` | `false` | Only `sendChatMessage` / `moderateChatMessage`; a guest may address `group` or their own `dm_` room only, enforced server-side, plus a 3-second per-guest send cooldown (`chatCooldowns/{uid}`) that staff are exempt from |
 | `albumSettings/{eventId}` | `read` | `isStaff()` | Shared/private per event — no guest-facing effect yet, no gallery ships this round |
 | | `write` | `false` | Only `setAlbumVisibility` |
+| `galleryPhotos/{photoId}` | `read` | the uploader (`ownerUid == auth.uid`); `isCouple()`; staff with a `staffPhotoAccess` grant; any staff for a visible, ready, starred photo (the slideshow); any signed-in user for a visible, ready photo while `config/live.galleryOpen == true` | Written only by `processGalleryPhoto` / `moderateGalleryPhoto` |
+| | `write` | `false` | |
 | `staffPhotoAccess/{identity}` | `read`, `write` | `false` | Only `setStaffPhotoAccess` (admin) reads/writes this — same as `config/live`, nobody gets a client path, admin included |
 | `aggregates/{docId}` | `read` | `isStaff()` | |
 | | `write` | `false` | Written by Functions only |
@@ -216,7 +220,10 @@ Note `memories` has **no read rule for guests at all** — not even for their ow
 
 | Path | Operation | Rule |
 |---|---|---|
-| `photos/{eventId}/{ownerUid}/{fileId}` | `read`, `list` | `isCouple()` |
+| `gallery/{ownerUid}/{photoId}` | `read` | `isCouple()` |
+| | `create` | own `ownerUid` + object doesn't exist yet + under 25 MB + `image/*` + photoId matches `[A-Za-z0-9_-]{8,64}`. No update, no delete |
+| `gallery-derived/{photoId}/…` | `read/write` | `false` — the display and thumbnail copies are served by download-token URL only, and that token is rotated when a photo is hidden |
+| `photos/{eventId}/{ownerUid}/{fileId}` *(old albums, retiring)* | `read`, `list` | `isCouple()` |
 | | `write` | own `ownerUid` + under 15 MB + `image/*` |
 | | `delete` | `isCouple()` |
 | `memories/{ownerUid}/{fileId}` | `read` | `isCouple()` |
@@ -244,6 +251,9 @@ The `{ownerUid}` path segment is what stops guests overwriting each other's uplo
 | `submitSongRequest` | any signed-in user attending that event | Rejects a request inside the 1-hour cutoff before the event's real (overlay-adjusted) start time, unless `config/live.songRequestsOverride` is set |
 | `setAlbumVisibility` | rank ≥ `admin` | Sets `albumSettings/{eventId}.visibility` to `"shared"` or `"private"` — a coordinator or the couple get `permission-denied` |
 | `listEventPhotos` | rank ≥ `coordinator`, **and** below `couple` requires a live `staffPhotoAccess` grant for the caller | Lists an event's uploaded photos via the Admin SDK — the dashboard's only read path onto Storage's `photos/`, since the rule there is `isCouple()`. Backs both the manage and view-only flavors of the Photo albums panel |
+| `processGalleryPhoto` | Storage trigger on `gallery/` | Not callable. Refuses uploads after `photoUploadsCloseAt`, over 25 MB or over 500 per uploader. Reads EXIF capture time and camera, flags duplicates by sha256, writes metadata-free 2048 px and 480 px copies |
+| `moderateGalleryPhoto` | rank ≥ `couple` | `hide` / `show` / `star` / `unstar` / `delete`. Hiding rotates the copies' download tokens, so a link already handed out stops working |
+| `getGalleryOriginal` | rank ≥ `couple`, or a coordinator with a live `staffPhotoAccess` grant | Returns a download URL for the full-resolution original |
 | `setStaffPhotoAccess` | rank ≥ `admin` | Writes or deletes `staffPhotoAccess/{identity}`. A grant for a couple/admin identity is accepted but never read, since they already pass by rank |
 
 ---

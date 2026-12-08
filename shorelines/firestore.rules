@@ -209,6 +209,61 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // ---- The single wedding gallery (docs/Single_Gallery_Plan.md) ----------
+    // One doc per uploaded photo, written only by processGalleryPhoto and
+    // moderateGalleryPhoto. It carries token URLs for the display and thumbnail
+    // copies (metadata-stripped), never the original's, so whoever may read a
+    // doc may see that photo and nothing more.
+    //
+    // Readers, each matched by a query the client actually makes:
+    //  - the uploader, for their own photos in any state ("My uploads");
+    //  - the couple and up, everything;
+    //  - a coordinator holding a staffPhotoAccess grant, everything;
+    //  - any staff, the starred photos the slideshow plays (it may run on a
+    //    coordinator's laptop, and a starred photo has already been vetted);
+    //  - any signed-in guest, visible processed photos, once the couple have
+    //    switched the gallery open in config/live.
+    match /galleryPhotos/{photoId} {
+      allow get, list: if isSignedIn() && (
+        resource.data.ownerUid == request.auth.uid
+        || isCouple()
+        || (isStaff() && hasPhotoGrant())
+        || (isStaff()
+            && resource.data.slideshow == true
+            && resource.data.visible == true
+            && resource.data.status == 'ready')
+        || (resource.data.visible == true
+            && resource.data.status == 'ready'
+            && galleryOpen())
+      );
+      allow write: if false;
+    }
+
+    function galleryOpen() {
+      return exists(/databases/$(database)/documents/config/live)
+        && get(/databases/$(database)/documents/config/live)
+             .data.get('galleryOpen', false) == true;
+    }
+
+    // The caller's staffPhotoAccess grant, keyed the way rosterIdentity() in
+    // functions/src/index.ts keys it: email first, else phone. Keep the two in
+    // step.
+    function photoGrantId() {
+      let email = request.auth.token.get('email', '');
+      let phone = request.auth.token.get('phone_number', '');
+      return email != ''
+        ? 'email:' + email.lower()
+        : (phone != '' ? 'phone:' + phone : '');
+    }
+
+    function hasPhotoGrant() {
+      let id = photoGrantId();
+      return id != ''
+        && exists(/databases/$(database)/documents/staffPhotoAccess/$(id))
+        && get(/databases/$(database)/documents/staffPhotoAccess/$(id))
+             .data.get('allowed', false) == true;
+    }
+
     // ---- Staff-only aggregates --------------------------------------------
     match /aggregates/{docId} {
       allow read: if isStaff();

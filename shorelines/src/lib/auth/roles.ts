@@ -79,8 +79,13 @@ const CAPABILITIES = {
   overrideSongDeadline: RANK.admin,
   /** Poll authoring writes `polls/` directly — the couple's call, like the guest list itself. */
   managePolls: RANK.couple,
-  /** Per-event shared/private toggle and browsing/deleting uploaded photos. */
-  manageAlbums: RANK.admin,
+  /**
+   * The single wedding gallery: open it to guests, hide/show/star/delete
+   * photos, set the sharing close date. Couple, not admin (plan decision D4):
+   * hiding a bad photo at 10pm can't wait for whoever has the admin laptop.
+   * Replaces the admin-only per-event `manageAlbums`.
+   */
+  manageGallery: RANK.couple,
 } as const;
 
 export type Capability = keyof typeof CAPABILITIES;

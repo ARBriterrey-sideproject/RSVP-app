@@ -1,0 +1,230 @@
+"use client";
+
+/**
+ * The single wedding gallery, client side — docs/Single_Gallery_Plan.md.
+ *
+ * Guests upload untouched originals to `gallery/{ownerUid}/{photoId}`. A
+ * Storage trigger (`processGalleryPhoto`) reads each one's capture time, makes
+ * a display copy and a thumbnail, and writes `galleryPhotos/{photoId}`. Every
+ * screen reads those docs; nothing here lists the bucket.
+ *
+ * Which event a photo belongs to is not in the doc. It is derived from
+ * `capturedAt` and the live event times by `groupIntoSections`
+ * (src/lib/gallery/sections.ts).
+ */
+
+import { ref, uploadBytesResumable, type UploadTaskSnapshot } from "firebase/storage";
+import {
+  collection,
+  onSnapshot,
+  query,
+  where,
+  type DocumentData,
+  type QueryConstraint,
+  type QueryDocumentSnapshot,
+  type Timestamp,
+} from "firebase/firestore";
+import { httpsCallable } from "firebase/functions";
+import { getFirebase } from "./client";
+
+export type GalleryPhotoStatus = "processing" | "ready" | "failed" | "rejected";
+
+export interface GalleryPhoto {
+  id: string;
+  ownerUid: string;
+  /** Staff use only (export, originals); guests never need it. */
+  originalPath: string | null;
+  contentType: string | null;
+  status: GalleryPhotoStatus;
+  rejectedReason: "closed" | "limit" | "too-large" | null;
+  uploadedAt: Date | null;
+  /** Camera-written EXIF time only; `null` means Uncategorized. */
+  capturedAt: Date | null;
+  capturedAtOffset: "exif" | "assumed-ist" | null;
+  camera: { make: string | null; model: string | null } | null;
+  visible: boolean;
+  slideshow: boolean;
+  duplicateOf: string | null;
+  thumbUrl: string | null;
+  displayUrl: string | null;
+  width: number | null;
+  height: number | null;
+}
+
+const STATUSES: readonly GalleryPhotoStatus[] = ["processing", "ready", "failed", "rejected"];
+const REJECTIONS = ["closed", "limit", "too-large"] as const;
+
+function asDate(value: unknown): Date | null {
+  const ts = value as Timestamp | null | undefined;
+  return ts && typeof ts.toDate === "function" ? ts.toDate() : null;
+}
+
+function asString(value: unknown): string | null {
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+function photoFromDoc(doc: QueryDocumentSnapshot<DocumentData>): GalleryPhoto {
+  const d = doc.data();
+  const camera =
+    d.camera && typeof d.camera === "object"
+      ? { make: asString(d.camera.make), model: asString(d.camera.model) }
+      : null;
+  return {
+    id: doc.id,
+    ownerUid: String(d.ownerUid ?? ""),
+    originalPath: asString(d.originalPath),
+    contentType: asString(d.contentType),
+    status: STATUSES.includes(d.status) ? d.status : "processing",
+    rejectedReason: (REJECTIONS as readonly string[]).includes(d.rejectedReason)
+      ? d.rejectedReason
+      : null,
+    uploadedAt: asDate(d.uploadedAt),
+    capturedAt: asDate(d.capturedAt),
+    capturedAtOffset:
+      d.capturedAtOffset === "exif" || d.capturedAtOffset === "assumed-ist"
+        ? d.capturedAtOffset
+        : null,
+    camera,
+    visible: d.visible === true,
+    slideshow: d.slideshow === true,
+    duplicateOf: asString(d.duplicateOf),
+    thumbUrl: asString(d.thumbUrl),
+    displayUrl: asString(d.displayUrl),
+    width: typeof d.width === "number" ? d.width : null,
+    height: typeof d.height === "number" ? d.height : null,
+  };
+}
+
+/**
+ * A fresh id per upload *attempt*. The storage rules allow `create` only, so a
+ * retry can't reuse the id of an attempt that may have landed; if it did, the
+ * server's sha256 check marks the second copy a duplicate.
+ */
+export function newPhotoId(): string {
+  const random = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+  return `${Date.now().toString(36)}-${random}`;
+}
+
+const EXTENSION_TYPES: Record<string, string> = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  heic: "image/heic",
+  heif: "image/heif",
+  webp: "image/webp",
+  gif: "image/gif",
+};
+
+/**
+ * Some Android pickers hand over a File with an empty `type`; the storage rule
+ * requires `image/*`, so fall back on the extension before giving up.
+ */
+export function imageContentType(file: File): string | null {
+  if (file.type.startsWith("image/")) return file.type;
+  const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+  return EXTENSION_TYPES[ext] ?? null;
+}
+
+/** 25 MB, matching storage.rules and the trigger. */
+export const MAX_GALLERY_BYTES = 25 * 1024 * 1024;
+
+/**
+ * Uploads one original. Resumable, so a short signal drop mid-file picks up
+ * where it left off rather than starting again.
+ */
+export async function uploadGalleryPhoto(
+  ownerUid: string,
+  file: File,
+  onProgress?: (fraction: number) => void
+): Promise<string> {
+  const contentType = imageContentType(file);
+  if (!contentType) throw new Error("not-an-image");
+  if (file.size >= MAX_GALLERY_BYTES) throw new Error("too-large");
+
+  const { storage } = getFirebase();
+  const photoId = newPhotoId();
+  const task = uploadBytesResumable(
+    ref(storage, `gallery/${ownerUid}/${photoId}`),
+    file,
+    { contentType }
+  );
+
+  await new Promise<void>((resolve, reject) => {
+    task.on(
+      "state_changed",
+      (snapshot: UploadTaskSnapshot) =>
+        onProgress?.(
+          snapshot.totalBytes ? snapshot.bytesTransferred / snapshot.totalBytes : 0
+        ),
+      reject,
+      () => resolve()
+    );
+  });
+  return photoId;
+}
+
+/**
+ * The four reads, each shaped to match one branch of the `galleryPhotos` rule
+ * exactly — a query the rule can't prove safe is refused whole, so these
+ * filters are not optional.
+ */
+export type GalleryFeed =
+  | { kind: "guest" }
+  | { kind: "mine"; uid: string }
+  | { kind: "slideshow" }
+  | { kind: "all" };
+
+function feedConstraints(feed: GalleryFeed): QueryConstraint[] {
+  switch (feed.kind) {
+    case "guest":
+      return [where("visible", "==", true), where("status", "==", "ready")];
+    case "mine":
+      return [where("ownerUid", "==", feed.uid)];
+    case "slideshow":
+      return [
+        where("slideshow", "==", true),
+        where("visible", "==", true),
+        where("status", "==", "ready"),
+      ];
+    case "all":
+      return [];
+  }
+}
+
+/** Live: new uploads appear without a refresh. Returns the unsubscribe. */
+export function subscribeGallery(
+  feed: GalleryFeed,
+  onPhotos: (photos: GalleryPhoto[]) => void,
+  onError?: (error: Error) => void
+): () => void {
+  const { db } = getFirebase();
+  return onSnapshot(
+    query(collection(db, "galleryPhotos"), ...feedConstraints(feed)),
+    (snap) => onPhotos(snap.docs.map(photoFromDoc)),
+    (error) => onError?.(error)
+  );
+}
+
+export type GalleryAction = "hide" | "show" | "star" | "unstar" | "delete";
+
+/** Couple rank, enforced server-side. */
+export async function moderateGalleryPhoto(
+  photoId: string,
+  action: GalleryAction
+): Promise<void> {
+  const { functions } = getFirebase();
+  await httpsCallable<{ photoId: string; action: GalleryAction }, unknown>(
+    functions,
+    "moderateGalleryPhoto"
+  )({ photoId, action });
+}
+
+/** A link to the untouched original. Couple, admin or a granted coordinator. */
+export async function getGalleryOriginalUrl(photoId: string): Promise<string> {
+  const { functions } = getFirebase();
+  const result = await httpsCallable<{ photoId: string }, { url: string }>(
+    functions,
+    "getGalleryOriginal"
+  )({ photoId });
+  return result.data.url;
+}

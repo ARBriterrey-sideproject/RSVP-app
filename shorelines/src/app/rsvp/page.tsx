@@ -1,5 +1,5 @@
 import { RsvpFlow } from "@/components/rsvp/RsvpFlow";
-import { isWeddingLive, resolveTier } from "@/content/wedding";
+import { isPhotosTabOpen, isWeddingLive, resolveTier } from "@/content/wedding";
 import { resolveAsOf } from "@/lib/wedding/asOf";
 import { getLiveWeddingConfig } from "@/lib/wedding/live";
 
@@ -36,6 +36,7 @@ export default async function RsvpPage({ searchParams }: PageProps<"/rsvp">) {
         typeof params.recover === "string" ? params.recover : null
       }
       live={isWeddingLive(config, resolveAsOf(params.asOf))}
+      photosTab={isPhotosTabOpen(config, resolveAsOf(params.asOf))}
     />
   );
 }

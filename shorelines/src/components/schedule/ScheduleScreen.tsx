@@ -360,6 +360,7 @@ export function ScheduleScreen({
   tier,
   config,
   live,
+  photosTab,
 }: {
   tier: Tier;
   /** Live config — literal plus the couple's runtime overrides — from the server wrapper. */
@@ -369,6 +370,8 @@ export function ScheduleScreen({
    * Chat/Photos tabs don't appear before there's anything there.
    */
   live: boolean;
+  /** Whether the Photos tab leads anywhere yet — `isPhotosTabOpen`. */
+  photosTab?: boolean;
 }) {
   const t = useTranslations("schedule");
   const tWedding = useTranslations("wedding");
@@ -456,7 +459,7 @@ export function ScheduleScreen({
   }, [locale, timeZone]);
 
   return (
-    <AppShell tab="schedule" tier={effectiveTier} live={live}>
+    <AppShell tab="schedule" tier={effectiveTier} live={live} photosTab={photosTab}>
       <header className="flex-none px-6 pb-4 pt-[max(28px,env(safe-area-inset-top))]">
         <h1 className="font-display text-[36px] leading-none text-deeptide">
           {t("title")}

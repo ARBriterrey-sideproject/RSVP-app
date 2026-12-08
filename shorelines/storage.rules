@@ -46,6 +46,33 @@ service firebase.storage {
       allow delete: if isCouple();
     }
 
+    // The single wedding gallery (docs/Single_Gallery_Plan.md). Guests write
+    // untouched originals here; processGalleryPhoto reads them and writes the
+    // display/thumbnail copies under gallery-derived/, which no client reaches
+    // through these rules at all — guests see them only through the token URLs
+    // stored on galleryPhotos/{photoId}.
+    //
+    // `create` only, never `update`: a retry uses a fresh photoId (and the
+    // sha256 check catches a copy that had landed after all), so once a photo
+    // is processed its bytes can't be swapped for something else under the
+    // same doc. Delete goes through moderateGalleryPhoto.
+    //
+    // Reads are couple-rank only, like photos/ below; a granted coordinator
+    // gets an original through the getGalleryOriginal callable instead.
+    match /gallery/{ownerUid}/{photoId} {
+      allow read: if isCouple();
+
+      // `resource == null` is what actually makes this create-only: the
+      // Storage emulator (and, per its docs, production) treats an overwrite
+      // as `create` too, so the method name alone doesn't refuse one.
+      allow create: if isSignedIn()
+                    && resource == null
+                    && request.auth.uid == ownerUid
+                    && photoId.matches('^[A-Za-z0-9_-]{8,64}$')
+                    && request.resource.size < 25 * 1024 * 1024
+                    && request.resource.contentType.matches('image/.*');
+    }
+
     // Voice-note memories: write-only for guests, mirroring the Firestore rule.
     match /memories/{ownerUid}/{fileId} {
       allow read: if isCouple();

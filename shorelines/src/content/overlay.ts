@@ -59,7 +59,35 @@ export function applyOverlay(
     ? merged.filter((event) => !hidden.includes(event.id))
     : merged;
 
-  return { ...config, events, schedule };
+  return { ...config, events, schedule, photos: mergePhotos(config, overlay) };
+}
+
+/**
+ * The gallery settings. A close date that doesn't parse is dropped, like a bad
+ * event time, and the literal's date shows through.
+ */
+function mergePhotos(
+  config: WeddingConfig,
+  overlay: WeddingOverlay
+): WeddingConfig["photos"] {
+  const closeAt =
+    typeof overlay.photoUploadsCloseAt === "string" &&
+    !Number.isNaN(Date.parse(overlay.photoUploadsCloseAt))
+      ? overlay.photoUploadsCloseAt
+      : undefined;
+  const base = config.photos;
+  const uploadsCloseAt = closeAt ?? base?.uploadsCloseAt;
+  if (!uploadsCloseAt && overlay.galleryOpen === undefined) return base;
+
+  return {
+    uploadsCloseAt: uploadsCloseAt ?? "",
+    galleryOpen: overlay.galleryOpen === true,
+    photographerGalleryUrl:
+      typeof overlay.photographerGalleryUrl === "string" &&
+      overlay.photographerGalleryUrl.startsWith("https://")
+        ? overlay.photographerGalleryUrl
+        : undefined,
+  };
 }
 
 /**

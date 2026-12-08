@@ -234,6 +234,28 @@ export interface WeddingConfig {
    * The overlay's own `hiddenEventIds`, when present, replaces this whole.
    */
   hiddenEventIds?: string[];
+  /**
+   * The single guest gallery (docs/Single_Gallery_Plan.md). Optional so a
+   * literal that predates the gallery still satisfies the contract; without it
+   * uploads close when the wedding window does.
+   */
+  photos?: PhotosConfig;
+}
+
+export interface PhotosConfig {
+  /**
+   * The last moment guests can upload, ISO 8601 with offset. Uploads open at
+   * the first event's start. The overlay's `photoUploadsCloseAt` wins, and
+   * functions/src/index.ts carries a copy for its own server-side check.
+   */
+  uploadsCloseAt: string;
+  /**
+   * Runtime-only — merged in from the overlay, never set in a literal.
+   * Whether guests can see the gallery; uploading doesn't depend on it.
+   */
+  galleryOpen?: boolean;
+  /** Runtime-only. The professional photographer's gallery, linked from ours. */
+  photographerGalleryUrl?: string;
 }
 
 /* -------------------------------------------------------------------------
@@ -294,6 +316,14 @@ export interface WeddingOverlay {
    * and un-hiding it restores the event exactly as it was.
    */
   hiddenEventIds?: string[];
+  /**
+   * The gallery's three runtime settings — see `PhotosConfig`. Flat rather
+   * than nested so each is a plain scalar write with no merge mask to get
+   * wrong (see the dotted-key note in `updateWeddingLive`).
+   */
+  galleryOpen?: boolean;
+  photoUploadsCloseAt?: string;
+  photographerGalleryUrl?: string;
   /** ISO 8601. Written server-side; shown in the dashboard as "last edited". */
   updatedAt?: string;
   /** The staff uid that last wrote this. Audit only, never rendered to guests. */

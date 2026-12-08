@@ -71,6 +71,7 @@ export function RsvpFlow({
   config,
   recoverCode,
   live,
+  photosTab,
 }: {
   tier: Tier;
   /**
@@ -92,6 +93,8 @@ export function RsvpFlow({
    * Chat/Photos tabs don't appear before there's anything there.
    */
   live: boolean;
+  /** Whether the Photos tab leads anywhere yet — `isPhotosTabOpen`. */
+  photosTab?: boolean;
 }) {
   const t = useTranslations("rsvp");
   const tCommon = useTranslations("common");
@@ -398,7 +401,7 @@ export function RsvpFlow({
   })();
 
   return (
-    <AppShell tab={screen === "done" ? "rsvp" : undefined} tier={effectiveTier} live={live}>
+    <AppShell tab={screen === "done" ? "rsvp" : undefined} tier={effectiveTier} live={live} photosTab={photosTab}>
       {screen !== "done" && screen !== "loading" && screen !== "phone" && (
         <header className="flex-none px-6 pt-4 pb-4">
           <div className="flex items-center justify-between">

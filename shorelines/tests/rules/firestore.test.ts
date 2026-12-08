@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, it } from "vitest";
 import { assertFails, assertSucceeds, type RulesTestEnvironment } from "@firebase/rules-unit-testing";
-import { collection, collectionGroup, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, type Firestore } from "firebase/firestore";
+import { collection, collectionGroup, doc, getDoc, getDocs, query, setDoc, updateDoc, deleteDoc, where, type Firestore } from "firebase/firestore";
 import { makeFirestoreTestEnv } from "./env";
 
 /**
@@ -388,6 +388,114 @@ describe("chats/{roomId}/messages — the group room and the concierge threads",
   it("refuses that same group query to a guest — it would hand over every DM", async () => {
     const guestDb = testEnv.authenticatedContext("guest-1").firestore();
     await assertFails(getDocs(collectionGroup(guestDb, "messages")));
+  });
+});
+
+describe("galleryPhotos/{photoId} — the single wedding gallery", () => {
+  const photo = (ownerUid: string, extra: Record<string, unknown> = {}) => ({
+    ownerUid,
+    status: "ready",
+    visible: true,
+    slideshow: false,
+    thumbUrl: "https://example.test/t.jpg",
+    displayUrl: "https://example.test/d.jpg",
+    ...extra,
+  });
+
+  beforeEach(async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "galleryPhotos", "shown"), photo("guest-1"));
+      await setDoc(doc(db, "galleryPhotos", "hidden"), photo("guest-1", { visible: false }));
+      await setDoc(doc(db, "galleryPhotos", "starred"), photo("guest-2", { slideshow: true }));
+      await setDoc(doc(db, "galleryPhotos", "processing"), photo("guest-2", { status: "processing", visible: false }));
+    });
+  });
+
+  // rules-unit-testing types its contexts as the compat Firestore; at runtime
+  // it is the modular instance, as `seed` above notes.
+  const guestFeed = (db: unknown) =>
+    getDocs(
+      query(
+        collection(db as Firestore, "galleryPhotos"),
+        where("visible", "==", true),
+        where("status", "==", "ready")
+      )
+    );
+
+  it("keeps the guest feed shut until the couple open the gallery", async () => {
+    const guest = testEnv.authenticatedContext("guest-3").firestore();
+    await assertFails(guestFeed(guest));
+    await assertFails(getDoc(doc(guest, "galleryPhotos", "shown")));
+
+    await seed(async (db) => {
+      await setDoc(doc(db, "config", "live"), { galleryOpen: true });
+    });
+    await assertSucceeds(guestFeed(guest));
+    await assertSucceeds(getDoc(doc(guest, "galleryPhotos", "shown")));
+  });
+
+  it("never shows a guest a hidden or unprocessed photo, even with the gallery open", async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "config", "live"), { galleryOpen: true });
+    });
+    const guest = testEnv.authenticatedContext("guest-3").firestore();
+    await assertFails(getDoc(doc(guest, "galleryPhotos", "hidden")));
+    await assertFails(getDoc(doc(guest, "galleryPhotos", "processing")));
+    // An unfiltered list can't be proved safe, so it is refused whole.
+    await assertFails(getDocs(collection(guest, "galleryPhotos")));
+  });
+
+  it("refuses a signed-out visitor even when the gallery is open", async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "config", "live"), { galleryOpen: true });
+    });
+    const anon = testEnv.unauthenticatedContext().firestore();
+    await assertFails(guestFeed(anon));
+  });
+
+  it("lets an uploader see all of their own photos, hidden ones included, and only theirs", async () => {
+    const owner = testEnv.authenticatedContext("guest-1").firestore();
+    await assertSucceeds(getDocs(query(collection(owner, "galleryPhotos"), where("ownerUid", "==", "guest-1"))));
+    await assertSucceeds(getDoc(doc(owner, "galleryPhotos", "hidden")));
+    await assertFails(getDocs(query(collection(owner, "galleryPhotos"), where("ownerUid", "==", "guest-2"))));
+  });
+
+  it("lets the couple read everything", async () => {
+    const couple = testEnv.authenticatedContext("couple-1", { role: "couple" }).firestore();
+    await assertSucceeds(getDocs(collection(couple, "galleryPhotos")));
+  });
+
+  it("gives a coordinator the slideshow only, unless they hold a photo grant", async () => {
+    const coordinator = testEnv
+      .authenticatedContext("coord-1", { role: "coordinator", email: "Coord@Example.com" })
+      .firestore();
+    const slideshow = () =>
+      getDocs(
+        query(
+          collection(coordinator, "galleryPhotos"),
+          where("slideshow", "==", true),
+          where("visible", "==", true),
+          where("status", "==", "ready")
+        )
+      );
+    await assertSucceeds(slideshow());
+    await assertFails(getDocs(collection(coordinator, "galleryPhotos")));
+    await assertFails(getDoc(doc(coordinator, "galleryPhotos", "hidden")));
+
+    // Keyed exactly as rosterIdentity() keys it: lowercased email.
+    await seed(async (db) => {
+      await setDoc(doc(db, "staffPhotoAccess", "email:coord@example.com"), { allowed: true });
+    });
+    await assertSucceeds(getDocs(collection(coordinator, "galleryPhotos")));
+  });
+
+  it("refuses every client write, admin included", async () => {
+    const admin = testEnv.authenticatedContext("admin-1", { role: "admin" }).firestore();
+    const owner = testEnv.authenticatedContext("guest-1").firestore();
+    await assertFails(setDoc(doc(admin, "galleryPhotos", "new"), photo("admin-1")));
+    await assertFails(updateDoc(doc(owner, "galleryPhotos", "hidden"), { visible: true }));
+    await assertFails(updateDoc(doc(admin, "galleryPhotos", "shown"), { slideshow: true }));
+    await assertFails(deleteDoc(doc(owner, "galleryPhotos", "shown")));
   });
 });
 

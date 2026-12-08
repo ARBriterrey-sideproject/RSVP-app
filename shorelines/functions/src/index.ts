@@ -1,10 +1,14 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { FieldValue, Timestamp, getFirestore } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
+import { onObjectFinalized } from "firebase-functions/v2/storage";
 import { logger } from "firebase-functions/v2";
+import { parse as parseExif } from "exifr";
+import sharp from "sharp";
+import { CAPTURE_TAGS, captureFromExif } from "./galleryExif";
 
 initializeApp();
 const db = getFirestore();
@@ -1931,22 +1935,45 @@ export const updateWeddingLive = onCall(
       emergencyContacts,
       songRequestsOverride,
       hiddenEventIds,
+      galleryOpen,
+      photoUploadsCloseAt,
+      photographerGalleryUrl,
     } = (request.data ?? {}) as {
       events?: unknown;
       schedule?: unknown;
       emergencyContacts?: unknown;
       songRequestsOverride?: unknown;
       hiddenEventIds?: unknown;
+      galleryOpen?: unknown;
+      photoUploadsCloseAt?: unknown;
+      photographerGalleryUrl?: unknown;
     };
 
     const touchesTimes = events !== undefined || schedule !== undefined;
     const touchesContacts = emergencyContacts !== undefined;
     const touchesSongOverride = songRequestsOverride !== undefined;
     const touchesHidden = hiddenEventIds !== undefined;
+    const touchesGallery =
+      galleryOpen !== undefined ||
+      photoUploadsCloseAt !== undefined ||
+      photographerGalleryUrl !== undefined;
     assert(
-      touchesTimes || touchesContacts || touchesSongOverride || touchesHidden,
+      touchesTimes ||
+        touchesContacts ||
+        touchesSongOverride ||
+        touchesHidden ||
+        touchesGallery,
       "Nothing to update."
     );
+
+    // manageGallery = couple (2). Keep in sync with CAPABILITIES in
+    // src/lib/auth/roles.ts.
+    if (touchesGallery && rank < RANK.couple) {
+      throw new HttpsError(
+        "permission-denied",
+        "Only the couple can change the gallery settings."
+      );
+    }
 
     // editSchedule = couple (2). Keep in sync with CAPABILITIES in
     // src/lib/auth/roles.ts.
@@ -2124,6 +2151,29 @@ export const updateWeddingLive = onCall(
       update.hiddenEventIds = [...new Set(ids as string[])];
     }
 
+    /*
+     * The single gallery's three runtime settings (docs/Single_Gallery_Plan.md).
+     * Flat scalars, so none of the merge-mask traps above apply. `null` on the
+     * two optional ones clears the override: the close date falls back to
+     * DEFAULT_PHOTO_UPLOADS_CLOSE_AT, the photographer link disappears.
+     */
+    if (galleryOpen !== undefined) {
+      assert(typeof galleryOpen === "boolean", "galleryOpen must be a boolean");
+      update.galleryOpen = galleryOpen;
+    }
+    if (photoUploadsCloseAt !== undefined) {
+      update.photoUploadsCloseAt =
+        photoUploadsCloseAt === null
+          ? FieldValue.delete()
+          : parseInstant(photoUploadsCloseAt, "photoUploadsCloseAt");
+    }
+    if (photographerGalleryUrl !== undefined) {
+      update.photographerGalleryUrl =
+        photographerGalleryUrl === null || photographerGalleryUrl === ""
+          ? FieldValue.delete()
+          : parseHttpsUrl(photographerGalleryUrl, "photographerGalleryUrl");
+    }
+
     await db.collection("config").doc("live").set(update, { merge: true });
 
     logger.info("wedding live config updated", {
@@ -2191,6 +2241,9 @@ export const getWeddingLive = onRequest(
         emergencyContacts: data.emergencyContacts,
         songRequestsOverride: data.songRequestsOverride,
         hiddenEventIds: data.hiddenEventIds,
+        galleryOpen: data.galleryOpen,
+        photoUploadsCloseAt: data.photoUploadsCloseAt,
+        photographerGalleryUrl: data.photographerGalleryUrl,
         updatedAt: data.updatedAt,
         updatedBy: data.updatedBy,
       });
@@ -2216,3 +2269,461 @@ function assertPlainObject(value: unknown, field: string): void {
     `${field} must be an object`
   );
 }
+
+/* -------------------------------------------------------------------------
+ * The single wedding gallery — docs/Single_Gallery_Plan.md.
+ *
+ * One gallery for the whole weekend instead of per-event albums. Guests upload
+ * originals to `gallery/{ownerUid}/{photoId}`; `processGalleryPhoto` reads the
+ * capture time, makes the display and thumbnail copies and writes
+ * `galleryPhotos/{photoId}`. Which event a photo belongs to is never stored —
+ * the client derives it from `capturedAt` and the live event times
+ * (src/lib/gallery/sections.ts), so a moved ceremony takes its photos with it.
+ *
+ * The older per-event path (`photos/{eventId}/…`, `listEventPhotos`,
+ * `setAlbumVisibility`, `albumSettings`) is left in place until any objects
+ * stored there have been moved across — plan §10.
+ * ---------------------------------------------------------------------- */
+
+/**
+ * A Storage trigger must run in a region compatible with the bucket's own
+ * location, which is not necessarily asia-south1 like the callables. CHECK the
+ * production bucket's location before deploying; the emulator doesn't care.
+ */
+const GALLERY_TRIGGER_REGION = REGION;
+
+/**
+ * Uploads after this are refused, unless `config/live.photoUploadsCloseAt`
+ * says otherwise. Mirrors `photos.uploadsCloseAt` in
+ * src/content/wedding.config.ts — Functions can't import it, so change both.
+ */
+const DEFAULT_PHOTO_UPLOADS_CLOSE_AT = "2027-01-15T23:59:59+05:30";
+
+/** Open access means a free uid per anonymous session; this caps each one. */
+const MAX_GALLERY_PHOTOS_PER_UPLOADER = 500;
+
+/** Matches storage.rules. 48 MP iPhone JPEGs come close to the old 15 MB. */
+const MAX_GALLERY_ORIGINAL_BYTES = 25 * 1024 * 1024;
+
+const GALLERY_PHOTO_ID = /^[A-Za-z0-9_-]{8,64}$/;
+const GALLERY_ORIGINAL = /^gallery\/([^/]+)\/([A-Za-z0-9_-]{8,64})$/;
+
+/** Sharp on a phone, a 1080p projector, and a TV across a room. */
+const GALLERY_DISPLAY_EDGE = 2048;
+const GALLERY_THUMB_EDGE = 480;
+
+type Bucket = ReturnType<ReturnType<typeof getStorage>["bucket"]>;
+
+function parseHttpsUrl(value: unknown, field: string): string {
+  assert(typeof value === "string", `${field} must be a string`);
+  const text = (value as string).trim();
+  assert(text.length <= 500, `${field} is too long`);
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    throw new HttpsError("invalid-argument", `${field} must be a web address`);
+  }
+  assert(url.protocol === "https:", `${field} must start with https://`);
+  return url.toString();
+}
+
+/**
+ * Firebase download-token URLs — the same shape `getDownloadURL()` returns.
+ * See `listEventPhotos` for why these and not signed URLs. A token URL is
+ * served without consulting storage.rules, which is the point: the rules close
+ * `gallery-derived/` to every client, and whoever holds the URL can fetch
+ * that one copy. Hiding a photo replaces the token, so links already handed
+ * out stop working.
+ */
+function storageTokenUrl(bucketName: string, path: string, token: string): string {
+  const emulatorHost = process.env.STORAGE_EMULATOR_HOST;
+  const base = emulatorHost
+    ? `${emulatorHost.replace(/\/$/, "")}/v0`
+    : "https://firebasestorage.googleapis.com/v0";
+  return `${base}/b/${encodeURIComponent(bucketName)}/o/${encodeURIComponent(path)}?alt=media&token=${token}`;
+}
+
+async function saveDerivedCopy(
+  bucket: Bucket,
+  path: string,
+  data: Buffer
+): Promise<string> {
+  const token = randomUUID();
+  await bucket.file(path).save(data, {
+    resumable: false,
+    contentType: "image/jpeg",
+    metadata: {
+      // Private: a hidden photo's old URL must not live on in a shared cache.
+      cacheControl: "private, max-age=86400",
+      metadata: { firebaseStorageDownloadTokens: token },
+    },
+  });
+  return storageTokenUrl(bucket.name, path, token);
+}
+
+/**
+ * A fresh token for a derived copy, with every old one gone.
+ *
+ * Not `setMetadata`: `firebaseStorageDownloadTokens` is a comma-separated list,
+ * and the Storage emulator *appends* a new value to it rather than replacing
+ * it — the old URL went on working after a "rotation" (caught by
+ * tests/functions/gallery.test.ts). Re-creating the object leaves no room for
+ * either behaviour: the copy is at most a few hundred KB, so it is downloaded,
+ * deleted and saved again carrying only the new token.
+ */
+async function rotateDownloadToken(
+  bucket: Bucket,
+  path: unknown
+): Promise<string | null> {
+  if (typeof path !== "string" || !path) return null;
+  const file = bucket.file(path);
+  try {
+    const [data] = await file.download();
+    await file.delete();
+    return await saveDerivedCopy(bucket, path, data);
+  } catch (error) {
+    logger.warn("gallery token rotation failed", { path, error: String(error) });
+    return null;
+  }
+}
+
+/**
+ * Runs once per uploaded original. Writes `galleryPhotos/{photoId}`, which is
+ * what every screen reads; nothing lists the bucket.
+ *
+ * Order matters: the cheap refusals (closed, too large, over the per-uploader
+ * cap) run before the 25 MB download. A refused upload has its original
+ * deleted and its doc marked `rejected`, so the guest's "My uploads" can say
+ * why rather than spin forever.
+ *
+ * Re-delivery is safe: a doc that has left `processing` is never redone. The
+ * storage rules allow `create` only, so a photoId can't be overwritten with
+ * new bytes; a client retry uses a fresh photoId and, if the first attempt had
+ * in fact landed, the sha256 check below catches the second copy.
+ */
+export const processGalleryPhoto = onObjectFinalized(
+  {
+    region: GALLERY_TRIGGER_REGION,
+    memory: "2GiB",
+    cpu: 1,
+    // A 48 MP decode is a few hundred MB; four at once stays well inside 2 GiB.
+    concurrency: 4,
+    maxInstances: 10,
+    timeoutSeconds: 120,
+  },
+  async (event) => {
+    const object = event.data;
+    const name = object.name ?? "";
+    const match = GALLERY_ORIGINAL.exec(name);
+    if (!match) return;
+    const [, ownerUid, photoId] = match;
+
+    const bucket = getStorage().bucket(object.bucket);
+    const file = bucket.file(name);
+    const ref = db.collection("galleryPhotos").doc(photoId);
+
+    const existing = await ref.get();
+    if (existing.exists) {
+      if (existing.get("ownerUid") !== ownerUid) {
+        // The photoId is the doc id, so two uploaders can't share one. The
+        // first keeps it; the newcomer's bytes are refused.
+        logger.warn("gallery photoId collision", { photoId, ownerUid });
+        await file.delete().catch(() => {});
+        return;
+      }
+      if (existing.get("status") !== "processing") return;
+    }
+
+    const uploadedAt = Timestamp.fromDate(
+      object.timeCreated ? new Date(object.timeCreated) : new Date()
+    );
+    const base = {
+      ownerUid,
+      originalPath: name,
+      contentType: object.contentType ?? null,
+      bytes: Number(object.size) || null,
+      uploadedAt,
+      sourceGeneration: String(object.generation ?? ""),
+    };
+
+    const reject = async (reason: "closed" | "limit" | "too-large") => {
+      await file.delete().catch(() => {});
+      await ref.set({
+        ...base,
+        status: "rejected",
+        rejectedReason: reason,
+        visible: false,
+        slideshow: false,
+        processedAt: FieldValue.serverTimestamp(),
+      });
+      logger.info("gallery upload refused", { photoId, ownerUid, reason });
+    };
+
+    const live = (await db.collection("config").doc("live").get()).data() ?? {};
+    const closeAt = Date.parse(
+      typeof live.photoUploadsCloseAt === "string"
+        ? live.photoUploadsCloseAt
+        : DEFAULT_PHOTO_UPLOADS_CLOSE_AT
+    );
+    if (Number.isFinite(closeAt) && Date.now() > closeAt) return reject("closed");
+    if (Number(object.size) > MAX_GALLERY_ORIGINAL_BYTES) return reject("too-large");
+
+    const prior = await db
+      .collection("galleryPhotos")
+      .where("ownerUid", "==", ownerUid)
+      .count()
+      .get();
+    // `existing` (a crashed earlier run) is already counted in `prior`.
+    const others = prior.data().count - (existing.exists ? 1 : 0);
+    if (others >= MAX_GALLERY_PHOTOS_PER_UPLOADER) return reject("limit");
+
+    await ref.set({ ...base, status: "processing", visible: false, slideshow: false });
+
+    const [buffer] = await file.download();
+
+    // reviveValues: false keeps "YYYY:MM:DD HH:MM:SS" as written; see
+    // galleryExif.ts for why a revived Date would be wrong here.
+    const tags = await parseExif(buffer, {
+      pick: [...CAPTURE_TAGS],
+      reviveValues: false,
+      translateValues: false,
+    }).catch(() => null);
+    const capture = captureFromExif(tags);
+
+    const sha256 = createHash("sha256").update(buffer).digest("hex");
+    const twins = await db
+      .collection("galleryPhotos")
+      .where("sha256", "==", sha256)
+      .limit(5)
+      .get();
+    const twin = twins.docs.find(
+      (doc) => doc.id !== photoId && doc.get("status") !== "rejected"
+    );
+
+    let derived: {
+      displayPath: string;
+      thumbPath: string;
+      displayUrl: string;
+      thumbUrl: string;
+      width: number;
+      height: number;
+    } | null = null;
+    try {
+      // `rotate()` with no angle applies the EXIF orientation, so the copies
+      // stand upright with no metadata left to say otherwise. Sharp writes no
+      // metadata unless asked, so GPS and the rest stay in the original only.
+      const display = await sharp(buffer, { failOn: "none" })
+        .rotate()
+        .resize({
+          width: GALLERY_DISPLAY_EDGE,
+          height: GALLERY_DISPLAY_EDGE,
+          fit: "inside",
+          withoutEnlargement: true,
+        })
+        .jpeg({ quality: 85, mozjpeg: true })
+        .toBuffer({ resolveWithObject: true });
+      // From the display copy, not the original: one full decode per photo.
+      const thumb = await sharp(display.data)
+        .resize({
+          width: GALLERY_THUMB_EDGE,
+          height: GALLERY_THUMB_EDGE,
+          fit: "inside",
+          withoutEnlargement: true,
+        })
+        .jpeg({ quality: 75, mozjpeg: true })
+        .toBuffer();
+
+      const displayPath = `gallery-derived/${photoId}/display.jpg`;
+      const thumbPath = `gallery-derived/${photoId}/thumb.jpg`;
+      const [displayUrl, thumbUrl] = await Promise.all([
+        saveDerivedCopy(bucket, displayPath, display.data),
+        saveDerivedCopy(bucket, thumbPath, thumb),
+      ]);
+      derived = {
+        displayPath,
+        thumbPath,
+        displayUrl,
+        thumbUrl,
+        width: display.info.width,
+        height: display.info.height,
+      };
+    } catch (error) {
+      // Most likely HEIC, which the sharp build on Cloud Functions can't
+      // decode. The original is kept for the couple, and the capture time
+      // above was still read (exifr handles HEIC).
+      logger.warn("gallery preview failed", {
+        photoId,
+        contentType: object.contentType,
+        error: String(error),
+      });
+    }
+
+    await ref.set({
+      ...base,
+      status: derived ? "ready" : "failed",
+      capturedAt: capture.capturedAt ? Timestamp.fromDate(capture.capturedAt) : null,
+      capturedAtOffset: capture.offsetSource,
+      camera: capture.camera,
+      sha256,
+      duplicateOf: twin?.id ?? null,
+      // D1: shown at once (once the couple open the gallery), hidable by staff.
+      // A second copy of the same file stays out of the gallery.
+      visible: derived !== null && !twin,
+      slideshow: false,
+      displayPath: derived?.displayPath ?? null,
+      thumbPath: derived?.thumbPath ?? null,
+      displayUrl: derived?.displayUrl ?? null,
+      thumbUrl: derived?.thumbUrl ?? null,
+      width: derived?.width ?? null,
+      height: derived?.height ?? null,
+      processedAt: FieldValue.serverTimestamp(),
+    });
+  }
+);
+
+const GALLERY_ACTIONS = ["hide", "show", "star", "unstar", "delete"] as const;
+type GalleryAction = (typeof GALLERY_ACTIONS)[number];
+
+/**
+ * Hide, show, star for the slideshow, or delete one photo. Couple rank
+ * (`manageGallery`, decision D4): hiding a bad photo at 10pm can't wait for
+ * whoever has the admin laptop. The rules deny every client write to
+ * `galleryPhotos`, so this is the only way to change one.
+ */
+export const moderateGalleryPhoto = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    // manageGallery = couple (2). Keep in sync with CAPABILITIES in
+    // src/lib/auth/roles.ts.
+    if (rankOf(request.auth?.token.role) < RANK.couple) {
+      throw new HttpsError(
+        "permission-denied",
+        "Only the couple can change the gallery."
+      );
+    }
+
+    const { photoId, action } = (request.data ?? {}) as {
+      photoId?: unknown;
+      action?: unknown;
+    };
+    assert(
+      typeof photoId === "string" && GALLERY_PHOTO_ID.test(photoId),
+      "photoId is not valid"
+    );
+    assert(
+      typeof action === "string" &&
+        (GALLERY_ACTIONS as readonly string[]).includes(action),
+      "action is not valid"
+    );
+
+    const ref = db.collection("galleryPhotos").doc(photoId as string);
+    const snap = await ref.get();
+    if (!snap.exists) {
+      throw new HttpsError("not-found", "That photo no longer exists.");
+    }
+    const photo = snap.data() ?? {};
+    const bucket = getStorage().bucket();
+    const audit = {
+      moderatedAt: FieldValue.serverTimestamp(),
+      moderatedBy: request.auth?.uid ?? null,
+    };
+
+    switch (action as GalleryAction) {
+      case "hide": {
+        const [displayUrl, thumbUrl] = await Promise.all([
+          rotateDownloadToken(bucket, photo.displayPath),
+          rotateDownloadToken(bucket, photo.thumbPath),
+        ]);
+        await ref.update({
+          visible: false,
+          slideshow: false,
+          ...(displayUrl ? { displayUrl } : {}),
+          ...(thumbUrl ? { thumbUrl } : {}),
+          ...audit,
+        });
+        break;
+      }
+      case "show":
+        assert(photo.status === "ready", "Only a processed photo can be shown.");
+        await ref.update({ visible: true, ...audit });
+        break;
+      case "star":
+        assert(
+          photo.status === "ready" && photo.visible === true,
+          "Show the photo before adding it to the slideshow."
+        );
+        await ref.update({ slideshow: true, ...audit });
+        break;
+      case "unstar":
+        await ref.update({ slideshow: false, ...audit });
+        break;
+      case "delete":
+        await Promise.all(
+          [photo.originalPath, photo.displayPath, photo.thumbPath]
+            .filter((path): path is string => typeof path === "string" && path !== "")
+            .map((path) => bucket.file(path).delete().catch(() => {}))
+        );
+        await ref.delete();
+        break;
+    }
+
+    logger.info("gallery photo moderated", {
+      uid: request.auth?.uid,
+      photoId,
+      action,
+    });
+    return { ok: true, photoId, action };
+  }
+);
+
+/**
+ * A link to one untouched original — full resolution, EXIF and all, which is
+ * why it is never stored where guests can read it. Couple and admin by rank; a
+ * coordinator only with a live `staffPhotoAccess` grant, same as
+ * `listEventPhotos`.
+ */
+export const getGalleryOriginal = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const rank = rankOf(request.auth?.token.role);
+    if (rank < RANK.coordinator) {
+      throw new HttpsError(
+        "permission-denied",
+        "You need a staff account to view photos."
+      );
+    }
+    if (rank < RANK.couple && !(await hasPhotoAccess(rosterIdentity(request.auth)))) {
+      throw new HttpsError(
+        "permission-denied",
+        "You don't have access to guests' photos."
+      );
+    }
+
+    const { photoId } = (request.data ?? {}) as { photoId?: unknown };
+    assert(
+      typeof photoId === "string" && GALLERY_PHOTO_ID.test(photoId),
+      "photoId is not valid"
+    );
+    const snap = await db.collection("galleryPhotos").doc(photoId as string).get();
+    const path = snap.get("originalPath");
+    if (!snap.exists || typeof path !== "string" || snap.get("status") === "rejected") {
+      throw new HttpsError("not-found", "That photo no longer exists.");
+    }
+
+    const bucket = getStorage().bucket();
+    const file = bucket.file(path);
+    const [metadata] = await file.getMetadata().catch(() => [null]);
+    if (!metadata) {
+      throw new HttpsError("not-found", "That photo no longer exists.");
+    }
+    let token = metadata.metadata?.firebaseStorageDownloadTokens
+      ?.toString()
+      .split(",")[0];
+    if (!token) {
+      token = randomUUID();
+      await file.setMetadata({ metadata: { firebaseStorageDownloadTokens: token } });
+    }
+    return { url: storageTokenUrl(bucket.name, path, token) };
+  }
+);

@@ -41,8 +41,16 @@ const config = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY ?? "demo-api-key",
   authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN ?? "localhost",
   projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ?? "demo-shorelines",
+  /*
+   * The fallback is the Storage emulator's *default* bucket name, not the bare
+   * project id: Storage triggers (processGalleryPhoto) listen on the default
+   * bucket, and an upload to "demo-shorelines" landed in a bucket nothing was
+   * watching. `||` rather than `??` so an empty value copied from
+   * .env.example falls back too. Production sets the real bucket explicitly.
+   */
   storageBucket:
-    process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET ?? "demo-shorelines",
+    process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET ||
+    `${process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ?? "demo-shorelines"}.appspot.com`,
   messagingSenderId:
     process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID ?? "000000000000",
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID ?? "demo-app-id",
