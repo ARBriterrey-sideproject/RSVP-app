@@ -7,6 +7,7 @@ import { onObjectFinalized } from "firebase-functions/v2/storage";
 import { logger } from "firebase-functions/v2";
 import { parse as parseExif } from "exifr";
 import sharp from "sharp";
+import { MAX_OFFICIAL_ORIGINAL_BYTES, officialUploadFor } from "./cameraRelay";
 import { CAPTURE_TAGS, captureFromExif } from "./galleryExif";
 import { eventAt, liveWindows } from "./gallerySort";
 import {
@@ -2149,6 +2150,9 @@ export const processGalleryPhoto = onObjectFinalized(
     const match = GALLERY_ORIGINAL.exec(name);
     if (!match) return;
     const [, ownerUid, photoId] = match;
+    // An official photographer's original, published by the relay after a
+    // human approved its preview (cameraRelay.ts). Null for every guest.
+    const official = await officialUploadFor(ownerUid, photoId);
 
     const bucket = getStorage().bucket(object.bucket);
     const file = bucket.file(name);
@@ -2176,6 +2180,8 @@ export const processGalleryPhoto = onObjectFinalized(
       bytes: Number(object.size) || null,
       uploadedAt,
       sourceGeneration: String(object.generation ?? ""),
+      source: official ? "official" : "guest",
+      ...(official ? { photographer: official.photographer } : {}),
     };
 
     const reject = async (reason: "closed" | "limit" | "too-large") => {
@@ -2197,17 +2203,22 @@ export const processGalleryPhoto = onObjectFinalized(
         ? live.photoUploadsCloseAt
         : DEFAULT_PHOTO_UPLOADS_CLOSE_AT
     );
-    if (Number.isFinite(closeAt) && Date.now() > closeAt) return reject("closed");
-    if (Number(object.size) > MAX_GALLERY_ORIGINAL_BYTES) return reject("too-large");
+    // The close date and per-uploader cap are for open guest uploads; an
+    // official shot was approved by a person and may arrive days later.
+    if (!official && Number.isFinite(closeAt) && Date.now() > closeAt) return reject("closed");
+    const maxBytes = official ? MAX_OFFICIAL_ORIGINAL_BYTES : MAX_GALLERY_ORIGINAL_BYTES;
+    if (Number(object.size) > maxBytes) return reject("too-large");
 
-    const prior = await db
-      .collection("galleryPhotos")
-      .where("ownerUid", "==", ownerUid)
-      .count()
-      .get();
-    // `existing` (a crashed earlier run) is already counted in `prior`.
-    const others = prior.data().count - (existing.exists ? 1 : 0);
-    if (others >= MAX_GALLERY_PHOTOS_PER_UPLOADER) return reject("limit");
+    if (!official) {
+      const prior = await db
+        .collection("galleryPhotos")
+        .where("ownerUid", "==", ownerUid)
+        .count()
+        .get();
+      // `existing` (a crashed earlier run) is already counted in `prior`.
+      const others = prior.data().count - (existing.exists ? 1 : 0);
+      if (others >= MAX_GALLERY_PHOTOS_PER_UPLOADER) return reject("limit");
+    }
 
     await ref.set({ ...base, status: "processing", visible: false, slideshow: false });
 
@@ -2290,6 +2301,15 @@ export const processGalleryPhoto = onObjectFinalized(
       });
     }
 
+    // A human already approved an official shot's preview, so it goes straight
+    // into the gallery when its camera time places it in an event. Otherwise
+    // (no event, a duplicate, no preview) it waits in the Gallery panel like a
+    // guest's photo.
+    const autoEvent =
+      official && derived && !twin
+        ? eventAt(capture.capturedAt, liveWindows(live, EVENT_START_TIMES))
+        : null;
+
     await ref.set({
       ...base,
       status: derived ? "ready" : "failed",
@@ -2301,7 +2321,10 @@ export const processGalleryPhoto = onObjectFinalized(
       // Approval-first: nothing reaches other guests until staff approve it
       // (moderateGalleryPhoto "approve"), and approval needs an event, so an
       // Uncategorized photo is never shown to guests.
-      visible: false,
+      visible: autoEvent !== null,
+      ...(autoEvent !== null
+        ? { moderatedAt: FieldValue.serverTimestamp(), moderatedBy: "review" }
+        : {}),
       eventOverride: null,
       slideshow: false,
       displayPath: derived?.displayPath ?? null,
@@ -2492,3 +2515,5 @@ export const getGalleryOriginal = onCall(
 export * from "./faceSearch";
 
 export * from "./galleryExtras";
+
+export * from "./cameraRelay";

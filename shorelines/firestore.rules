@@ -200,6 +200,37 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // ---- Official photographers: review before the gallery -----------------
+    // docs/face-search/Camera_Relay.md. The on-site relay sends a preview of
+    // every camera shot; `relay` (functions/src/cameraRelay.ts) writes one
+    // `officialShots/{sha1}` doc per shot, and only the couple's review decides
+    // whether its original is ever uploaded. Kept apart from galleryPhotos on
+    // purpose: guests can read an approved gallery doc, and a rejected frame's
+    // scores and preview link are the reviewers' business only.
+    //
+    // Couple rank (`manageGallery`, decision D4 — the spec said admin). Reads
+    // only: the review screen lists and counts these directly. Every write
+    // goes through the relay endpoint, `decideOfficialShots` or the scheduled
+    // auto-approve, so a client can never mark its own shot approved.
+    match /officialShots/{sha1} {
+      allow get, list: if isCouple();
+      allow write: if false;
+    }
+
+    // One doc per photographer slug: serialises their ingests, and lists who is
+    // shooting for the review screen's filter.
+    match /officialPhotographers/{photographer} {
+      allow get, list: if isCouple();
+      allow write: if false;
+    }
+
+    // The night-time auto-approve switch. Its own doc, not config/live: no
+    // guest page reads it. Written only by `updateRelaySettings`.
+    match /config/relay {
+      allow get: if isCouple();
+      allow list, write: if false;
+    }
+
     // ---- The single wedding gallery (docs/Single_Gallery_Plan.md) ----------
     // One doc per uploaded photo, written only by processGalleryPhoto and
     // moderateGalleryPhoto. It carries token URLs for the display and thumbnail
