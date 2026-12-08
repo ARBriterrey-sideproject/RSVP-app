@@ -514,8 +514,10 @@ describe("officialShots, officialPhotographers, config/relay — photographer re
     });
   });
 
-  it("lets the couple and admin read and list them", async () => {
-    for (const role of ["couple", "admin"]) {
+  it("lets every reviewer rank read and list them: photographer, coordinator, couple, admin", async () => {
+    // reviewOfficialShots sits at the photographer rank (1); ranks nest, so a
+    // coordinator holds it too.
+    for (const role of ["photographer", "coordinator", "couple", "admin"]) {
       const db = testEnv.authenticatedContext(`${role}-1`, { role }).firestore();
       await assertSucceeds(getDocs(query(collection(db, "officialShots"), where("status", "==", "proxy"))));
       await assertSucceeds(getDoc(doc(db, "officialShots", "a".repeat(40))));
@@ -524,9 +526,9 @@ describe("officialShots, officialPhotographers, config/relay — photographer re
     }
   });
 
-  it("refuses a coordinator, a guest and a signed-out visitor", async () => {
+  it("refuses a guest, an unknown role and a signed-out visitor", async () => {
     const contexts = [
-      testEnv.authenticatedContext("coord-1", { role: "coordinator" }).firestore(),
+      testEnv.authenticatedContext("dj-1", { role: "dj" }).firestore(),
       testEnv.authenticatedContext("guest-1").firestore(),
       testEnv.unauthenticatedContext().firestore(),
     ];
@@ -545,6 +547,87 @@ describe("officialShots, officialPhotographers, config/relay — photographer re
     await assertFails(deleteDoc(doc(admin, "officialShots", "a".repeat(40))));
     await assertFails(setDoc(doc(admin, "officialPhotographers", "x"), { shots: 1 }));
     await assertFails(setDoc(doc(admin, "config", "relay"), { autoApprove: true }));
+    const photographer = testEnv
+      .authenticatedContext("photog-1", { role: "photographer" })
+      .firestore();
+    await assertFails(updateDoc(doc(photographer, "officialShots", "a".repeat(40)), { status: "approved" }));
+    await assertFails(setDoc(doc(photographer, "officialPhotographers", "photog1"), { displayName: "Me" }));
+  });
+});
+
+/*
+ * The photographer role (rank 1) exists for the venue laptop: the review
+ * screen and nothing else. Everything a coordinator reads by rank must stay
+ * shut to it. What it can still read is only what any signed-in guest can
+ * (the group chat room, polls) — those rules ask for a session, not a role.
+ */
+describe("the photographer role sees the review and nothing staff-only", () => {
+  beforeEach(async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "rsvps", "guest-1"), { ownerUid: "guest-1", tier: "full" });
+      await setDoc(doc(db, "privateEvents", "e1"), { name: "Late swim" });
+      await setDoc(doc(db, "songRequests", "r1"), { title: "x" });
+      await setDoc(doc(db, "memories", "m1"), { ownerUid: "guest-1", text: "congrats" });
+      await setDoc(doc(db, "chats", "dm_guest-1", "messages", "m2"), { text: "hi" });
+      await setDoc(doc(db, "aggregates", "a1"), { count: 1 });
+      await setDoc(doc(db, "galleryPhotos", "hidden1"), {
+        ownerUid: "guest-1",
+        status: "ready",
+        visible: false,
+        slideshow: true,
+      });
+      await setDoc(doc(db, "staffAccess", "email:x@example.com"), { status: "pending" });
+    });
+  });
+
+  const photographer = () =>
+    testEnv
+      .authenticatedContext("photog-1", { role: "photographer", email: "p@example.com" })
+      .firestore();
+
+  it("refuses replies, contacts, private events, song requests and aggregates", async () => {
+    const db = photographer();
+    await assertFails(getDoc(doc(db, "rsvps", "guest-1")));
+    await assertFails(getDocs(collection(db, "rsvps")));
+    await assertFails(getDoc(doc(db, "privateEvents", "e1")));
+    await assertFails(getDocs(collection(db, "privateEvents")));
+    await assertFails(getDoc(doc(db, "songRequests", "r1")));
+    await assertFails(getDoc(doc(db, "aggregates", "a1")));
+    await assertFails(getDoc(doc(db, "staffAccess", "email:x@example.com")));
+  });
+
+  it("refuses memories, other guests' concierge threads and the all-rooms chat query", async () => {
+    const db = photographer();
+    await assertFails(getDoc(doc(db, "memories", "m1")));
+    await assertFails(getDocs(collection(db, "memories")));
+    await assertFails(getDoc(doc(db, "chats", "dm_guest-1", "messages", "m2")));
+    await assertFails(getDocs(collectionGroup(db, "messages")));
+  });
+
+  it("gets no staff view of the gallery: not hidden photos, not the slideshow", async () => {
+    const db = photographer();
+    await assertFails(getDoc(doc(db, "galleryPhotos", "hidden1")));
+    await assertFails(
+      getDocs(query(collection(db, "galleryPhotos"), where("slideshow", "==", true)))
+    );
+  });
+
+  it("can't write polls or the overlay", async () => {
+    const db = photographer();
+    await assertFails(setDoc(doc(db, "polls", "p1"), { question: "?" }));
+    await assertFails(setDoc(doc(db, "config", "live"), { galleryOpen: true }));
+  });
+
+  it("leaves a coordinator's existing reads exactly as they were", async () => {
+    const db = testEnv.authenticatedContext("coord-1", { role: "coordinator" }).firestore();
+    await assertSucceeds(getDoc(doc(db, "rsvps", "guest-1")));
+    await assertSucceeds(getDocs(collection(db, "rsvps")));
+    await assertSucceeds(getDoc(doc(db, "privateEvents", "e1")));
+    await assertSucceeds(getDoc(doc(db, "songRequests", "r1")));
+    await assertSucceeds(getDoc(doc(db, "aggregates", "a1")));
+    await assertSucceeds(getDocs(collectionGroup(db, "messages")));
+    await assertFails(getDoc(doc(db, "memories", "m1")));
+    await assertFails(setDoc(doc(db, "polls", "p1"), { question: "?" }));
   });
 });
 

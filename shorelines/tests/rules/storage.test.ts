@@ -102,6 +102,8 @@ describe("gallery/{ownerUid}/{photoId} — the single wedding gallery", () => {
     await assertFails(getBytes(ref(guest, `gallery/guest-1/${PHOTO_ID}`)));
     const coordinator = testEnv.authenticatedContext("coord-1", { role: "coordinator" }).storage();
     await assertFails(getBytes(ref(coordinator, `gallery/guest-1/${PHOTO_ID}`)));
+    const photographer = testEnv.authenticatedContext("photog-1", { role: "photographer" }).storage();
+    await assertFails(getBytes(ref(photographer, `gallery/guest-1/${PHOTO_ID}`)));
     const couple = testEnv.authenticatedContext("couple-1", { role: "couple" }).storage();
     await assertSucceeds(getBytes(ref(couple, `gallery/guest-1/${PHOTO_ID}`)));
   });
@@ -117,7 +119,7 @@ describe("gallery/{ownerUid}/{photoId} — the single wedding gallery", () => {
 
 describe("official photographers — official-proxies/ and official- gallery folders", () => {
   it("closes official-proxies/ to every client — previews are served by token URL only", async () => {
-    for (const role of ["admin", "couple"]) {
+    for (const role of ["admin", "couple", "photographer"]) {
       const db = testEnv.authenticatedContext(`${role}-1`, { role }).storage();
       await assertFails(getBytes(ref(db, "official-proxies/abc.jpg")));
       await assertFails(
