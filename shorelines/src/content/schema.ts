@@ -256,6 +256,27 @@ export interface PhotosConfig {
   galleryOpen?: boolean;
   /** Runtime-only. The professional photographer's gallery, linked from ours. */
   photographerGalleryUrl?: string;
+  /**
+   * Runtime-only. "Find my photos with a selfie" (docs/Face_Search_Build.md).
+   * The couple's kill switch; off until flipped, and only ever offered while
+   * the gallery itself is open.
+   */
+  faceSearchEnabled?: boolean;
+  /** The face-search consent's facts. Compiled, because guests agree to them. */
+  faceSearch?: FaceSearchConfig;
+}
+
+export interface FaceSearchConfig {
+  /**
+   * Bump when the consent text or these facts change: guests who agreed to an
+   * older version are asked again. Mirrored as FACE_CONSENT_VERSION in
+   * functions/src/index.ts.
+   */
+  consentVersion: string;
+  /** ISO date. The face data is deleted by then; the consent says so. */
+  retainUntil: string;
+  /** Who guests contact to have their data removed. Empty: "the couple". */
+  contact: string;
 }
 
 /* -------------------------------------------------------------------------
@@ -324,6 +345,8 @@ export interface WeddingOverlay {
   galleryOpen?: boolean;
   photoUploadsCloseAt?: string;
   photographerGalleryUrl?: string;
+  /** Face search's kill switch. Couple rank. */
+  faceSearchEnabled?: boolean;
   /** ISO 8601. Written server-side; shown in the dashboard as "last edited". */
   updatedAt?: string;
   /** The staff uid that last wrote this. Audit only, never rendered to guests. */

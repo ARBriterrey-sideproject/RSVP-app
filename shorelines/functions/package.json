@@ -12,6 +12,7 @@
     "deploy": "firebase deploy --only functions"
   },
   "dependencies": {
+    "@aws-sdk/client-rekognition": "^3.1186.0",
     "exifr": "^7.1.3",
     "firebase-admin": "^13.0.2",
     "firebase-functions": "^6.3.0",

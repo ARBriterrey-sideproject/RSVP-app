@@ -45,6 +45,8 @@ export interface LiveConfigUpdate {
   photoUploadsCloseAt?: string | null;
   /** An https:// link; `null` or `""` removes it. */
   photographerGalleryUrl?: string | null;
+  /** Face search's kill switch. Couple rank. */
+  faceSearchEnabled?: boolean;
 }
 
 /**

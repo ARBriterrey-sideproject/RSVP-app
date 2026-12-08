@@ -64,6 +64,14 @@ export const weddingConfig: WeddingConfig = {
    */
   photos: {
     uploadsCloseAt: "2027-01-15T23:59:59+05:30",
+    // "Find my photos" consent facts — docs/Face_Search_Build.md. PLACEHOLDERS
+    // until the couple confirm: the retention date (the setup doc suggests 30
+    // days after the event) and a monitored contact for data requests.
+    faceSearch: {
+      consentVersion: "v1",
+      retainUntil: "2027-01-29",
+      contact: "",
+    },
   },
 
   /** CONFIRMED by the couple. Gopalpur-on-Sea, in Ganjam district. */

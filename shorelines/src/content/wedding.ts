@@ -433,6 +433,14 @@ export function isGalleryOpen(config: WeddingConfig = weddingConfig): boolean {
 }
 
 /**
+ * "Find my photos": offered only while the gallery is open and the couple's
+ * face-search switch is on. The server checks both again on every search.
+ */
+export function isFaceSearchOpen(config: WeddingConfig = weddingConfig): boolean {
+  return isGalleryOpen(config) && config.photos?.faceSearchEnabled === true;
+}
+
+/**
  * Whether the Photos tab leads anywhere: during uploads, or whenever the
  * gallery is open — which can be long after the weekend.
  */

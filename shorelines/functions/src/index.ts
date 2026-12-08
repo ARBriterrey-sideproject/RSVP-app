@@ -1,7 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
-import { FieldValue, Timestamp, getFirestore } from "firebase-admin/firestore";
+import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import { onObjectFinalized } from "firebase-functions/v2/storage";
@@ -10,44 +9,30 @@ import { parse as parseExif } from "exifr";
 import sharp from "sharp";
 import { CAPTURE_TAGS, captureFromExif } from "./galleryExif";
 import { eventAt, liveWindows } from "./gallerySort";
-
-initializeApp();
-const db = getFirestore();
-
-// asia-south1 (Mumbai) — guests and the couple are in India; this is the
-// nearest region and it must match getFunctions(app, region) on the client.
-const REGION = "asia-south1";
-
-// Set by the Functions emulator itself (firebase-tools), not something this
-// repo configures. App Check is enforced everywhere except under the
-// emulator, since there is no App Check emulator wired up (see
-// firebase.json) and the client skips initializeAppCheck for the same
-// reason — see the USE_EMULATOR branch in src/lib/firebase/client.ts.
-const ENFORCE_APP_CHECK = process.env.FUNCTIONS_EMULATOR !== "true";
+import {
+  ENFORCE_APP_CHECK,
+  EVENT_IDS,
+  EVENT_START_TIMES,
+  GALLERY_PHOTO_ID,
+  RANK,
+  REGION,
+  STAFF_ROLES,
+  type StaffRole,
+  assert,
+  db,
+  effectiveHiddenIds,
+  hasPhotoAccess,
+  parseHttpsUrl,
+  parseInstant,
+  rankOf,
+  rosterIdentity,
+  rotateDownloadToken,
+  saveDerivedCopy,
+  storageTokenUrl,
+} from "./shared";
 
 const TIERS = ["full", "wedding_only", "reception_only"] as const;
 type Tier = (typeof TIERS)[number];
-
-const EVENT_IDS = [
-  "engagement",
-  "mehendi",
-  "haldi",
-  "sangeet",
-  "wedding",
-  "reception",
-] as const;
-
-/**
- * Events hidden from guests until a `hiddenEventIds` saved to `config/live`
- * replaces this list. Mirrors `hiddenEventIds` in src/content/wedding.config.ts
- * — functions don't import the config, so change both together.
- */
-const DEFAULT_HIDDEN_EVENT_IDS: readonly string[] = ["mehendi"];
-
-/** The overlay's saved list when there is one, else the compiled default. */
-function effectiveHiddenIds(saved: unknown): readonly unknown[] {
-  return Array.isArray(saved) ? saved : DEFAULT_HIDDEN_EVENT_IDS;
-}
 
 const DIETARY = ["vegetarian", "non_vegetarian"] as const;
 
@@ -55,25 +40,6 @@ const TRANSPORT_MODES = ["airplane", "train", "self"] as const;
 type TransportMode = (typeof TRANSPORT_MODES)[number];
 
 const LOCALES = ["en", "hi", "kn", "or"] as const;
-
-/**
- * Staff roles. Nested, not overlapping — see src/lib/auth/roles.ts, which holds
- * the same table for the client, and roleRank() in firestore.rules.
- */
-const STAFF_ROLES = ["coordinator", "couple", "admin"] as const;
-type StaffRole = (typeof STAFF_ROLES)[number];
-
-const RANK: Record<StaffRole, number> = {
-  coordinator: 1,
-  couple: 2,
-  admin: 3,
-};
-
-function rankOf(role: unknown): number {
-  return (STAFF_ROLES as readonly string[]).includes(role as string)
-    ? RANK[role as StaffRole]
-    : 0;
-}
 
 /**
  * Who gets which role, keyed by email address.
@@ -164,37 +130,6 @@ function staffPhoneRoster(): Record<string, StaffRole> {
     out[trimmed] = role as StaffRole;
   }
   return out;
-}
-
-/**
- * One identity string per person, whichever way they sign in:
- * `email:<lowercased>` or `phone:<e164>`. Both rosters above, the approval
- * collection below, and `staffPhotoAccess` all key off this same space, so a
- * coordinator who switches from a password to Google keeps everything.
- *
- * Email is preferred over phone when a token carries both, matching the branch
- * order in `syncRole`.
- */
-function rosterIdentity(
-  auth: { token: { email?: unknown; phone_number?: unknown } } | undefined
-): string | null {
-  const email = String(auth?.token.email ?? "").trim().toLowerCase();
-  if (email) return `email:${email}`;
-  const phone = String(auth?.token.phone_number ?? "").trim();
-  if (phone) return `phone:${phone}`;
-  return null;
-}
-
-/**
- * A coordinator has no photo access by default (see the tightened `photos/`
- * rule in storage.rules) — the couple opts specific people in, one at a time,
- * via `setStaffPhotoAccess`. Couple and admin never need an entry: they pass
- * by rank.
- */
-async function hasPhotoAccess(identity: string | null): Promise<boolean> {
-  if (!identity) return false;
-  const snap = await db.collection("staffPhotoAccess").doc(identity).get();
-  return snap.get("allowed") === true;
 }
 
 /**
@@ -307,10 +242,6 @@ interface SubmitRsvpPayload {
   notes?: unknown;
   travel?: unknown;
   phone?: unknown;
-}
-
-function assert(condition: boolean, message: string): asserts condition {
-  if (!condition) throw new HttpsError("invalid-argument", message);
 }
 
 /**
@@ -1481,24 +1412,6 @@ function newRecoveryCode(): string {
  * v2 guest features: chat, memories, polls, song requests, photo albums.
  * ---------------------------------------------------------------------- */
 
-/**
- * Fallback event windows, duplicated from wedding.config.ts because Functions
- * is a separate npm package with no import path into src/content — same
- * precedent as RANK/STAFF_ROLES above, which duplicate src/lib/auth/roles.ts
- * for the same reason. Overridden by config/live's events.{eventId} when the
- * couple has moved a time, same overlay-first-then-literal order the client
- * reads through. A schedule change in wedding.config.ts needs a matching edit
- * here or the song-request cutoff silently desyncs from what guests see.
- */
-const EVENT_START_TIMES: Record<string, { startsAt: string; endsAt: string }> = {
-  engagement: { startsAt: "2026-12-28T17:00:00+05:30", endsAt: "2026-12-28T18:30:00+05:30" },
-  mehendi: { startsAt: "2026-12-29T13:00:00+05:30", endsAt: "2026-12-29T15:00:00+05:30" },
-  haldi: { startsAt: "2026-12-29T08:00:00+05:30", endsAt: "2026-12-29T10:00:00+05:30" },
-  sangeet: { startsAt: "2026-12-29T18:30:00+05:30", endsAt: "2026-12-29T21:30:00+05:30" },
-  wedding: { startsAt: "2026-12-30T10:00:00+05:30", endsAt: "2026-12-30T14:00:00+05:30" },
-  reception: { startsAt: "2026-12-30T18:30:00+05:30", endsAt: "2026-12-30T21:00:00+05:30" },
-};
-
 const CHAT_COOLDOWN_MS = 3_000;
 const MAX_CHAT_LEN = 500;
 const MAX_SONG_LEN = 120;
@@ -1757,25 +1670,8 @@ export const submitSongRequest = onCall(
  * The runtime overlay — config/live.
  * ---------------------------------------------------------------------- */
 
-/**
- * ISO 8601 instant with an explicit offset, e.g. 2026-12-29T11:28:00+05:30.
- *
- * `Date.parse` alone is far too permissive — it accepts "December 29" and
- * resolves it against the current year in the *server's* zone, so a half-typed
- * value would be stored as a real timestamp in the wrong place instead of being
- * rejected. The shape has to be checked before the value is.
- */
-const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?([+-]\d{2}:\d{2}|Z)$/;
-
 const MAX_SCHEDULE_KEYS = 40;
 const MAX_CONTACTS = 20;
-
-function parseInstant(value: unknown, field: string): string {
-  assert(typeof value === "string", `${field} must be a string`);
-  assert(INSTANT.test(value as string), `${field} must be an ISO 8601 instant`);
-  assert(!Number.isNaN(Date.parse(value as string)), `${field} is not a real date`);
-  return value as string;
-}
 
 /**
  * Writes the couple's runtime edits to `config/live`.
@@ -1818,6 +1714,7 @@ export const updateWeddingLive = onCall(
       galleryOpen,
       photoUploadsCloseAt,
       photographerGalleryUrl,
+      faceSearchEnabled,
     } = (request.data ?? {}) as {
       events?: unknown;
       schedule?: unknown;
@@ -1827,6 +1724,7 @@ export const updateWeddingLive = onCall(
       galleryOpen?: unknown;
       photoUploadsCloseAt?: unknown;
       photographerGalleryUrl?: unknown;
+      faceSearchEnabled?: unknown;
     };
 
     const touchesTimes = events !== undefined || schedule !== undefined;
@@ -1836,7 +1734,8 @@ export const updateWeddingLive = onCall(
     const touchesGallery =
       galleryOpen !== undefined ||
       photoUploadsCloseAt !== undefined ||
-      photographerGalleryUrl !== undefined;
+      photographerGalleryUrl !== undefined ||
+      faceSearchEnabled !== undefined;
     assert(
       touchesTimes ||
         touchesContacts ||
@@ -2041,6 +1940,13 @@ export const updateWeddingLive = onCall(
       assert(typeof galleryOpen === "boolean", "galleryOpen must be a boolean");
       update.galleryOpen = galleryOpen;
     }
+    if (faceSearchEnabled !== undefined) {
+      assert(
+        typeof faceSearchEnabled === "boolean",
+        "faceSearchEnabled must be a boolean"
+      );
+      update.faceSearchEnabled = faceSearchEnabled;
+    }
     if (photoUploadsCloseAt !== undefined) {
       update.photoUploadsCloseAt =
         photoUploadsCloseAt === null
@@ -2124,6 +2030,7 @@ export const getWeddingLive = onRequest(
         galleryOpen: data.galleryOpen,
         photoUploadsCloseAt: data.photoUploadsCloseAt,
         photographerGalleryUrl: data.photographerGalleryUrl,
+        faceSearchEnabled: data.faceSearchEnabled,
         updatedAt: data.updatedAt,
         updatedBy: data.updatedBy,
       });
@@ -2187,91 +2094,11 @@ const MAX_GALLERY_PHOTOS_PER_UPLOADER = 500;
 /** Matches storage.rules. 48 MP iPhone JPEGs come close to the old 15 MB. */
 const MAX_GALLERY_ORIGINAL_BYTES = 25 * 1024 * 1024;
 
-const GALLERY_PHOTO_ID = /^[A-Za-z0-9_-]{8,64}$/;
 const GALLERY_ORIGINAL = /^gallery\/([^/]+)\/([A-Za-z0-9_-]{8,64})$/;
 
 /** Sharp on a phone, a 1080p projector, and a TV across a room. */
 const GALLERY_DISPLAY_EDGE = 2048;
 const GALLERY_THUMB_EDGE = 480;
-
-type Bucket = ReturnType<ReturnType<typeof getStorage>["bucket"]>;
-
-function parseHttpsUrl(value: unknown, field: string): string {
-  assert(typeof value === "string", `${field} must be a string`);
-  const text = (value as string).trim();
-  assert(text.length <= 500, `${field} is too long`);
-  let url: URL;
-  try {
-    url = new URL(text);
-  } catch {
-    throw new HttpsError("invalid-argument", `${field} must be a web address`);
-  }
-  assert(url.protocol === "https:", `${field} must start with https://`);
-  return url.toString();
-}
-
-/**
- * Firebase download-token URLs — the same shape `getDownloadURL()` returns.
- * Not `getSignedUrl()`: signing needs a service-account key or IAM signBlob
- * permission on the runtime service account, which neither the Storage
- * emulator nor a default Gen2 function has. A token is plain object metadata,
- * so it works the same in both places. A token URL is
- * served without consulting storage.rules, which is the point: the rules close
- * `gallery-derived/` to every client, and whoever holds the URL can fetch
- * that one copy. Hiding a photo replaces the token, so links already handed
- * out stop working.
- */
-function storageTokenUrl(bucketName: string, path: string, token: string): string {
-  const emulatorHost = process.env.STORAGE_EMULATOR_HOST;
-  const base = emulatorHost
-    ? `${emulatorHost.replace(/\/$/, "")}/v0`
-    : "https://firebasestorage.googleapis.com/v0";
-  return `${base}/b/${encodeURIComponent(bucketName)}/o/${encodeURIComponent(path)}?alt=media&token=${token}`;
-}
-
-async function saveDerivedCopy(
-  bucket: Bucket,
-  path: string,
-  data: Buffer
-): Promise<string> {
-  const token = randomUUID();
-  await bucket.file(path).save(data, {
-    resumable: false,
-    contentType: "image/jpeg",
-    metadata: {
-      // Private: a hidden photo's old URL must not live on in a shared cache.
-      cacheControl: "private, max-age=86400",
-      metadata: { firebaseStorageDownloadTokens: token },
-    },
-  });
-  return storageTokenUrl(bucket.name, path, token);
-}
-
-/**
- * A fresh token for a derived copy, with every old one gone.
- *
- * Not `setMetadata`: `firebaseStorageDownloadTokens` is a comma-separated list,
- * and the Storage emulator *appends* a new value to it rather than replacing
- * it — the old URL went on working after a "rotation" (caught by
- * tests/functions/gallery.test.ts). Re-creating the object leaves no room for
- * either behaviour: the copy is at most a few hundred KB, so it is downloaded,
- * deleted and saved again carrying only the new token.
- */
-async function rotateDownloadToken(
-  bucket: Bucket,
-  path: unknown
-): Promise<string | null> {
-  if (typeof path !== "string" || !path) return null;
-  const file = bucket.file(path);
-  try {
-    const [data] = await file.download();
-    await file.delete();
-    return await saveDerivedCopy(bucket, path, data);
-  } catch (error) {
-    logger.warn("gallery token rotation failed", { path, error: String(error) });
-    return null;
-  }
-}
 
 /**
  * Runs once per uploaded original. Writes `galleryPhotos/{photoId}`, which is

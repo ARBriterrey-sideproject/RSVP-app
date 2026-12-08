@@ -77,11 +77,19 @@ function mergePhotos(
       : undefined;
   const base = config.photos;
   const uploadsCloseAt = closeAt ?? base?.uploadsCloseAt;
-  if (!uploadsCloseAt && overlay.galleryOpen === undefined) return base;
+  if (
+    !uploadsCloseAt &&
+    overlay.galleryOpen === undefined &&
+    overlay.faceSearchEnabled === undefined
+  ) {
+    return base;
+  }
 
   return {
+    ...base,
     uploadsCloseAt: uploadsCloseAt ?? "",
     galleryOpen: overlay.galleryOpen === true,
+    faceSearchEnabled: overlay.faceSearchEnabled === true,
     photographerGalleryUrl:
       typeof overlay.photographerGalleryUrl === "string" &&
       overlay.photographerGalleryUrl.startsWith("https://")
