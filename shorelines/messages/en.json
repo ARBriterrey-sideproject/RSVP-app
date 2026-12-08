@@ -59,6 +59,7 @@
     "introClosed": "Every photo guests shared, from the whole weekend.",
     "tabGallery": "Gallery",
     "tabShare": "Share yours",
+    "tabFind": "Find me",
     "share": {
       "choose": "Choose photos",
       "hint": "Pick as many as you like. We sort them by when they were taken.",
@@ -113,6 +114,43 @@
       "previous": "Previous",
       "next": "Next",
       "openFull": "Open full size"
+    },
+    "find": {
+      "loading": "Loading…",
+      "phoneTitle": "Find your photos",
+      "phoneIntro": "Verify your mobile number first — the same one you replied with. It keeps your searches yours.",
+      "consentTitle": "Find my photos with a selfie",
+      "consentBody": "To show you the photos you appear in, we compare your selfie with faces detected in this wedding’s photos. Your selfie is used once for this search and is not saved. The wedding photos are processed so that faces can be matched; this face data is kept only until {retainUntil} and then deleted. You can hide any photo of you, or ask us to delete your data, by contacting {contact}.",
+      "contactFallback": "the couple",
+      "agree": "Agree and continue",
+      "declineNote": "Not comfortable? Skip this — the whole gallery is still yours to browse.",
+      "selfieTitle": "Take a selfie",
+      "tipLight": "Face the light.",
+      "tipAlone": "Only you in the frame.",
+      "tipGlasses": "Sunglasses and masks off.",
+      "takeSelfie": "Take a selfie",
+      "notSaved": "Used once for this search, never saved.",
+      "searching": "Looking through the gallery…",
+      "foundTitle": "{count, plural, one {# photo of you} other {# photos of you}}",
+      "possibleTitle": "Might be you",
+      "possibleIntro": "Less certain matches. Have a look.",
+      "none": "We couldn’t find you yet. Photos join the gallery as the couple approve them — try again later, or with a clearer selfie.",
+      "again": "Try another selfie",
+      "hide": "Hide this photo of me",
+      "hideConfirm": "Take this photo out of the gallery for everyone?",
+      "hideYes": "Hide it",
+      "hideNo": "Cancel",
+      "hiddenNote": "{count, plural, one {# photo hidden} other {# photos hidden}}. The couple can see that you asked.",
+      "withdraw": "Withdraw my consent",
+      "errors": {
+        "verify_phone": "Verify your mobile number to search.",
+        "consent_required": "Please read and agree to the note above first.",
+        "paused": "Photo search is paused right now. Try again later.",
+        "no_face": "We couldn’t see a face. Retake the selfie with only your face in frame, in good light.",
+        "unreadable": "We couldn’t read that picture. Try taking the selfie again.",
+        "rate_limited": "Too many tries. Please wait a little and try again.",
+        "generic": "Something went wrong. Please try again."
+      }
     }
   },
   "schedule": {

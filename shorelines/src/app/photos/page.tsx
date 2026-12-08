@@ -2,6 +2,7 @@ import { PhotosScreen } from "@/components/photos/PhotosScreen";
 import { EventModeLocked } from "@/components/nav/EventModeLocked";
 import {
   arePhotoUploadsOpen,
+  isFaceSearchOpen,
   isGalleryOpen,
   isWeddingLive,
   resolveTier,
@@ -35,6 +36,7 @@ export default async function PhotosPage({ searchParams }: PageProps<"/photos">)
       config={config}
       uploadsOpen={uploadsOpen}
       galleryOpen={galleryOpen}
+      faceSearchOpen={isFaceSearchOpen(config)}
       // During the weekend itself guests are mostly here to share; after it,
       // to look.
       initialView={live ? "share" : "gallery"}

@@ -8,20 +8,26 @@
  * Keyboard: arrows move, Escape closes. Touch: a horizontal swipe moves.
  */
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import type { GalleryPhoto } from "@/lib/firebase/gallery";
 
-export function Lightbox({
+/** What the viewer needs of a photo; the gallery's docs and search results both fit. */
+export type LightboxPhoto = Pick<GalleryPhoto, "id" | "displayUrl" | "thumbUrl" | "width" | "height">;
+
+export function Lightbox<P extends LightboxPhoto>({
   photos,
   index,
   onIndex,
   onClose,
+  extra,
 }: {
-  photos: GalleryPhoto[];
+  photos: P[];
   index: number;
   onIndex: (index: number) => void;
   onClose: () => void;
+  /** An action for the current photo, under it (Find my photos: "Hide this photo of me"). */
+  extra?: (photo: P) => ReactNode;
 }) {
   const t = useTranslations("photos.lightbox");
   const photo = photos[index];
@@ -123,6 +129,10 @@ export function Lightbox({
           </button>
         ) : null}
       </div>
+
+      {extra ? (
+        <div className="flex flex-none justify-center px-4 pt-3">{extra(photo)}</div>
+      ) : null}
 
       <div className="flex flex-none items-center justify-center gap-6 px-4 py-4 font-sans text-[13px] text-foam/80">
         <button

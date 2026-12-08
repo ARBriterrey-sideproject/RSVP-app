@@ -24,18 +24,20 @@ import { getFirebase } from "@/lib/firebase/client";
 import { subscribeGallery, type GalleryPhoto } from "@/lib/firebase/gallery";
 import { eventsForTier, isTier, type Tier } from "@/content/wedding";
 import type { WeddingConfig } from "@/content/schema";
+import { FindMe } from "./FindMe";
 import { GalleryView } from "./GalleryView";
 import { useUploadQueue, type QueueItem } from "./useUploadQueue";
 
 let signInStarted = false;
 
-type View = "gallery" | "share";
+type View = "gallery" | "share" | "find";
 
 export function PhotosScreen({
   tier,
   config,
   uploadsOpen,
   galleryOpen,
+  faceSearchOpen = false,
   initialView,
   live,
 }: {
@@ -43,6 +45,8 @@ export function PhotosScreen({
   config: WeddingConfig;
   uploadsOpen: boolean;
   galleryOpen: boolean;
+  /** "Find my photos with a selfie" — only ever while the gallery is open. */
+  faceSearchOpen?: boolean;
   initialView: View;
   /**
    * Whether the wedding window is open. This screen outlives it, so the tab
@@ -73,6 +77,11 @@ export function PhotosScreen({
     });
   }, []);
 
+  const views: View[] = [
+    ...(galleryOpen ? (["gallery"] as const) : []),
+    ...(galleryOpen && faceSearchOpen ? (["find"] as const) : []),
+    ...(uploadsOpen ? (["share"] as const) : []),
+  ];
   const [view, setView] = useState<View>(
     !galleryOpen ? "share" : !uploadsOpen ? "gallery" : initialView
   );
@@ -105,9 +114,9 @@ export function PhotosScreen({
           {uploadsOpen ? t("intro") : t("introClosed")}
         </p>
 
-        {uploadsOpen && galleryOpen ? (
+        {views.length > 1 ? (
           <div className="mt-4 inline-flex rounded-pill bg-shell p-1">
-            {(["gallery", "share"] as const).map((option) => (
+            {views.map((option) => (
               <button
                 key={option}
                 type="button"
@@ -117,7 +126,11 @@ export function PhotosScreen({
                   view === option ? "bg-deeptide text-foam" : "text-deeptide"
                 }`}
               >
-                {option === "gallery" ? t("tabGallery") : t("tabShare")}
+                {option === "gallery"
+                  ? t("tabGallery")
+                  : option === "find"
+                    ? t("tabFind")
+                    : t("tabShare")}
               </button>
             ))}
           </div>
@@ -128,7 +141,13 @@ export function PhotosScreen({
         className="flex-1 overflow-y-auto px-6"
         style={{ paddingBottom: BOTTOM_TAB_BAR_HEIGHT + 24 }}
       >
-        {view === "gallery" && galleryOpen ? (
+        {view === "find" && galleryOpen && faceSearchOpen ? (
+          <FindMe
+            consentVersion={config.photos?.faceSearch?.consentVersion ?? "v1"}
+            retainUntil={config.photos?.faceSearch?.retainUntil ?? ""}
+            contact={config.photos?.faceSearch?.contact ?? ""}
+          />
+        ) : view === "gallery" && galleryOpen ? (
           <GalleryView
             photos={everyone}
             events={tierEvents}

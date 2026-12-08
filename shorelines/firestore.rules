@@ -283,6 +283,32 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // ---- Face search (docs/Face_Search_Build.md) ---------------------------
+    // All sealed: functions/src/faceSearch.ts is the only reader and writer.
+    // `galleryFaces` maps a photo to its Rekognition face ids (biometric
+    // pointers, never shown to anyone); `faceSearchConsents` and
+    // `faceSearchQuota` are per guest, and a client that could write either
+    // could skip the consent screen or its own rate limit; `faceSearchLog`
+    // holds counts only and is read through `getGalleryAnalytics`.
+    // `_fakeFaceIndex` is the emulator's stand-in collection and never
+    // exists in production. Spelled out, though the catch-all below would
+    // deny them anyway, so nobody "opens" one by accident later.
+    match /galleryFaces/{photoId} {
+      allow read, write: if false;
+    }
+    match /faceSearchConsents/{uid} {
+      allow read, write: if false;
+    }
+    match /faceSearchQuota/{uid} {
+      allow read, write: if false;
+    }
+    match /faceSearchLog/{entry} {
+      allow read, write: if false;
+    }
+    match /_fakeFaceIndex/{face} {
+      allow read, write: if false;
+    }
+
     // Deny anything not matched above.
     match /{document=**} {
       allow read, write: if false;

@@ -525,3 +525,30 @@ describe("catch-all", () => {
     await assertFails(setDoc(doc(adminDb, "somethingElse", "x"), { a: 1 }));
   });
 });
+
+describe("face search collections", () => {
+  const SEALED = ["galleryFaces", "faceSearchConsents", "faceSearchQuota", "faceSearchLog", "_fakeFaceIndex"];
+
+  beforeEach(async () => {
+    await seed(async (db) => {
+      for (const name of SEALED) await setDoc(doc(db, name, "guest-1"), { a: 1 });
+    });
+  });
+
+  /**
+   * A guest who could write their own consent or quota row could skip the
+   * consent screen or their rate limit; face ids are biometric pointers.
+   * functions/src/faceSearch.ts is the only reader and writer.
+   */
+  it("are sealed to everyone, admin and the row's own guest included", async () => {
+    const guestDb = testEnv.authenticatedContext("guest-1").firestore();
+    const adminDb = testEnv.authenticatedContext("admin-1", { role: "admin" }).firestore();
+    for (const name of SEALED) {
+      for (const db of [guestDb, adminDb]) {
+        await assertFails(getDoc(doc(db, name, "guest-1")));
+        await assertFails(getDocs(collection(db, name)));
+        await assertFails(setDoc(doc(db, name, "guest-1"), { a: 2 }));
+      }
+    }
+  });
+});

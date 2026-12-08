@@ -2470,3 +2470,4 @@ export const getGalleryOriginal = onCall(
     return { url: storageTokenUrl(bucket.name, path, token) };
   }
 );
+export * from "./faceSearch";

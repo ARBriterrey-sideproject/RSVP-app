@@ -27,7 +27,16 @@ import { Card, StepIntro, StepTitle, TextField } from "../ui";
 // a shared id would hand the second verifier a node the first already owns.
 const RECAPTCHA_CONTAINER_ID = "shorelines-guest-recaptcha";
 
-export function StepPhone() {
+export function StepPhone({
+  title,
+  intro,
+  showLanguageSwitcher = true,
+}: {
+  /** Overrides for a gate somewhere other than the RSVP (e.g. Find my photos). */
+  title?: string;
+  intro?: string;
+  showLanguageSwitcher?: boolean;
+} = {}) {
   const t = useTranslations("rsvp.phone");
 
   const [phone, setPhone] = useState("");
@@ -86,11 +95,11 @@ export function StepPhone() {
       {/* The first screen a guest sees, so the switcher lives here — past this
           point they have already chosen, and a language control beside the form
           fields is one more thing to mis-tap. */}
-      <LanguageSwitcher className="justify-center pb-5" />
+      {showLanguageSwitcher ? <LanguageSwitcher className="justify-center pb-5" /> : null}
 
-      <StepTitle>{confirmation ? t("codeTitle") : t("title")}</StepTitle>
+      <StepTitle>{confirmation ? t("codeTitle") : (title ?? t("title"))}</StepTitle>
       <StepIntro>
-        {confirmation ? t("codeIntro", { phone: e164 ?? phone }) : t("intro")}
+        {confirmation ? t("codeIntro", { phone: e164 ?? phone }) : (intro ?? t("intro"))}
       </StepIntro>
 
       <Card className="mt-[22px]">

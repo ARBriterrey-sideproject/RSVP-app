@@ -31,6 +31,7 @@ import {
   type GalleryPhoto,
 } from "@/lib/firebase/gallery";
 import { updateWeddingLive } from "@/lib/firebase/liveConfig";
+import { reindexGalleryFaces } from "@/lib/firebase/faceSearch";
 import { eventAt, groupIntoSections, placeOf, UNCATEGORIZED } from "@/lib/gallery/sections";
 import { joinInstant, splitInstant } from "@/lib/wedding/instant";
 import { Field, PanelNote, SaveBar } from "./panelKit";
@@ -384,8 +385,28 @@ function statusNote(photo: GalleryPhoto): string | null {
         : "Refused: uploads closed";
   }
   if (photo.duplicateOf) return "Duplicate";
-  if (!photo.visible) return photo.reviewed ? "Hidden" : "Waiting for approval";
+  if (!photo.visible) {
+    if (photo.hiddenByGuest) return "Hidden at a guest's request";
+    return photo.reviewed ? "Hidden" : "Waiting for approval";
+  }
   return null;
+}
+
+/** Face search's view of an approved photo, for the card's small print. */
+function faceNote(photo: GalleryPhoto): string | null {
+  switch (photo.faceStatus) {
+    case "pending":
+    case "indexing":
+      return "Faces: indexing…";
+    case "indexed":
+      return `Faces: ${photo.faceCount ?? 0} searchable`;
+    case "no_faces":
+      return "Faces: none found";
+    case "failed":
+      return "Faces: indexing failed";
+    default:
+      return null;
+  }
 }
 
 function PhotoCard({
@@ -404,7 +425,7 @@ function PhotoCard({
   caption: string;
   hint: string | null;
 }) {
-  const [busy, setBusy] = useState<GalleryAction | "original" | null>(null);
+  const [busy, setBusy] = useState<GalleryAction | "original" | "reindex" | null>(null);
   const [error, setError] = useState<string | null>(null);
   // "" means "go by the camera time".
   const [pick, setPick] = useState<string>(photo.eventOverride ?? "");
@@ -426,6 +447,20 @@ function PhotoCard({
       setBusy(null);
     }
   }
+
+  async function reindex() {
+    setBusy("reindex");
+    setError(null);
+    try {
+      await reindexGalleryFaces(photo.id);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "That didn't work.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const faces = faceNote(photo);
 
   async function openOriginal() {
     // Opened synchronously so a popup blocker sees a user gesture, then pointed
@@ -477,6 +512,24 @@ function PhotoCard({
         <p className="font-sans text-[11.5px] leading-snug text-driftwood">{caption}</p>
         {hint ? (
           <p className="font-sans text-[11px] leading-snug text-driftwood-faint">{hint}</p>
+        ) : null}
+        {faces ? (
+          <p className="font-sans text-[11px] leading-snug text-driftwood-faint">
+            {faces}
+            {canManage && photo.visible && photo.faceStatus === "failed" ? (
+              <>
+                {" "}
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() => void reindex()}
+                  className="font-medium text-deeptide underline underline-offset-2 disabled:opacity-40"
+                >
+                  Retry
+                </button>
+              </>
+            ) : null}
+          </p>
         ) : null}
         {error ? (
           <p className="font-sans text-[11px] leading-snug text-coral-ink">{error}</p>
@@ -595,7 +648,8 @@ function GallerySettings({
   const initial = splitInstant(liveClose) ?? { date: "", time: "", offset: "+05:30" };
 
   const [open, setOpen] = useState(overlay?.galleryOpen === true);
-  const [toggling, setToggling] = useState(false);
+  const [faces, setFaces] = useState(overlay?.faceSearchEnabled === true);
+  const [toggling, setToggling] = useState<"gallery" | "faces" | null>(null);
   const [toggleError, setToggleError] = useState<string | null>(null);
 
   const [saved, setSaved] = useState({
@@ -611,16 +665,21 @@ function GallerySettings({
   const dirty =
     draft.date !== saved.date || draft.time !== saved.time || draft.url !== saved.url;
 
-  async function toggle() {
-    setToggling(true);
+  async function toggle(which: "gallery" | "faces") {
+    setToggling(which);
     setToggleError(null);
     try {
-      await updateWeddingLive({ galleryOpen: !open });
-      setOpen(!open);
+      if (which === "gallery") {
+        await updateWeddingLive({ galleryOpen: !open });
+        setOpen(!open);
+      } else {
+        await updateWeddingLive({ faceSearchEnabled: !faces });
+        setFaces(!faces);
+      }
     } catch (cause) {
       setToggleError(cause instanceof Error ? cause.message : "That didn't save.");
     } finally {
-      setToggling(false);
+      setToggling(null);
     }
   }
 
@@ -668,13 +727,37 @@ function GallerySettings({
         </div>
         <button
           type="button"
-          disabled={toggling}
-          onClick={() => void toggle()}
+          disabled={toggling !== null}
+          onClick={() => void toggle("gallery")}
           className={`shrink-0 rounded-pill px-4 py-2 font-sans text-[13px] font-medium transition-colors disabled:opacity-50 ${
             open ? "border border-deeptide/30 text-deeptide" : "bg-deeptide text-foam"
           }`}
         >
-          {toggling ? "Saving…" : open ? "Close it" : "Open it"}
+          {toggling === "gallery" ? "Saving…" : open ? "Close it" : "Open it"}
+        </button>
+      </div>
+
+      <div className="mt-4 flex items-start justify-between gap-4 border-t border-hairline/60 pt-4">
+        <div>
+          <p className="font-sans text-[14px] font-medium text-driftwood">
+            {faces ? "Find my photos with a selfie is on" : "Find my photos with a selfie is off"}
+          </p>
+          <p className="mt-0.5 font-sans text-[12px] leading-snug text-driftwood-soft">
+            Guests verify their number, agree to the consent note, then search with a selfie.
+            Only approved photos are ever searched, and only while the gallery is open. Faces
+            are indexed only while this is on; turning it on indexes every photo already
+            approved.
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={toggling !== null}
+          onClick={() => void toggle("faces")}
+          className={`shrink-0 rounded-pill px-4 py-2 font-sans text-[13px] font-medium transition-colors disabled:opacity-50 ${
+            faces ? "border border-deeptide/30 text-deeptide" : "bg-deeptide text-foam"
+          }`}
+        >
+          {toggling === "faces" ? "Saving…" : faces ? "Turn off" : "Turn on"}
         </button>
       </div>
 

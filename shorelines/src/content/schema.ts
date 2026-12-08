@@ -270,7 +270,7 @@ export interface FaceSearchConfig {
   /**
    * Bump when the consent text or these facts change: guests who agreed to an
    * older version are asked again. Mirrored as FACE_CONSENT_VERSION in
-   * functions/src/index.ts.
+   * functions/src/faceSearch.ts.
    */
   consentVersion: string;
   /** ISO date. The face data is deleted by then; the consent says so. */

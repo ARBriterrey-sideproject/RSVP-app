@@ -53,6 +53,14 @@ export interface GalleryPhoto {
   eventOverride: string | null;
   slideshow: boolean;
   duplicateOf: string | null;
+  /**
+   * Face search: set by `indexGalleryFaces` once a photo is approved. `null`
+   * before that (and always, for a photo never approved).
+   */
+  faceStatus: "pending" | "indexing" | "indexed" | "no_faces" | "failed" | null;
+  faceCount: number | null;
+  /** A guest took it down with "Hide this photo of me". */
+  hiddenByGuest: boolean;
   thumbUrl: string | null;
   displayUrl: string | null;
   width: number | null;
@@ -61,6 +69,7 @@ export interface GalleryPhoto {
 
 const STATUSES: readonly GalleryPhotoStatus[] = ["processing", "ready", "failed", "rejected"];
 const REJECTIONS = ["closed", "limit", "too-large"] as const;
+const FACE_STATUSES = ["pending", "indexing", "indexed", "no_faces", "failed"] as const;
 
 function asDate(value: unknown): Date | null {
   const ts = value as Timestamp | null | undefined;
@@ -98,6 +107,9 @@ function photoFromDoc(doc: QueryDocumentSnapshot<DocumentData>): GalleryPhoto {
     eventOverride: asString(d.eventOverride),
     slideshow: d.slideshow === true,
     duplicateOf: asString(d.duplicateOf),
+    faceStatus: (FACE_STATUSES as readonly string[]).includes(d.faceStatus) ? d.faceStatus : null,
+    faceCount: typeof d.faceCount === "number" ? d.faceCount : null,
+    hiddenByGuest: typeof d.hiddenByGuest === "string",
     thumbUrl: asString(d.thumbUrl),
     displayUrl: asString(d.displayUrl),
     width: typeof d.width === "number" ? d.width : null,

@@ -1,0 +1,115 @@
+# Find my photos with a selfie — as built
+
+How [rekognition-face-search-setup.md](rekognition-face-search-setup.md) (the setup doc) was built on this app's stack. The setup doc assumes Postgres, FastAPI and a Python worker. This app runs on Firestore, TypeScript Cloud Functions and Firebase Storage, so every piece moved; the design (Amazon Rekognition, 90/80 thresholds, consent v1, selfie never stored) did not.
+
+Built on `feat/face-search`, on top of the approval-first gallery (`feat/single-gallery`, [Single_Gallery_Plan.md](Single_Gallery_Plan.md)). Local only: nothing is deployed, and no AWS account is wired.
+
+## 1. The mapping
+
+| Setup doc | Here |
+|---|---|
+| `photos` table | `galleryPhotos/{photoId}` (already existed), plus `faceStatus`, `faceCount`, `faceAttempts`, `faceError`, `faceIndexedAt`, `hiddenByGuest`, `hiddenByGuestAt` |
+| `faces` table | `galleryFaces/{photoId}` `{ faceIds, indexedAt }`, one per photo so a photo's faces can be deleted |
+| `biometric_consents` | `faceSearchConsents/{uid}` `{ version, acceptedAt }` |
+| `search_log` | `faceSearchLog/{auto}` `{ uid, matches, threshold, createdAt }`. Counts only: never a selfie, face id or score |
+| Rate limiting (§5.2) | `faceSearchQuota/{uid}` `{ windowStart, searches, attempts, hideDay, hides }` |
+| Ingestion worker (§4.3) | `indexGalleryFaces`: a Firestore trigger on `galleryPhotos/{photoId}` |
+| `POST /api/photos/search` (§5.2) | `findMyPhotos` callable |
+| `POST /api/consent` | `acceptFaceSearchConsent` callable (also withdraws) |
+| "Hide a photo of me" (§6) | `hidePhotoOfMe` callable |
+| Re-index one photo (§4.5) | `reindexGalleryFaces` callable (couple rank) and Retry on the dashboard card |
+| Collection create/delete (§2.7, §7.4) | `functions/scripts/rekognition-collection.mjs` |
+| Selfie page (§6) | `FindMe.tsx`: the "Find me" tab on `/photos` |
+
+All five collections are sealed in `firestore.rules` (no client read or write, admin included). `functions/src/faceSearch.ts` is the only reader and writer.
+
+## 2. Decisions taken in the build
+
+- **Only approved photos are indexed.** Indexing runs when staff approve a photo, not when it is uploaded. A photo nobody chose to share is never processed biometrically, and a guest's search can only return what the gallery already shows.
+- **Nothing is indexed while the switch is off.** The couple's "Find my photos with a selfie" switch (`config/live.faceSearchEnabled`, dashboard → Photo gallery) gates both indexing and search. Turning it on queues every photo already approved (`backfillGalleryFaces`). Turning it off deletes nothing.
+- **Search needs a verified phone.** An anonymous `/photos` session is sent through the same OTP screen as the RSVP. Per-guest limits mean nothing if each tab is a new anonymous uid.
+- **Results are not tier-filtered.** A guest is shown photos they appear in, even from a ceremony outside their invite. Results are one flat grid with no event headings, so no ceremony is named. Photos placed in a hidden event, or not placed at all, are dropped.
+- **"Hide this photo of me" acts immediately.** It hides the photo, rotates its links (copies already shared stop working) and records which guest asked. Staff see "Hidden at a guest's request" on the card and can re-approve. Nothing links a guest to a face, so the server cannot check that the guest is in the photo. It is capped at 50 a day per guest instead.
+- **No-face retakes don't use up a search.** There are 10 searches an hour per guest. Every call also counts as an attempt, capped at 30 an hour, because each one costs a Rekognition request.
+- **The emulator never calls AWS.** Under the Functions emulator, `FakeFaceIndex` stands in. It is *not* face recognition: an image's "face" is its average colour. That is enough to exercise every path (indexing, both confidence tiers, no face, deletion) offline and in tests.
+
+## 3. What is built and tested
+
+- `functions/src/faceSearch.ts` contains:
+  - `indexGalleryFaces`, `backfillGalleryFaces` and `findMyPhotos`
+  - `acceptFaceSearchConsent`, `hidePhotoOfMe` and `reindexGalleryFaces`
+- `functions/src/faceIndex.ts` contains `RekognitionFaceIndex` and `FakeFaceIndex`, plus the 3,000 px / under-5 MB working copy.
+- `functions/src/shared.ts` holds the constants and helpers that index.ts and the new modules share.
+- On the client:
+  - `src/lib/firebase/faceSearch.ts` downscales the selfie to 1280 px JPEG in the browser and sends it inside the callable. It is never uploaded to Storage.
+  - `src/components/photos/FindMe.tsx` covers the phone step, consent, selfie tips, results ("N photos of you" and "Might be you"), the lightbox with "Hide this photo of me", and "Withdraw my consent".
+- On the dashboard, `GalleryPanel` gains the switch, a face line on each card ("Faces: 3 searchable", "none found", "indexing failed — Retry"), and the guest-hidden note.
+- Copy is under `photos.find.*` in all four catalogues. **The hi/kn/or text was written by Claude and needs a native speaker's read**, the consent paragraph above all.
+- Tests (emulator):
+  - In `tests/functions/gallery.test.ts`, "face search" (7 cases):
+    - indexing only after approval
+    - nothing indexed while the switch is off, then a backfill
+    - refusals: anonymous, paused, no consent, stale consent version
+    - both confidence tiers, with hidden photos and hidden events left out and the response's field list pinned
+    - no-face selfies don't count against the limit
+    - the hourly limit and its reset
+    - guest hide with link rotation
+    - re-index, and deletion of faces with the photo
+  - In `tests/rules/firestore.test.ts`, "face search collections" checks that all five collections are sealed.
+
+## 4. Setting it up for real (not done: needs the couple's AWS account)
+
+Follow the setup doc §2. In short:
+
+1. **AWS account and budget.**
+   - Create an AWS account and region `ap-south-1`. Check that Rekognition face collections are offered there; otherwise use the nearest region and update the consent text.
+   - Set a **₹5,000 budget alarm before indexing anything** (§2.3).
+   - Opt out of AI-services data use (§2.5).
+   - Check the TPS quotas (§2.4).
+2. **IAM.** Create a least-privilege user (§2.2) limited to `IndexFaces`, `SearchFacesByImage`, `DeleteFaces` and `DescribeCollection` on the one collection.
+3. **Secrets.** `firebase functions:secrets:set REKOGNITION_ACCESS_KEY_ID` and `… REKOGNITION_SECRET_ACCESS_KEY`. Optional env vars:
+
+   | Variable | Default |
+   |---|---|
+   | `REKOGNITION_REGION` | `ap-south-1` |
+   | `REKOGNITION_COLLECTION` | `wedding-amrutashubham-2026` |
+   | `FACE_MATCH_THRESHOLD` | 90 |
+   | `FACE_MATCH_THRESHOLD_LOW` | 80 |
+   | `FACE_SEARCHES_PER_HOUR` | 10 |
+4. **Collection.** `node functions/scripts/rekognition-collection.mjs create`, run with an admin AWS identity.
+5. **Trigger region.** The Firestore triggers run in `asia-south1`. Check the production Firestore database's location first, since a Firestore trigger must be in a compatible region (the same question `GALLERY_TRIGGER_REGION` answered for Storage).
+6. **Consent placeholders.** In `wedding.config.ts` `photos.faceSearch`:
+   - `retainUntil` is set to 29 Jan 2027, 30 days after the event per §7.3. The couple must confirm it.
+   - `contact` is empty, so the consent text says "the couple". It needs a monitored address.
+   - Changing either means bumping `consentVersion` here **and** `FACE_CONSENT_VERSION` in `functions/src/faceSearch.ts`.
+7. **Test with real faces.** Build a labelled test set (§9.1), measure, and tune the two thresholds before switching it on for guests. Then do the device check (§9.4) on a real Android and iPhone: `capture="user"` behaviour, and selfie orientation.
+
+## 5. Retention runbook (after the event)
+
+On `retainUntil`:
+
+1. Turn the switch off.
+2. Run `node functions/scripts/rekognition-collection.mjs delete --yes`. This removes every face vector.
+3. Delete the `galleryFaces`, `faceSearchQuota` and `faceSearchConsents` collections.
+4. Keep `faceSearchLog` (counts only) for 90 days, then delete it.
+5. If search might ever be re-enabled, also clear `faceStatus` and `faceCount` on `galleryPhotos`.
+
+A guest's data request follows §7.4:
+
+1. The guest (or staff with them) runs a search.
+2. They hide each match with "Hide this photo of me".
+3. Staff can then delete those photos, which also deletes their faces.
+
+## 6. Open questions (ask, don't assume)
+
+- **Decision gate, Thu 11 Dec:** this build or a hosted vendor (fotoowl is Vedha's track).
+- **Children's faces.** India's DPDP Act sets rules for under-18s (setup doc §7.1). Get legal advice before switching search on. The options are host-level consent, masking, or not indexing.
+- **Legal review** of the consent text and the AWS processor terms (§7.5).
+- Whether guests should be told *who* in the family can withdraw consent for a child.
+
+## 7. Related tracks (separate branches)
+
+These were started in parallel. They are not merged here yet, and each gets its own doc when merged:
+
+- **Gallery extras** (setup doc §6.1, `feat/gallery-extras`): favourites, download control, the `/photos?src=qr` QR, and a "Gallery activity" panel. That panel reads `faceSearchLog` in the shape above.
+- **Camera relay** (setup doc §4.6, `feat/camera-relay`): official photographers' SFTP ingest, culling and a review screen.
