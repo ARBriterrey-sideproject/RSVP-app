@@ -59,8 +59,9 @@ Defined in `CAPABILITIES` in [roles.ts](shorelines/src/lib/auth/roles.ts). UI as
 | `managePolls` | couple | ❌ | ✅ | ✅ | Polls |
 | `overrideSongDeadline` | admin | ❌ | ❌ | ✅ | *(within Song requests)* |
 | `manageGallery` | couple | ❌ | ✅ | ✅ | Gallery |
+| `viewGalleryAnalytics` | couple | ❌ | ✅ | ✅ | Gallery activity |
 
-A coordinator therefore sees **6 of the 12** panels; the couple see 11; an admin sees 12. A coordinator individually granted photo access (see below) sees a 7th, view-only "Gallery" entry that isn't one of the 12 — it's injected client-side rather than gated through `CAPABILITIES`, since it belongs to one specific person rather than a rank.
+A coordinator therefore sees **6 of the 13** panels; the couple see 12; an admin sees 13. A coordinator individually granted photo access (see below) sees a 7th, view-only "Gallery" entry that isn't one of the 12 — it's injected client-side rather than gated through `CAPABILITIES`, since it belongs to one specific person rather than a rank.
 
 ### Why the four non-obvious lines sit where they do
 
@@ -206,6 +207,8 @@ If `syncRole` fails for any reason *other* than `failed-precondition`, the provi
 | | `write` | `false` | Only `sendChatMessage` / `moderateChatMessage`; a guest may address `group` or their own `dm_` room only, enforced server-side, plus a 3-second per-guest send cooldown (`chatCooldowns/{uid}`) that staff are exempt from |
 | `galleryPhotos/{photoId}` | `read` | the uploader (`ownerUid == auth.uid`); `isCouple()`; staff with a `staffPhotoAccess` grant; any staff for an approved, ready, starred photo (the slideshow); any signed-in user for an approved (`visible`), ready photo while `config/live.galleryOpen == true` | Written only by `processGalleryPhoto` / `moderateGalleryPhoto` |
 | | `write` | `false` | |
+| `galleryEvents/{id}` | `create` | any signed-in user, for their own uid, a known `kind`, `createdAt == request.time`, fixed keys, `meta` limited to `src` and `size: 'web'`. No client read, update or delete, admin included | Read by `getGalleryAnalytics` only |
+| `galleryFavourites/{uid}_{photoId}` | `get/list/create/delete` | the guest whose uid is in the id; create only on a visible, ready photo. No update | Deleted with the photo by `onGalleryPhotoDeleted` |
 | `staffPhotoAccess/{identity}` | `read`, `write` | `false` | Only `setStaffPhotoAccess` (admin) reads/writes this — same as `config/live`, nobody gets a client path, admin included |
 | `aggregates/{docId}` | `read` | `isStaff()` | |
 | | `write` | `false` | Written by Functions only |
@@ -248,6 +251,8 @@ The per-event albums that came before (`photos/{eventId}/…`, `albumSettings`, 
 | `processGalleryPhoto` | Storage trigger on `gallery/` | Not callable. Refuses uploads after `photoUploadsCloseAt`, over 25 MB or over 500 per uploader. Reads EXIF capture time and camera, flags duplicates by sha256, writes metadata-free 2048 px and 480 px copies |
 | `moderateGalleryPhoto` | rank ≥ `couple` | `approve` / `hide` / `star` / `unstar` / `delete`. Every upload starts unapproved. `approve` refuses a photo with no event (its camera time places it in none and no `eventId` was named), so guests never see an Uncategorized photo. Hiding rotates the copies' download tokens, so a link already handed out stops working |
 | `getGalleryOriginal` | rank ≥ `couple`, or a coordinator with a live `staffPhotoAccess` grant | Returns a download URL for the full-resolution original |
+| `getGalleryDownload` | any signed-in user, anonymous included | A full-size, metadata-free copy of one approved, ready photo while the gallery is open and `config/live` has `downloadsEnabled` and `originalDownloads` on. Logs the download. See [docs/face-search/Gallery_Extras.md](docs/face-search/Gallery_Extras.md) |
+| `getGalleryAnalytics` | rank ≥ `couple` | Counts for the Gallery activity panel, read with the Admin SDK from `galleryEvents`, `faceSearchLog`, `galleryFavourites` and `galleryPhotos` |
 | `setStaffPhotoAccess` | rank ≥ `admin` | Writes or deletes `staffPhotoAccess/{identity}`. A grant for a couple/admin identity is accepted but never read, since they already pass by rank |
 
 ---
