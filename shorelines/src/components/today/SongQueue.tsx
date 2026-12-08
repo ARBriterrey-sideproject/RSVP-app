@@ -87,8 +87,11 @@ export function SongQueue({
   useEffect(() => {
     if (!open || !uid) return;
     const { db } = getFirebase();
-    return onSnapshot(myVotesQuery(db, uid, event.id), (snap) =>
-      setMyVotes(new Set(snap.docs.map((d) => d.get("songId") as string)))
+    return onSnapshot(
+      myVotesQuery(db, uid, event.id),
+      (snap) => setMyVotes(new Set(snap.docs.map((d) => d.get("songId") as string))),
+      // Refused once the guest signs out: forget their votes, don't throw.
+      () => setMyVotes(new Set())
     );
   }, [open, uid, event.id]);
 

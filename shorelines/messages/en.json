@@ -23,6 +23,12 @@
     "body": "This opens once the wedding weekend begins.",
     "cta": "Back to the invite"
   },
+  "guestAuth": {
+    "signedInAs": "Signed in as {who}",
+    "notYou": "Not you?",
+    "signOut": "Sign out",
+    "signingOut": "Signing out…"
+  },
   "chat": {
     "title": "Chat",
     "tabEveryone": "Everyone",
@@ -36,7 +42,12 @@
     "sendFailed": "That didn’t send. Try again.",
     "signInTitle": "Sign in to join the chat",
     "signInBody": "Signing in lets you talk with everyone and message the coordinators.",
-    "signInCta": "Sign in"
+    "signInCta": "Sign in",
+    "anonymousToggle": "Post anonymously",
+    "anonymousHint": "others see “Anonymous”. The coordinators can still see it’s you.",
+    "anonymousName": "Anonymous",
+    "youAnonymously": "You, anonymously",
+    "placeholderAnonymous": "Message everyone anonymously"
   },
   "memories": {
     "back": "Back",

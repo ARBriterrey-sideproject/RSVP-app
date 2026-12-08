@@ -1,6 +1,7 @@
 import {
   collection,
   collectionGroup,
+  doc,
   orderBy,
   query,
   type Firestore,
@@ -13,12 +14,36 @@ import { getFirebase } from "./client";
 /** Mirrors the doc shape `sendChatMessage` writes — see functions/src/index.ts. */
 export interface ChatMessage {
   id: string;
-  ownerUid: string;
+  /** `null` on an anonymous post: its author is in `chatAnonAuthors`, staff-only. */
+  ownerUid: string | null;
   authorRole: "guest" | "staff";
   name: string;
+  /** A guest posted this as "Anonymous" in the group room. */
+  anonymous?: boolean;
   text: string;
   createdAt: Timestamp | null;
   flagged: boolean;
+}
+
+/** Who really sent an anonymous post. Staff-only, keyed by the message id. */
+export interface AnonAuthor {
+  messageId: string;
+  roomId: string;
+  ownerUid: string;
+  name: string;
+}
+
+export function anonAuthorsQuery(db: Firestore) {
+  return collection(db, "chatAnonAuthors");
+}
+
+/**
+ * A fresh Firestore auto-id for a message in `roomId`, made on the client so
+ * the sender knows which post is theirs before the snapshot arrives. An
+ * anonymous post has no uid on it, so this id is the only way to tell.
+ */
+export function newChatMessageId(db: Firestore, roomId: string): string {
+  return doc(collection(db, "chats", roomId, "messages")).id;
 }
 
 /** `"group"` (everyone) or `dm_{ownerUid}` (one guest's private concierge thread). */
@@ -60,14 +85,21 @@ interface SendChatMessageResult {
 export async function sendChatMessage(
   roomId: string,
   text: string,
-  name?: string
+  name?: string,
+  options: { anonymous?: boolean; messageId?: string } = {}
 ): Promise<SendChatMessageResult> {
   const { functions } = getFirebase();
   const call = httpsCallable<
-    { roomId: string; text: string; name?: string },
+    {
+      roomId: string;
+      text: string;
+      name?: string;
+      anonymous?: boolean;
+      messageId?: string;
+    },
     SendChatMessageResult
   >(functions, "sendChatMessage");
-  const result = await call({ roomId, text, name });
+  const result = await call({ roomId, text, name, ...options });
   return result.data;
 }
 

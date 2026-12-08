@@ -208,6 +208,8 @@ If `syncRole` fails for any reason *other* than `failed-precondition`, the provi
 | | `update/delete` | `isCouple()` | |
 | `chats/{roomId}/messages/{id}` | `read` | `group`: `isSignedIn() \|\| isStaff()`. `dm_{uid}`: `isStaff() \|\| (isSignedIn() && roomId == "dm_" + auth.uid)` | One open room for everyone attending, plus one concierge thread per guest. No guest-to-guest DMs |
 | | `write` | `false` | Only `sendChatMessage` / `moderateChatMessage`; a guest may address `group` or their own `dm_` room only, enforced server-side, plus a 3-second per-guest send cooldown (`chatCooldowns/{uid}`) that staff are exempt from |
+| `chatAnonAuthors/{messageId}` | `read` | `isStaff()` | Who really sent each anonymous group post. Never readable by a guest, the author included: one guest reading it would unmask everyone |
+| | `write` | `false` | Written by `sendChatMessage` in the same batch as the anonymous post; deleted with it by `moderateChatMessage` |
 | `albumSettings/{eventId}` | `read` | `isStaff()` | Shared/private per event — no guest-facing effect yet, no gallery ships this round |
 | | `write` | `false` | Only `setAlbumVisibility` |
 | `staffPhotoAccess/{identity}` | `read`, `write` | `false` | Only `setStaffPhotoAccess` (admin) reads/writes this — same as `config/live`, nobody gets a client path, admin included |
@@ -243,8 +245,8 @@ The `{ownerUid}` path segment is what stops guests overwriting each other's uplo
 | `deleteResponse` | rank ≥ `couple` | Batch-deletes `rsvps/{ownerUid}` and its mirrored `invites/{shareCode}`, if any. No undo — the guest is never notified |
 | `syncRole` | any signed-in user | Requires a verified email. Grants only what the roster says, for the caller's own address |
 | `getStaffRoster` | rank ≥ `admin` | Returns the parsed `STAFF_ROSTER` / `STAFF_PHONE_ROSTER` env vars, plus a `photoAccess` map (`identity -> boolean`) read from `staffPhotoAccess/`. Backs the Staff access panel. The roster itself has no write path here — granting/revoking a *role* still means editing the secret, see below — but `photoAccess` does, via `setStaffPhotoAccess` |
-| `sendChatMessage` | any signed-in user | A guest may target `group` or only their own `dm_{uid}`; staff may target any room. Rejects a guest under the 3-second send cooldown (`chatCooldowns/{uid}`); staff are exempt |
-| `moderateChatMessage` | rank ≥ `coordinator` | `flag` / `unflag` / `delete` on any message in any room |
+| `sendChatMessage` | any signed-in user | A guest may target `group` or only their own `dm_{uid}`; staff may target any room. Rejects a guest under the 3-second send cooldown (`chatCooldowns/{uid}`); staff are exempt. `anonymous: true` posts as "Anonymous" with no uid on the message and the real sender in `chatAnonAuthors`: guests only, `group` only, a phone or Google account only (not a throwaway anonymous session), and refused while `config/live.chatAnonymousOff` is `true` |
+| `moderateChatMessage` | rank ≥ `coordinator` | `flag` / `unflag` / `delete` on any message in any room. Deleting an anonymous post deletes its `chatAnonAuthors` record too |
 | `castVote` | any signed-in user | Rejects a second vote on the same poll (`already-exists`) via the compound doc id, and any vote once `polls/{id}.status` isn't `"open"` |
 | `setSongStatus` | rank ≥ `dj` (`runSongQueue`) | Moves a `songQueue` entry between queued / playing / played / removed; starting one song marks any other song playing in that event as played, in the same transaction |
 | `setSongVote` | any signed-in user attending that song's event | One vote per song per guest (doc `songVotes/{songId}_{uid}`), toggled on/off in a transaction with the song's `votes` counter; same 30-minute cutoff and override as requests |

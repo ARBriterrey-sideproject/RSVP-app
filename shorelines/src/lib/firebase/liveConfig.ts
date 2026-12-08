@@ -44,6 +44,8 @@ export interface LiveConfigUpdate {
    * Couple rank, like the times.
    */
   hiddenEventIds?: string[];
+  /** `true` stops guests posting anonymously in the group chat. Coordinator rank. */
+  chatAnonymousOff?: boolean;
 }
 
 /**

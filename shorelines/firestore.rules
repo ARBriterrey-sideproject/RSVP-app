@@ -231,6 +231,15 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Who really sent each anonymous group-chat post, keyed by message id.
+    // Written only by sendChatMessage (in the same batch as the post) and
+    // deleted with it by moderateChatMessage. Staff only: a guest reading this
+    // would undo anonymous posting for everyone.
+    match /chatAnonAuthors/{messageId} {
+      allow read: if isStaff();
+      allow write: if false;
+    }
+
     // ---- Photo album visibility (v2) ---------------------------------------
     // One doc per event, defaulting to "private" when absent. Guests never read
     // this — there is no in-app gallery yet, upload-only this round — so it's

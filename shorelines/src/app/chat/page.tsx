@@ -1,8 +1,9 @@
 import { ChatScreen } from "@/components/chat/ChatScreen";
 import { EventModeLocked } from "@/components/nav/EventModeLocked";
+import { chatAnonymousAllowed } from "@/content/overlay";
 import { isWeddingLive, resolveTier } from "@/content/wedding";
 import { resolveAsOf } from "@/lib/wedding/asOf";
-import { getLiveWeddingConfig } from "@/lib/wedding/live";
+import { getLiveWeddingSnapshot } from "@/lib/wedding/live";
 
 /**
  * Thin server wrapper — ChatScreen owns the whole viewport, same as /schedule
@@ -13,11 +14,11 @@ import { getLiveWeddingConfig } from "@/lib/wedding/live";
 export default async function ChatPage({ searchParams }: PageProps<"/chat">) {
   const params = await searchParams;
   const tier = resolveTier(params.tier);
-  const config = await getLiveWeddingConfig();
+  const { config, overlay } = await getLiveWeddingSnapshot();
 
   if (!isWeddingLive(config, resolveAsOf(params.asOf))) {
     return <EventModeLocked tier={tier} activeTab="chat" />;
   }
 
-  return <ChatScreen tier={tier} />;
+  return <ChatScreen tier={tier} anonymousAllowed={chatAnonymousAllowed(overlay)} />;
 }

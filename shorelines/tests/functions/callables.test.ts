@@ -1247,3 +1247,150 @@ describe("the dj role — song controls only", () => {
     expect((await adminDb().collection("config").doc("live").get()).exists).toBe(false);
   });
 });
+
+describe("sendChatMessage — anonymous posts", () => {
+  const PHONE_GUEST = (uid: string) =>
+    forgedToken(uid, { firebase: { sign_in_provider: "phone", identities: {} } });
+  const db = () => adminDb();
+
+  afterEach(async () => {
+    await db().collection("config").doc("live").delete().catch(() => {});
+    for (const name of ["chatAnonAuthors"]) {
+      const docs = await db().collection(name).get();
+      await Promise.all(docs.docs.map((d) => d.ref.delete()));
+    }
+    const msgs = await db().collection("chats").doc("group").collection("messages").get();
+    await Promise.all(msgs.docs.map((d) => d.ref.delete()));
+  });
+
+  it("hides the sender from the post and records them for staff", async () => {
+    const uid = freshUid("anon");
+    const res = await callFunction<{ id: string }>(
+      "sendChatMessage",
+      { roomId: "group", text: "congrats!", name: "Asha", anonymous: true },
+      PHONE_GUEST(uid)
+    );
+    expect(res.status).toBe(200);
+    const id = res.result!.id;
+
+    const post = await db().collection("chats").doc("group").collection("messages").doc(id).get();
+    expect(post.get("ownerUid")).toBeNull();
+    expect(post.get("name")).toBe("Anonymous");
+    expect(post.get("anonymous")).toBe(true);
+    expect(JSON.stringify(post.data())).not.toContain(uid);
+    expect(JSON.stringify(post.data())).not.toContain("Asha");
+
+    const author = await db().collection("chatAnonAuthors").doc(id).get();
+    expect(author.get("ownerUid")).toBe(uid);
+    expect(author.get("name")).toBe("Asha");
+    expect(author.get("roomId")).toBe("group");
+  });
+
+  it("uses the message id the client picked, and never overwrites one", async () => {
+    const messageId = "AbCdEfGhIjKlMnOpQrSt";
+    const first = await callFunction<{ id: string }>(
+      "sendChatMessage",
+      { roomId: "group", text: "one", anonymous: true, messageId },
+      PHONE_GUEST(freshUid("anon"))
+    );
+    expect(first.result?.id).toBe(messageId);
+
+    const second = await callFunction(
+      "sendChatMessage",
+      { roomId: "group", text: "two", messageId },
+      PHONE_GUEST(freshUid("anon"))
+    );
+    expect(second.error?.status).toBe("ALREADY_EXISTS");
+    const post = await db().collection("chats").doc("group").collection("messages").doc(messageId).get();
+    expect(post.get("text")).toBe("one");
+
+    const badId = await callFunction(
+      "sendChatMessage",
+      { roomId: "group", text: "x", messageId: "../../config/live" },
+      PHONE_GUEST(freshUid("anon"))
+    );
+    expect(badId.status).toBe(400);
+  });
+
+  it("refuses anonymous posts in a concierge thread, from staff, or from a throwaway session", async () => {
+    const uid = `anonDm${Date.now()}`;
+    const dm = await callFunction(
+      "sendChatMessage",
+      { roomId: `dm_${uid}`, text: "hi", anonymous: true },
+      PHONE_GUEST(uid)
+    );
+    expect(dm.status).toBe(400);
+    expect(dm.error?.message).toMatch(/group room only/);
+
+    const staff = await callFunction(
+      "sendChatMessage",
+      { roomId: "group", text: "hi", name: "Coordinator", anonymous: true },
+      forgedToken(freshUid("staff"), { role: "coordinator" })
+    );
+    expect(staff.status).toBe(400);
+
+    const throwaway = await callFunction(
+      "sendChatMessage",
+      { roomId: "group", text: "hi", anonymous: true },
+      forgedToken(freshUid("anon"), { firebase: { sign_in_provider: "anonymous", identities: {} } })
+    );
+    expect(throwaway.status).toBe(400);
+    expect(throwaway.error?.status).toBe("FAILED_PRECONDITION");
+  });
+
+  it("refuses anonymous posts once a coordinator switches them off, but still takes named ones", async () => {
+    const off = await callFunction(
+      "updateWeddingLive",
+      { chatAnonymousOff: true },
+      forgedToken(freshUid("staff"), { role: "coordinator" })
+    );
+    expect(off.status).toBe(200);
+
+    const anon = await callFunction(
+      "sendChatMessage",
+      { roomId: "group", text: "hi", anonymous: true },
+      PHONE_GUEST(freshUid("anon"))
+    );
+    expect(anon.status).toBe(400);
+    expect(anon.error?.status).toBe("FAILED_PRECONDITION");
+
+    const named = await callFunction(
+      "sendChatMessage",
+      { roomId: "group", text: "hi", name: "Asha" },
+      PHONE_GUEST(freshUid("anon"))
+    );
+    expect(named.status).toBe(200);
+  });
+
+  it("lets only coordinators and up flip the switch, and only to true or false", async () => {
+    const dj = await callFunction(
+      "updateWeddingLive",
+      { chatAnonymousOff: true },
+      forgedToken(freshUid("staff"), { role: "dj" })
+    );
+    expect(dj.status).toBe(403);
+
+    const junk = await callFunction(
+      "updateWeddingLive",
+      { chatAnonymousOff: "yes" },
+      forgedToken(freshUid("staff"), { role: "admin" })
+    );
+    expect(junk.status).toBe(400);
+  });
+
+  it("deletes the author record along with the post", async () => {
+    const res = await callFunction<{ id: string }>(
+      "sendChatMessage",
+      { roomId: "group", text: "oops", anonymous: true },
+      PHONE_GUEST(freshUid("anon"))
+    );
+    const id = res.result!.id;
+    const del = await callFunction(
+      "moderateChatMessage",
+      { roomId: "group", messageId: id, action: "delete" },
+      forgedToken(freshUid("staff"), { role: "coordinator" })
+    );
+    expect(del.status).toBe(200);
+    expect((await db().collection("chatAnonAuthors").doc(id).get()).exists).toBe(false);
+  });
+});

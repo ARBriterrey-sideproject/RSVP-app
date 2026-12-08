@@ -6,9 +6,17 @@
  * No guest-to-guest DMs: the room a guest may address is either "group" or
  * their own `dm_{uid}`, enforced server-side in sendChatMessage — this screen
  * only ever renders those two.
+ *
+ * In the group room a guest can also post as "Anonymous" (unless the
+ * coordinators have switched that off). It hides them from other guests, not
+ * from staff — the screen says so next to the switch.
+ *
+ * A few celebratory words ("congrats", "love", "cheers", "dance") shimmer in a
+ * message and send up a burst of emoji when they arrive; tapping the word
+ * replays it. See src/lib/chat/keywords.ts.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { onAuthStateChanged } from "firebase/auth";
@@ -19,15 +27,54 @@ import { getFirebase } from "@/lib/firebase/client";
 import {
   chatMessagesQuery,
   conciergeRoomId,
+  newChatMessageId,
   sendChatMessage,
   type ChatMessage,
 } from "@/lib/firebase/chat";
+import { firstEffect, segmentMessage } from "@/lib/chat/keywords";
+import { useKeywordBursts, type FireBurst } from "./KeywordBursts";
 import type { Tier } from "@/content/wedding";
 
 type RoomTab = "group" | "concierge";
 
-export function ChatScreen({ tier }: { tier: Tier }) {
+/**
+ * Ids of this guest's own anonymous posts, so they still show on the right as
+ * "mine" — the post itself carries no uid. Per device; on another phone the
+ * guest sees their old anonymous posts as everyone else does.
+ */
+function anonIdsKey(uid: string) {
+  return `shorelines.chat.anonIds.${uid}`;
+}
+
+function readAnonIds(uid: string): Set<string> {
+  try {
+    const raw = window.localStorage.getItem(anonIdsKey(uid));
+    const list: unknown = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(list) ? list.filter((x) => typeof x === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function writeAnonIds(uid: string, ids: Set<string>) {
+  try {
+    // The newest 200 are plenty for one wedding's worth of chat.
+    window.localStorage.setItem(anonIdsKey(uid), JSON.stringify([...ids].slice(-200)));
+  } catch {
+    // Private mode or a full quota: the post still sends, it just shows on the
+    // left like everyone else's.
+  }
+}
+
+export function ChatScreen({
+  tier,
+  anonymousAllowed = true,
+}: {
+  tier: Tier;
+  anonymousAllowed?: boolean;
+}) {
   const t = useTranslations("chat");
+  const { fire, layer } = useKeywordBursts();
 
   const [uid, setUid] = useState<string | null>(null);
   // Chat no longer signs anyone in on its own: a guest arrives here from the
@@ -35,10 +82,16 @@ export function ChatScreen({ tier }: { tier: Tier }) {
   // the sign-in card from flashing before the persisted session is read back.
   const [authReady, setAuthReady] = useState(false);
   const [displayName, setDisplayName] = useState<string | null>(null);
+  // A throwaway anonymous Firebase session can chat by name, but can't post
+  // anonymously: staff would have nobody behind the post to find.
+  const [hasRealAccount, setHasRealAccount] = useState(false);
   const [activeTab, setActiveTab] = useState<RoomTab>("group");
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [anonymous, setAnonymous] = useState(false);
+  const [anonAllowed, setAnonAllowed] = useState(anonymousAllowed);
+  const [myAnonIds, setMyAnonIds] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     const { auth, db } = getFirebase();
@@ -47,9 +100,13 @@ export function ChatScreen({ tier }: { tier: Tier }) {
       if (!user) {
         setUid(null);
         setDisplayName(null);
+        setHasRealAccount(false);
+        setMyAnonIds(new Set());
         return;
       }
       setUid(user.uid);
+      setHasRealAccount(!user.isAnonymous);
+      setMyAnonIds(readAnonIds(user.uid));
       // Name chain: the RSVP's first party member, then the Google profile
       // name, then nothing (the callable falls back to "Guest"). A Google
       // guest has no `rsvps/{uid}` doc, and an anonymous one has neither.
@@ -67,16 +124,39 @@ export function ChatScreen({ tier }: { tier: Tier }) {
   }, []);
 
   const roomId = activeTab === "group" ? "group" : uid ? conciergeRoomId(uid) : null;
+  const canPostAnonymously = activeTab === "group" && anonAllowed && hasRealAccount;
+  const postingAnonymously = canPostAnonymously && anonymous;
 
   async function handleSend() {
     const trimmed = text.trim();
-    if (!trimmed || !roomId || sending) return;
+    if (!trimmed || !roomId || !uid || sending) return;
     setSending(true);
     setError(null);
+    const { db } = getFirebase();
+    const messageId = newChatMessageId(db, roomId);
+    if (postingAnonymously) {
+      // Recorded before the send so the post lands on the right the moment
+      // the snapshot brings it in, not a beat later when the call returns.
+      const next = new Set(myAnonIds).add(messageId);
+      setMyAnonIds(next);
+      writeAnonIds(uid, next);
+    }
     try {
-      await sendChatMessage(roomId, trimmed, displayName ?? undefined);
+      await sendChatMessage(
+        roomId,
+        trimmed,
+        displayName ?? undefined,
+        postingAnonymously ? { anonymous: true, messageId } : { messageId }
+      );
       setText("");
     } catch (cause) {
+      const code = (cause as { code?: string } | null)?.code;
+      if (postingAnonymously && code === "functions/failed-precondition") {
+        // Switched off since this page loaded (or this account can't): fall
+        // back to posting by name, and let the server's message say why.
+        setAnonymous(false);
+        setAnonAllowed(false);
+      }
       setError(cause instanceof Error ? cause.message : t("sendFailed"));
     } finally {
       setSending(false);
@@ -147,8 +227,13 @@ export function ChatScreen({ tier }: { tier: Tier }) {
           key={roomId}
           roomId={roomId}
           uid={uid}
+          myAnonIds={myAnonIds}
+          onBurst={fire}
           emptyLabel={activeTab === "group" ? t("emptyGroup") : t("emptyConcierge")}
           staffLabel={t("staffBadge")}
+          anonymousName={t("anonymousName")}
+          youAnonymouslyLabel={t("youAnonymously")}
+          extraBottom={canPostAnonymously ? 40 : 0}
         />
       ) : (
         <div
@@ -165,6 +250,31 @@ export function ChatScreen({ tier }: { tier: Tier }) {
         }}
       >
         {error ? <p className="mb-1.5 px-1 text-xs text-coral-ink">{error}</p> : null}
+        {canPostAnonymously ? (
+          <div className="mb-2 flex items-center gap-2.5 px-1">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={anonymous}
+              onClick={() => setAnonymous((on) => !on)}
+              className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                anonymous ? "bg-deeptide" : "bg-driftwood/[0.18]"
+              }`}
+            >
+              <span className="sr-only">{t("anonymousToggle")}</span>
+              <span
+                aria-hidden
+                className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-sand shadow-sm transition-transform ${
+                  anonymous ? "translate-x-4" : ""
+                }`}
+              />
+            </button>
+            <p className="text-xs leading-snug text-driftwood-soft">
+              <span className="font-medium text-driftwood">{t("anonymousToggle")}</span>
+              {anonymous ? ` · ${t("anonymousHint")}` : null}
+            </p>
+          </div>
+        ) : null}
         <div className="flex items-end gap-2 pb-2">
           <textarea
             value={text}
@@ -177,7 +287,11 @@ export function ChatScreen({ tier }: { tier: Tier }) {
             }}
             rows={1}
             placeholder={
-              activeTab === "group" ? t("placeholderGroup") : t("placeholderConcierge")
+              activeTab !== "group"
+                ? t("placeholderConcierge")
+                : postingAnonymously
+                  ? t("placeholderAnonymous")
+                  : t("placeholderGroup")
             }
             className="max-h-24 flex-1 resize-none rounded-2xl border border-driftwood/[0.14] bg-sand px-4 py-2.5 text-sm text-driftwood outline-none focus:border-deeptide/40"
           />
@@ -191,6 +305,7 @@ export function ChatScreen({ tier }: { tier: Tier }) {
           </button>
         </div>
       </div>
+      {layer}
     </AppShell>
   );
 }
@@ -198,29 +313,56 @@ export function ChatScreen({ tier }: { tier: Tier }) {
 function ChatMessageList({
   roomId,
   uid,
+  myAnonIds,
+  onBurst,
   emptyLabel,
   staffLabel,
+  anonymousName,
+  youAnonymouslyLabel,
+  extraBottom,
 }: {
   roomId: string;
   uid: string | null;
+  myAnonIds: Set<string>;
+  onBurst: FireBurst;
   emptyLabel: string;
   staffLabel: string;
+  anonymousName: string;
+  youAnonymouslyLabel: string;
+  extraBottom: number;
 }) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const listRef = useRef<HTMLDivElement | null>(null);
+  // Ids already on screen. `null` until the first snapshot: the history a
+  // guest opens the room to never fires a burst, only messages that arrive
+  // while they're watching.
+  const seen = useRef<Set<string> | null>(null);
 
   useEffect(() => {
     const { db } = getFirebase();
-    const unsubscribe = onSnapshot(chatMessagesQuery(db, roomId), (snap) => {
-      setMessages(
-        snap.docs.map((docSnap) => ({
+    return onSnapshot(
+      chatMessagesQuery(db, roomId),
+      (snap) => {
+        const next = snap.docs.map((docSnap) => ({
           id: docSnap.id,
           ...(docSnap.data() as Omit<ChatMessage, "id">),
-        }))
-      );
-    });
-    return unsubscribe;
-  }, [roomId]);
+        }));
+        if (seen.current === null) {
+          seen.current = new Set(next.map((m) => m.id));
+        } else {
+          const arrived = next.filter((m) => !seen.current!.has(m.id));
+          for (const m of arrived) seen.current.add(m.id);
+          const effect = arrived
+            .map((m) => firstEffect(m.text))
+            .findLast((e) => e !== null);
+          if (effect) onBurst(effect);
+        }
+        setMessages(next);
+      },
+      // Refused once the guest signs out; the screen swaps to its sign-in card.
+      () => setMessages([])
+    );
+  }, [roomId, onBurst]);
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
@@ -230,13 +372,15 @@ function ChatMessageList({
     <div
       ref={listRef}
       className="flex-1 space-y-3 overflow-y-auto px-6 pt-1"
-      style={{ paddingBottom: BOTTOM_TAB_BAR_HEIGHT + 24 }}
+      style={{ paddingBottom: BOTTOM_TAB_BAR_HEIGHT + 24 + extraBottom }}
     >
       {messages.length === 0 ? (
         <p className="pt-8 text-center text-sm text-driftwood-faint">{emptyLabel}</p>
       ) : null}
       {messages.map((message) => {
-        const mine = message.ownerUid === uid && message.authorRole === "guest";
+        const mine = message.anonymous
+          ? myAnonIds.has(message.id)
+          : message.ownerUid === uid && message.authorRole === "guest";
         return (
           <div
             key={message.id}
@@ -248,20 +392,72 @@ function ChatMessageList({
                   ? "bg-deeptide text-sand"
                   : message.authorRole === "staff"
                     ? "bg-coral/[0.16] text-driftwood"
-                    : "bg-driftwood/[0.08] text-driftwood"
+                    : message.anonymous
+                      ? "border border-dashed border-driftwood/25 bg-driftwood/[0.04] text-driftwood"
+                      : "bg-driftwood/[0.08] text-driftwood"
               }`}
             >
-              {!mine ? (
+              {mine && message.anonymous ? (
+                <p className="mb-0.5 text-[11px] font-medium tracking-wide text-sand/70">
+                  {youAnonymouslyLabel}
+                </p>
+              ) : !mine ? (
                 <p className="mb-0.5 text-[11px] font-medium tracking-wide text-driftwood-faint">
-                  {message.name}
+                  {message.anonymous ? anonymousName : message.name}
                   {message.authorRole === "staff" ? ` · ${staffLabel}` : ""}
                 </p>
               ) : null}
-              <p className="whitespace-pre-wrap">{message.text}</p>
+              <MessageText text={message.text} onDark={mine} onBurst={onBurst} />
             </div>
           </div>
         );
       })}
     </div>
+  );
+}
+
+function MessageText({
+  text,
+  onDark,
+  onBurst,
+}: {
+  text: string;
+  onDark: boolean;
+  onBurst: FireBurst;
+}) {
+  const replay = useCallback(
+    (effect: Parameters<FireBurst>[0], target: HTMLElement) => {
+      const rect = target.getBoundingClientRect();
+      onBurst(effect, { x: rect.left + rect.width / 2, y: rect.top });
+    },
+    [onBurst]
+  );
+
+  return (
+    <p className="whitespace-pre-wrap">
+      {segmentMessage(text).map((segment, i) =>
+        segment.effect ? (
+          <span
+            key={i}
+            role="button"
+            tabIndex={0}
+            className="chat-kw cursor-pointer"
+            data-effect={segment.effect}
+            data-on-dark={onDark ? "" : undefined}
+            onClick={(event) => replay(segment.effect!, event.currentTarget)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                replay(segment.effect!, event.currentTarget);
+              }
+            }}
+          >
+            {segment.text}
+          </span>
+        ) : (
+          <span key={i}>{segment.text}</span>
+        )
+      )}
+    </p>
   );
 }

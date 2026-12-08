@@ -106,6 +106,13 @@ export function songQueueOffEventIds(
   return overlay?.songQueueOffEventIds ?? [];
 }
 
+/** Whether guests may post anonymously in the group chat. On unless switched off. */
+export function chatAnonymousAllowed(
+  overlay: WeddingOverlay | null | undefined
+): boolean {
+  return overlay?.chatAnonymousOff !== true;
+}
+
 function mergeEvents(
   events: WeddingEvent[],
   overlay: WeddingOverlay

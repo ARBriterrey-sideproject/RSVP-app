@@ -300,6 +300,12 @@ export interface WeddingOverlay {
    * and un-hiding it restores the event exactly as it was.
    */
   hiddenEventIds?: string[];
+  /**
+   * Coordinators have switched anonymous posting off in the group chat.
+   * Absent or `false` means guests may post as "Anonymous". Enforced in
+   * sendChatMessage; the chat screen just hides the switch.
+   */
+  chatAnonymousOff?: boolean;
   /** ISO 8601. Written server-side; shown in the dashboard as "last edited". */
   updatedAt?: string;
   /** The staff uid that last wrote this. Audit only, never rendered to guests. */

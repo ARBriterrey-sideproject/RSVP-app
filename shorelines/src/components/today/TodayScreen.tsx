@@ -20,6 +20,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
+import { onAuthStateChanged } from "firebase/auth";
 import { onSnapshot } from "firebase/firestore";
 import { getFirebase } from "@/lib/firebase/client";
 import { useGuestRsvp } from "@/components/today/useGuestRsvp";
@@ -49,6 +50,7 @@ import {
 } from "@/content/wedding";
 import { eventCopy, scheduleCopy, type Lookup } from "@/i18n/weddingCopy";
 import { BOTTOM_TAB_BAR_HEIGHT } from "@/components/nav/BottomTabBar";
+import { GuestSignOut } from "@/components/auth/GuestSignOut";
 import { AppShell } from "@/components/layout/AppShell";
 import { Palm } from "@/components/motifs";
 import { ScallopEdge } from "@/components/rsvp/ui";
@@ -148,9 +150,11 @@ function PollMiniRow({ poll }: { poll: Poll }) {
   const [votes, setVotes] = useState<PollVote[]>([]);
   useEffect(() => {
     const { db } = getFirebase();
-    return onSnapshot(pollVotesQuery(db, poll.id), (snap) => {
-      setVotes(snap.docs.map((d) => pollVoteFromDoc(d)));
-    });
+    return onSnapshot(
+      pollVotesQuery(db, poll.id),
+      (snap) => setVotes(snap.docs.map((d) => pollVoteFromDoc(d))),
+      () => setVotes([])
+    );
   }, [poll.id]);
 
   const total = votes.length;
@@ -373,15 +377,30 @@ export function TodayScreen({
       now.getTime() >= Date.parse(nextEvent.startsAt) - SONG_REQUEST_CUTOFF_MS
   );
 
+  // Polls are readable only when signed in, so the listener follows the
+  // session: none while signed out (it would only be refused), a fresh one
+  // after sign-in, and torn down the moment the guest signs out.
+  const [pollsUid, setPollsUid] = useState<string | null>(null);
+  useEffect(() => {
+    const { auth } = getFirebase();
+    return onAuthStateChanged(auth, (user) => setPollsUid(user?.uid ?? null));
+  }, []);
+
   const [openPolls, setOpenPolls] = useState<Poll[]>([]);
   useEffect(() => {
+    if (!pollsUid) return;
     const { db } = getFirebase();
-    return onSnapshot(pollsQuery(db), (snap) => {
-      setOpenPolls(
-        snap.docs.map((d) => pollFromDoc(d)).filter((poll) => poll.status === "open")
-      );
-    });
-  }, []);
+    return onSnapshot(
+      pollsQuery(db),
+      (snap) => {
+        setOpenPolls(
+          snap.docs.map((d) => pollFromDoc(d)).filter((poll) => poll.status === "open")
+        );
+      },
+      () => setOpenPolls([])
+    );
+  }, [pollsUid]);
+  const shownPolls = pollsUid ? openPolls : [];
 
   const weddingEvent = config.events.find((e) => e.id === "wedding");
   const daysToWedding = weddingEvent
@@ -595,7 +614,7 @@ export function TodayScreen({
           </section>
         )}
 
-        {openPolls.length > 0 && (
+        {shownPolls.length > 0 && (
           <section className="px-6 pt-5.5">
             <Link
               href={`/polls?tier=${tierCode(effectiveTier)}`}
@@ -605,7 +624,7 @@ export function TodayScreen({
                 {t("polls.title")}
               </p>
               <div className="mt-2.5 flex flex-col gap-3">
-                {openPolls.slice(0, 2).map((poll) => (
+                {shownPolls.slice(0, 2).map((poll) => (
                   <PollMiniRow key={poll.id} poll={poll} />
                 ))}
               </div>
@@ -641,6 +660,7 @@ export function TodayScreen({
               ? t("signOff.before", { days: daysToWedding })
               : t("signOff.after")}
           </p>
+          <GuestSignOut className="mt-5" />
         </div>
       </div>
     </AppShell>

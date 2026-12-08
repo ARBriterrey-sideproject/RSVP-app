@@ -436,6 +436,42 @@ describe("chats/{roomId}/messages — the group room and the concierge threads",
   });
 });
 
+describe("chatAnonAuthors/{messageId} — who sent each anonymous post", () => {
+  beforeEach(async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "chatAnonAuthors", "m1"), {
+        roomId: "group",
+        ownerUid: "guest-1",
+        name: "Asha",
+      });
+    });
+  });
+
+  it("is readable by coordinators and up, and by no guest — not even the author", async () => {
+    const coordinatorDb = testEnv
+      .authenticatedContext("coordinator-1", { role: "coordinator" })
+      .firestore();
+    await assertSucceeds(getDoc(doc(coordinatorDb, "chatAnonAuthors", "m1")));
+    await assertSucceeds(getDocs(collection(coordinatorDb, "chatAnonAuthors")));
+
+    const djDb = testEnv.authenticatedContext("dj-1", { role: "dj" }).firestore();
+    await assertFails(getDoc(doc(djDb, "chatAnonAuthors", "m1")));
+
+    const authorDb = testEnv.authenticatedContext("guest-1").firestore();
+    await assertFails(getDoc(doc(authorDb, "chatAnonAuthors", "m1")));
+    await assertFails(getDocs(collection(authorDb, "chatAnonAuthors")));
+  });
+
+  it("never accepts a client write", async () => {
+    const adminDb = testEnv
+      .authenticatedContext("admin-1", { role: "admin" })
+      .firestore();
+    await assertFails(
+      setDoc(doc(adminDb, "chatAnonAuthors", "m2"), { ownerUid: "x" })
+    );
+  });
+});
+
 describe("aggregates/{docId}", () => {
   it("is readable by staff, not by a guest, and never client-writable", async () => {
     await seed(async (db) => {

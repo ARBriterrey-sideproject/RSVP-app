@@ -65,9 +65,11 @@ function PollCard({ poll, uid }: { poll: Poll; uid: string | null }) {
 
   useEffect(() => {
     const { db } = getFirebase();
-    return onSnapshot(pollVotesQuery(db, poll.id), (snap) => {
-      setVotes(snap.docs.map((d) => pollVoteFromDoc(d)));
-    });
+    return onSnapshot(
+      pollVotesQuery(db, poll.id),
+      (snap) => setVotes(snap.docs.map((d) => pollVoteFromDoc(d))),
+      () => setVotes([])
+    );
   }, [poll.id]);
 
   const total = votes.length;
@@ -154,9 +156,11 @@ export function PollsScreen({ tier }: { tier: Tier }) {
 
   useEffect(() => {
     const { db } = getFirebase();
-    return onSnapshot(pollsQuery(db), (snap) => {
-      setPolls(snap.docs.map((d) => pollFromDoc(d)));
-    });
+    return onSnapshot(
+      pollsQuery(db),
+      (snap) => setPolls(snap.docs.map((d) => pollFromDoc(d))),
+      () => setPolls([])
+    );
   }, []);
 
   const openPolls = useMemo(() => polls.filter((p) => p.status === "open"), [polls]);

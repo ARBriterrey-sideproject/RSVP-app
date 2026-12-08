@@ -2,14 +2,19 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { onSnapshot } from "firebase/firestore";
+import type { WeddingOverlay } from "@/content/schema";
+import { chatAnonymousAllowed } from "@/content/overlay";
 import { getFirebase } from "@/lib/firebase/client";
 import {
   allChatMessagesQuery,
+  anonAuthorsQuery,
   moderateChatMessage,
   roomIdOf,
   sendChatMessage,
+  type AnonAuthor,
   type ChatMessage,
 } from "@/lib/firebase/chat";
+import { updateWeddingLive } from "@/lib/firebase/liveConfig";
 import { useStaffAuth } from "./StaffAuthProvider";
 import { PanelNote } from "./panelKit";
 
@@ -19,14 +24,31 @@ import { PanelNote } from "./panelKit";
  * guest's concierge thread at once, since a message doc doesn't carry its own
  * roomId — `roomIdOf` recovers it from the snapshot's ref path. Fine at this
  * app's guest-list scale; don't reach for per-room listeners here.
+ *
+ * Anonymous group posts show here as "Anonymous" with the real sender beside
+ * them, read from `chatAnonAuthors` (staff-only). The switch at the top of the
+ * group room turns anonymous posting off for guests altogether.
  */
 
 type StaffMessage = ChatMessage & { roomId: string };
 
 type Tab = "group" | "concierge";
 
-export function LiveChatPanel() {
+export function LiveChatPanel({ overlay }: { overlay: WeddingOverlay | null }) {
   const { state, allows } = useStaffAuth();
+  const [anonAuthors, setAnonAuthors] = useState<Map<string, AnonAuthor>>(
+    () => new Map()
+  );
+
+  // Same sync-during-render pattern as the song queue switch.
+  const overlayAnon = chatAnonymousAllowed(overlay);
+  const [anonOn, setAnonOn] = useState(overlayAnon);
+  const [syncedAnon, setSyncedAnon] = useState(overlayAnon);
+  const [savingAnon, setSavingAnon] = useState(false);
+  if (overlayAnon !== syncedAnon) {
+    setSyncedAnon(overlayAnon);
+    setAnonOn(overlayAnon);
+  }
   const [messages, setMessages] = useState<StaffMessage[] | null>(null);
   const [tab, setTab] = useState<Tab>("group");
   const [openThread, setOpenThread] = useState<string | null>(null);
@@ -43,17 +65,52 @@ export function LiveChatPanel() {
 
   useEffect(() => {
     const { db } = getFirebase();
-    const unsubscribe = onSnapshot(allChatMessagesQuery(db), (snap) => {
-      setMessages(
-        snap.docs.map((docSnap) => ({
-          id: docSnap.id,
-          roomId: roomIdOf(docSnap),
-          ...(docSnap.data() as Omit<ChatMessage, "id">),
-        }))
-      );
-    });
-    return unsubscribe;
+    return onSnapshot(
+      allChatMessagesQuery(db),
+      (snap) => {
+        setMessages(
+          snap.docs.map((docSnap) => ({
+            id: docSnap.id,
+            roomId: roomIdOf(docSnap),
+            ...(docSnap.data() as Omit<ChatMessage, "id">),
+          }))
+        );
+      },
+      () => setMessages([])
+    );
   }, []);
+
+  useEffect(() => {
+    const { db } = getFirebase();
+    return onSnapshot(
+      anonAuthorsQuery(db),
+      (snap) => {
+        setAnonAuthors(
+          new Map(
+            snap.docs.map((docSnap) => [
+              docSnap.id,
+              { messageId: docSnap.id, ...(docSnap.data() as Omit<AnonAuthor, "messageId">) },
+            ])
+          )
+        );
+      },
+      () => setAnonAuthors(new Map())
+    );
+  }, []);
+
+  async function toggleAnonymous() {
+    if (savingAnon) return;
+    setSavingAnon(true);
+    setError(null);
+    try {
+      await updateWeddingLive({ chatAnonymousOff: anonOn });
+      setAnonOn(!anonOn);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "That didn't save.");
+    } finally {
+      setSavingAnon(false);
+    }
+  }
 
   const groupMessages = useMemo(
     () => (messages ?? []).filter((m) => m.roomId === "group").reverse(),
@@ -151,6 +208,30 @@ export function LiveChatPanel() {
 
       {tab === "group" ? (
         <div className="mt-3 flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-3 rounded-card bg-white p-3.5 ring-1 ring-hairline/50">
+            <div>
+              <p className="font-sans text-[13.5px] font-medium leading-snug text-driftwood">
+                {anonOn ? "Anonymous posts on" : "Anonymous posts off"}
+              </p>
+              <p className="mt-0.5 font-sans text-[11.5px] leading-snug text-driftwood-faint">
+                {anonOn
+                  ? "Guests can post as “Anonymous”. You still see who sent each one."
+                  : "Every group message shows the guest's name."}
+              </p>
+            </div>
+            {canModerate ? (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={anonOn}
+                disabled={savingAnon}
+                onClick={() => void toggleAnonymous()}
+                className="shrink-0 rounded-pill px-4 py-2 font-sans text-[13px] font-medium text-driftwood-soft ring-1 ring-hairline/60 hover:text-driftwood disabled:opacity-40"
+              >
+                {savingAnon ? "Saving…" : anonOn ? "Turn off" : "Turn on"}
+              </button>
+            ) : null}
+          </div>
           {groupMessages.length === 0 ? (
             <p className="rounded-card border border-dashed border-hairline-dashed px-3.5 py-4 font-sans text-[13px] text-driftwood-faint">
               No messages yet.
@@ -160,6 +241,7 @@ export function LiveChatPanel() {
             <MessageRow
               key={message.id}
               message={message}
+              realName={anonAuthors.get(message.id)?.name}
               canModerate={canModerate}
               busy={busyId === message.id}
               onModerate={(action) => void moderate(message, action)}
@@ -238,11 +320,14 @@ export function LiveChatPanel() {
 
 function MessageRow({
   message,
+  realName,
   canModerate,
   busy,
   onModerate,
 }: {
   message: StaffMessage;
+  /** For an anonymous post: who really sent it. */
+  realName?: string;
   canModerate: boolean;
   busy: boolean;
   onModerate: (action: "flag" | "unflag" | "delete") => void;
@@ -256,6 +341,11 @@ function MessageRow({
       <div className="flex items-baseline justify-between gap-2">
         <p className="font-sans text-[12.5px] font-medium text-driftwood">
           {message.name}
+          {message.anonymous ? (
+            <span className="ml-1.5 font-sans text-[11.5px] font-normal text-driftwood-soft">
+              · really {realName ?? "unknown"}
+            </span>
+          ) : null}
           {message.authorRole === "staff" ? (
             <span className="ml-1.5 font-sans text-[10px] uppercase tracking-[0.1em] text-driftwood-faint">
               staff

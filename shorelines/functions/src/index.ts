@@ -1608,10 +1608,12 @@ export const sendChatMessage = onCall(
     const rank = rankOf(request.auth?.token.role);
     const isStaffCaller = rank >= RANK.coordinator;
 
-    const { roomId, text, name } = (request.data ?? {}) as {
+    const { roomId, text, name, anonymous, messageId } = (request.data ?? {}) as {
       roomId?: unknown;
       text?: unknown;
       name?: unknown;
+      anonymous?: unknown;
+      messageId?: unknown;
     };
     assert(
       typeof roomId === "string" && isValidRoomId(roomId),
@@ -1625,6 +1627,45 @@ export const sendChatMessage = onCall(
         roomId === "group" || roomId === `dm_${uid}`,
         "You may only message the group room or your own concierge thread."
       );
+    }
+
+    // `null` counts as absent: the callable SDK sends an `undefined` field as null.
+    assert(
+      anonymous == null || typeof anonymous === "boolean",
+      "anonymous must be true or false"
+    );
+    const isAnonymous = anonymous === true;
+    // The client may pick the message id (a Firestore auto-id it generated) so
+    // it knows which post is its own before the snapshot arrives — needed for
+    // anonymous posts, which carry no uid to recognise them by. `create`
+    // below refuses an id that is already taken, so it can't overwrite.
+    assert(
+      messageId == null ||
+        (typeof messageId === "string" && /^[A-Za-z0-9]{20}$/.test(messageId)),
+      "messageId is not recognised"
+    );
+    if (isAnonymous) {
+      // Staff speak for the wedding and must stay identifiable, and a
+      // concierge thread is already private to the guest and the coordinators,
+      // so there is nobody to be anonymous from.
+      assert(!isStaffCaller, "Staff can't post anonymously.");
+      assert(roomId === "group", "Anonymous posts are for the group room only.");
+      // Anonymous to other guests, never to staff: a guest who only holds a
+      // throwaway anonymous session has no phone or Google account behind it,
+      // so staff would have nobody to find. They can still post by name.
+      if (request.auth?.token.firebase?.sign_in_provider === "anonymous") {
+        throw new HttpsError(
+          "failed-precondition",
+          "Sign in with your phone or Google to post anonymously."
+        );
+      }
+      const live = await db.collection("config").doc("live").get();
+      if (live.get("chatAnonymousOff") === true) {
+        throw new HttpsError(
+          "failed-precondition",
+          "Anonymous posting is switched off right now."
+        );
+      }
     }
 
     const cleanText = cleanString(text, MAX_CHAT_LEN, "text");
@@ -1647,22 +1688,64 @@ export const sendChatMessage = onCall(
       await cooldownRef.set({ lastSentAt: FieldValue.serverTimestamp() });
     }
 
-    const ref = await db
-      .collection("chats")
-      .doc(roomId)
-      .collection("messages")
-      .add({
-        ownerUid: uid,
-        authorRole: isStaffCaller ? "staff" : "guest",
-        name: displayName,
-        text: cleanText,
-        createdAt: FieldValue.serverTimestamp(),
-        flagged: false,
-      });
+    const messages = db.collection("chats").doc(roomId).collection("messages");
+    const ref = typeof messageId === "string" ? messages.doc(messageId) : messages.doc();
+
+    if (!isAnonymous) {
+      await refuseTakenId(
+        ref.create({
+          ownerUid: uid,
+          authorRole: isStaffCaller ? "staff" : "guest",
+          name: displayName,
+          text: cleanText,
+          createdAt: FieldValue.serverTimestamp(),
+          flagged: false,
+        })
+      );
+      return { ok: true, id: ref.id };
+    }
+
+    /*
+     * Anonymous: the message every guest can read carries no uid and no name —
+     * a uid there would undo the whole thing, because the same guest's named
+     * messages carry it too. Who really sent it goes in chatAnonAuthors, which
+     * the rules let staff read and nobody write, so a coordinator can still
+     * see who is behind a post and moderate it. One batch, so there is never
+     * an anonymous message whose author staff can't find.
+     */
+    const batch = db.batch();
+    batch.create(ref, {
+      ownerUid: null,
+      authorRole: "guest",
+      name: "Anonymous",
+      anonymous: true,
+      text: cleanText,
+      createdAt: FieldValue.serverTimestamp(),
+      flagged: false,
+    });
+    batch.set(db.collection("chatAnonAuthors").doc(ref.id), {
+      roomId,
+      ownerUid: uid,
+      name: displayName,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    await refuseTakenId(batch.commit());
 
     return { ok: true, id: ref.id };
   }
 );
+
+/** A client-picked message id that's already in use is a clean 409, not a 500. */
+async function refuseTakenId(write: Promise<unknown>): Promise<void> {
+  try {
+    await write;
+  } catch (error) {
+    if ((error as { code?: unknown }).code === 6) {
+      throw new HttpsError("already-exists", "That message id is already taken.");
+    }
+    throw error;
+  }
+}
 
 /**
  * Flag, unflag or delete a chat message. Coordinator and up — the same rank
@@ -1703,7 +1786,11 @@ export const moderateChatMessage = onCall(
     assert(snap.exists, "That message doesn't exist.");
 
     if (action === "delete") {
-      await ref.delete();
+      // An anonymous post's author record goes with it; a no-op otherwise.
+      const batch = db.batch();
+      batch.delete(ref);
+      batch.delete(db.collection("chatAnonAuthors").doc(messageId));
+      await batch.commit();
     } else {
       await ref.update({ flagged: action === "flag" });
     }
@@ -2334,6 +2421,7 @@ export const updateWeddingLive = onCall(
       songRequestsOverride,
       songQueueOffEventIds,
       hiddenEventIds,
+      chatAnonymousOff,
     } = (request.data ?? {}) as {
       events?: unknown;
       schedule?: unknown;
@@ -2341,6 +2429,7 @@ export const updateWeddingLive = onCall(
       songRequestsOverride?: unknown;
       songQueueOffEventIds?: unknown;
       hiddenEventIds?: unknown;
+      chatAnonymousOff?: unknown;
     };
 
     const touchesTimes = events !== undefined || schedule !== undefined;
@@ -2348,12 +2437,14 @@ export const updateWeddingLive = onCall(
     const touchesSongOverride = songRequestsOverride !== undefined;
     const touchesSongQueueOff = songQueueOffEventIds !== undefined;
     const touchesHidden = hiddenEventIds !== undefined;
+    const touchesChatAnonymous = chatAnonymousOff !== undefined;
     assert(
       touchesTimes ||
         touchesContacts ||
         touchesSongOverride ||
         touchesSongQueueOff ||
-        touchesHidden,
+        touchesHidden ||
+        touchesChatAnonymous,
       "Nothing to update."
     );
 
@@ -2541,6 +2632,17 @@ export const updateWeddingLive = onCall(
     }
 
     /*
+     * Switches anonymous posting in the group chat off (or back on). Absent or
+     * `false` means guests may post as "Anonymous". moderateChat = coordinator,
+     * which assertSignedInStaff above already requires: the people who moderate
+     * the room decide whether it allows anonymous posts.
+     */
+    if (touchesChatAnonymous) {
+      assert(typeof chatAnonymousOff === "boolean", "chatAnonymousOff must be true or false");
+      update.chatAnonymousOff = chatAnonymousOff;
+    }
+
+    /*
      * Which ceremonies guests are not shown — for an event the couple aren't
      * sure will happen. Replaced whole on every save, like the contacts, so
      * there is no merge-mask question to get wrong: `[]` un-hides everything.
@@ -2629,6 +2731,7 @@ export const getWeddingLive = onRequest(
         songRequestsOverride: data.songRequestsOverride,
         songQueueOffEventIds: data.songQueueOffEventIds,
         hiddenEventIds: data.hiddenEventIds,
+        chatAnonymousOff: data.chatAnonymousOff,
         updatedAt: data.updatedAt,
         updatedBy: data.updatedBy,
       });

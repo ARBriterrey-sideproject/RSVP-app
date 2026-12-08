@@ -163,7 +163,7 @@ export function StepDone({
       <button
         type="button"
         onClick={onEdit}
-        className="mt-[22px] font-sans text-xs font-medium uppercase tracking-[0.14em] text-coral-ink"
+        className="mx-auto mt-[22px] block font-sans text-xs font-medium uppercase tracking-[0.14em] text-coral-ink"
       >
         {t("changeReply")}
       </button>
@@ -198,7 +198,7 @@ export function StepDone({
           <button
             type="button"
             onClick={() => setConfirmingWithdraw(true)}
-            className="mt-3.5 font-sans text-xs font-medium uppercase tracking-[0.14em] text-driftwood-faint"
+            className="mx-auto mt-3.5 block font-sans text-xs font-medium uppercase tracking-[0.14em] text-driftwood-faint"
           >
             {t("withdraw")}
           </button>

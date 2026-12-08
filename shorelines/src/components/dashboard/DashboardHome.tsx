@@ -109,7 +109,7 @@ const PANELS = [
     title: "Live chat",
     description: "The group room, plus every guest's private thread with you.",
     group: "Live & engagement",
-    render: () => <LiveChatPanel />,
+    render: ({ overlay }) => <LiveChatPanel overlay={overlay} />,
   },
   {
     capability: "managePolls",
