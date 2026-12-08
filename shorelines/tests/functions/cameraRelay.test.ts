@@ -246,6 +246,19 @@ describe("relay — /ingest", { timeout: 60_000 }, () => {
     expect(dl!.suggested).toBe("best");
   });
 
+  it("keeps a burst together when its frames arrive out of order", async () => {
+    // A relay retry or restart can deliver frames last-first; each one must
+    // still find its neighbours (seen splitting bursts in a dry run).
+    const photographer = slug();
+    const shas = [randomSha1(), randomSha1(), randomSha1()];
+    await ingest({ sha1: shas[2], photographer, taken_at: "2026-12-30T19:45:02", sharpness: 100 });
+    await ingest({ sha1: shas[1], photographer, taken_at: "2026-12-30T19:45:01", sharpness: 500 });
+    await ingest({ sha1: shas[0], photographer, taken_at: "2026-12-30T19:45:00", sharpness: 300 });
+    const docs = await Promise.all(shas.map(shot));
+    expect(new Set(docs.map((d) => d!.groupId)).size).toBe(1);
+    expect(docs.map((d) => d!.suggested)).toEqual(["similar", "best", "reject"]);
+  });
+
   it("starts a new group for a different scene inside the gap", async () => {
     const photographer = slug();
     const a = randomSha1();

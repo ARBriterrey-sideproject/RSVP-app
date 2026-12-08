@@ -39,7 +39,7 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import { logger } from "firebase-functions/v2";
 import type { Response } from "express";
 import sharp from "sharp";
-import { cameraTimeToDate, isPhash, joinsBurst, suggestForGroup } from "./culling";
+import { MAX_BURST_FRAMES, cameraTimeToDate, isPhash, joinsBurst, suggestForGroup } from "./culling";
 import {
   ENFORCE_APP_CHECK,
   RANK,
@@ -234,36 +234,54 @@ async function ingest(req: Request, res: Response): Promise<void> {
     const existing = await tx.get(ref);
     if (existing.exists) return { duplicate: true as const, status: existing.get("status") };
 
-    let prev: QueryDocumentSnapshot | null = null;
-    if (takenAt) {
-      const before = await tx.get(
+    // The neighbouring frames by camera time: the one just before, and the one
+    // just after. The relay ingests a photographer's files in order, but a
+    // retry or a restart can still deliver a burst's frames out of order, and
+    // checking only the predecessor split such a burst into one group per
+    // frame (seen in a dry run with two relay threads).
+    const frameOf = (doc: QueryDocumentSnapshot) => {
+      const t = doc.get("takenAt");
+      return {
+        takenAtMs: t instanceof Timestamp ? t.toMillis() : null,
+        phash: String(doc.get("phash") ?? ""),
+      };
+    };
+    const me = { takenAtMs: takenAt ? takenAt.getTime() : null, phash };
+    const neighbour = async (direction: "before" | "after") => {
+      if (!takenAt) return null;
+      const snap = await tx.get(
         db
           .collection(SHOTS)
           .where("photographer", "==", photographer)
-          .where("takenAt", "<=", Timestamp.fromDate(takenAt))
-          .orderBy("takenAt", "desc")
+          .where("takenAt", direction === "before" ? "<=" : ">=", Timestamp.fromDate(takenAt))
+          .orderBy("takenAt", direction === "before" ? "desc" : "asc")
           .limit(1)
       );
-      prev = before.docs[0] ?? null;
-    }
-    const prevGroup = typeof prev?.get("groupId") === "string" ? (prev.get("groupId") as string) : null;
-    const groupDocs = prevGroup
-      ? (await tx.get(db.collection(SHOTS).where("groupId", "==", prevGroup))).docs
-      : [];
+      const doc = snap.docs[0];
+      const group = doc?.get("groupId");
+      return doc && typeof group === "string" ? { doc, group } : null;
+    };
+    const prev = await neighbour("before");
+    const next = await neighbour("after");
+    const candidates = [
+      prev && joinsBurst(frameOf(prev.doc), me) ? prev.group : null,
+      next && joinsBurst(me, frameOf(next.doc)) ? next.group : null,
+    ].filter((group): group is string => group !== null);
 
-    const prevTaken = prev?.get("takenAt");
-    const joins =
-      prevGroup !== null &&
-      joinsBurst(
-        {
-          takenAtMs: prevTaken instanceof Timestamp ? prevTaken.toMillis() : null,
-          phash: String(prev?.get("phash") ?? ""),
-        },
-        { takenAtMs: takenAt ? takenAt.getTime() : null, phash },
-        groupDocs.length
-      );
-    // Deterministic: a burst is named after its photographer and first frame.
-    const groupId = joins && prevGroup ? prevGroup : `${photographer}-${sha1.slice(0, 12)}`;
+    let joinedGroup: string | null = null;
+    let groupDocs: QueryDocumentSnapshot[] = [];
+    for (const group of candidates) {
+      const docs = (await tx.get(db.collection(SHOTS).where("groupId", "==", group))).docs;
+      if (docs.length < MAX_BURST_FRAMES) {
+        joinedGroup = group;
+        groupDocs = docs;
+        break;
+      }
+    }
+    const joins = joinedGroup !== null;
+    // Deterministic: a burst is named after its photographer and the first
+    // frame that started it.
+    const groupId = joinedGroup ?? `${photographer}-${sha1.slice(0, 12)}`;
 
     const members = [
       ...(joins ? groupDocs : []).map((doc) => ({
