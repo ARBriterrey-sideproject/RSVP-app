@@ -108,7 +108,9 @@ describe("processGalleryPhoto", { timeout: 60_000 }, () => {
     expect(doc.capturedAt.toDate().toISOString()).toBe("2026-12-29T14:12:10.000Z");
     expect(doc.capturedAtOffset).toBe("exif");
     expect(doc.camera).toEqual({ make: "Apple", model: "iPhone 15 Pro" });
-    expect(doc.visible).toBe(true);
+    // Approval-first: nobody else sees it until staff approve it.
+    expect(doc.visible).toBe(false);
+    expect(doc.eventOverride).toBeNull();
     expect(doc.slideshow).toBe(false);
     expect(doc.duplicateOf).toBeNull();
     expect(Math.max(doc.width, doc.height)).toBe(2048);
@@ -232,7 +234,11 @@ describe("moderateGalleryPhoto", { timeout: 60_000 }, () => {
     const refused = await callFunction("moderateGalleryPhoto", { photoId: id, action: "star" }, couple());
     expect(refused.error?.status).toBe("INVALID_ARGUMENT");
 
-    await callFunction("moderateGalleryPhoto", { photoId: id, action: "show" }, couple());
+    await callFunction(
+      "moderateGalleryPhoto",
+      { photoId: id, action: "approve", eventId: "sangeet" },
+      couple()
+    );
     const starred = await callFunction("moderateGalleryPhoto", { photoId: id, action: "star" }, couple());
     expect(starred.status).toBe(200);
     expect((await adminDb().collection("galleryPhotos").doc(id).get()).get("slideshow")).toBe(true);
@@ -240,6 +246,68 @@ describe("moderateGalleryPhoto", { timeout: 60_000 }, () => {
     // Hiding also takes it off the projector.
     await callFunction("moderateGalleryPhoto", { photoId: id, action: "hide" }, couple());
     expect((await adminDb().collection("galleryPhotos").doc(id).get()).get("slideshow")).toBe(false);
+  });
+
+  it("approves only with an event: the camera time's, or one staff name", async () => {
+    // No capture time: Uncategorized, so approval needs an event named.
+    const { id } = await readyPhoto("#3a3a10");
+    const bare = await callFunction("moderateGalleryPhoto", { photoId: id, action: "approve" }, couple());
+    expect(bare.error?.status).toBe("INVALID_ARGUMENT");
+    expect((await adminDb().collection("galleryPhotos").doc(id).get()).get("visible")).toBe(false);
+
+    const unknown = await callFunction(
+      "moderateGalleryPhoto",
+      { photoId: id, action: "approve", eventId: "afterparty" },
+      couple()
+    );
+    expect(unknown.error?.status).toBe("INVALID_ARGUMENT");
+
+    const named = await callFunction(
+      "moderateGalleryPhoto",
+      { photoId: id, action: "approve", eventId: "wedding" },
+      couple()
+    );
+    expect(named.status).toBe(200);
+    const after = (await adminDb().collection("galleryPhotos").doc(id).get()).data()!;
+    expect(after.visible).toBe(true);
+    expect(after.eventOverride).toBe("wedding");
+
+    // A camera time inside the Sangeet (18:30–21:30 IST on the 29th) is enough
+    // on its own; one between events is not.
+    const during = photoId();
+    const between = photoId();
+    await upload(
+      freshUid("guest"),
+      during,
+      await jpeg({ make: "Apple", taken: "2026:12:29 20:05:00", offset: "+05:30" }, { width: 300, height: 200 }, "#2b5d3a")
+    );
+    await upload(
+      freshUid("guest"),
+      between,
+      await jpeg({ make: "Apple", taken: "2026:12:29 16:30:00", offset: "+05:30" }, { width: 300, height: 200 }, "#5d2b3a")
+    );
+    await settled(during);
+    await settled(between);
+    const byCamera = await callFunction("moderateGalleryPhoto", { photoId: during, action: "approve" }, couple());
+    expect(byCamera.status).toBe(200);
+    const notPlaced = await callFunction("moderateGalleryPhoto", { photoId: between, action: "approve" }, couple());
+    expect(notPlaced.error?.status).toBe("INVALID_ARGUMENT");
+
+    // The couple moving a ceremony moves what the camera time places.
+    await adminDb()
+      .collection("config")
+      .doc("live")
+      .set({
+        events: {
+          mehendi: { startsAt: "2026-12-29T15:45:00+05:30", endsAt: "2026-12-29T17:00:00+05:30" },
+        },
+      });
+    try {
+      const nowPlaced = await callFunction("moderateGalleryPhoto", { photoId: between, action: "approve" }, couple());
+      expect(nowPlaced.status).toBe(200);
+    } finally {
+      await adminDb().collection("config").doc("live").delete();
+    }
   });
 
   it("deletes the doc, the original and both copies", async () => {

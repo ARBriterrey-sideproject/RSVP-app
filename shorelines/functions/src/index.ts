@@ -9,6 +9,7 @@ import { logger } from "firebase-functions/v2";
 import { parse as parseExif } from "exifr";
 import sharp from "sharp";
 import { CAPTURE_TAGS, captureFromExif } from "./galleryExif";
+import { eventAt, liveWindows } from "./gallerySort";
 
 initializeApp();
 const db = getFirestore();
@@ -1402,9 +1403,9 @@ export const decideStaffAccess = onCall(
 
 /**
  * Grants or revokes one specific coordinator's photo-view access. Admin-only,
- * same as `setAlbumVisibility` — this shapes who gets access rather than just
- * using it. Couple and admin identities never need an entry here since they
- * pass the rank check in `listEventPhotos` regardless; writing or deleting a
+ * because this shapes who gets access rather than just using it. Couple and
+ * admin identities never need an entry here since they pass the rank checks
+ * in the firestore rules and `getGalleryOriginal` regardless; writing or deleting a
  * grant for one of them would be accepted but is simply never read.
  */
 export const setStaffPhotoAccess = onCall(
@@ -1447,83 +1448,6 @@ export const setStaffPhotoAccess = onCall(
     }
 
     return { ok: true, identity, allowed };
-  }
-);
-
-/**
- * Server-side photo listing so a granted coordinator can browse an event's
- * uploads without direct Storage SDK access — storage.rules' `photos/` read
- * is couple-rank-only, so this callable (Admin SDK, bypasses those rules) is
- * the only way a granted coordinator sees them. Couple/admin call this too,
- * for one consistent code path on the client, even though the rules would
- * also let them read directly.
- */
-export const listEventPhotos = onCall(
-  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
-  async (request) => {
-    const rank = rankOf(request.auth?.token.role);
-    if (rank < RANK.coordinator) {
-      throw new HttpsError(
-        "permission-denied",
-        "You need a staff account to view photos."
-      );
-    }
-    if (rank < RANK.couple) {
-      const identity = rosterIdentity(request.auth);
-      if (!(await hasPhotoAccess(identity))) {
-        throw new HttpsError(
-          "permission-denied",
-          "You don't have access to this event's photos."
-        );
-      }
-    }
-
-    const { eventId } = (request.data ?? {}) as { eventId?: unknown };
-    assert(
-      typeof eventId === "string" &&
-        Object.prototype.hasOwnProperty.call(EVENT_START_TIMES, eventId),
-      "eventId is not a recognised event"
-    );
-
-    const bucket = getStorage().bucket();
-    const [files] = await bucket.getFiles({ prefix: `photos/${eventId}/` });
-
-    // Firebase download-token URLs, not getSignedUrl(): signing needs a
-    // service-account private key or IAM signBlob permission on the
-    // function's own runtime service account, neither of which exists
-    // against the Storage emulator and neither of which Cloud Functions
-    // Gen2 grants by default — getSignedUrl() throws SigningError in both
-    // places. A download token is plain Storage object metadata, served by
-    // the same /v0/b/.../o/... REST endpoint the client SDK's
-    // getDownloadURL() uses, so it needs no signing and works identically
-    // against the emulator and in production.
-    const emulatorHost = process.env.STORAGE_EMULATOR_HOST;
-    const base = emulatorHost
-      ? `${emulatorHost.replace(/\/$/, "")}/v0`
-      : "https://firebasestorage.googleapis.com/v0";
-
-    const photos = await Promise.all(
-      files.map(async (file) => {
-        const [metadata] = await file.getMetadata();
-        let token = metadata.metadata?.firebaseStorageDownloadTokens
-          ?.toString()
-          .split(",")[0];
-        if (!token) {
-          token = randomUUID();
-          await file.setMetadata({
-            metadata: { firebaseStorageDownloadTokens: token },
-          });
-        }
-        const url = `${base}/b/${encodeURIComponent(bucket.name)}/o/${encodeURIComponent(file.name)}?alt=media&token=${token}`;
-        return {
-          fullPath: file.name,
-          name: file.name.split("/").pop() ?? file.name,
-          url,
-        };
-      })
-    );
-
-    return { photos };
   }
 );
 
@@ -1580,7 +1504,6 @@ const MAX_CHAT_LEN = 500;
 const MAX_SONG_LEN = 120;
 const MAX_ARTIST_LEN = 120;
 const SONG_REQUEST_CUTOFF_MS = 60 * 60 * 1000;
-const ALBUM_VISIBILITIES = ["shared", "private"] as const;
 
 function isValidRoomId(roomId: string): boolean {
   return roomId === "group" || /^dm_[A-Za-z0-9]+$/.test(roomId);
@@ -1827,49 +1750,6 @@ export const submitSongRequest = onCall(
     });
 
     return { ok: true, id: ref.id };
-  }
-);
-
-/**
- * Per-event shared/private toggle for uploaded photos. Admin-only
- * (`manageAlbums`) — the couple decides that per role in
- * src/lib/auth/roles.ts, kept in sync here.
- */
-export const setAlbumVisibility = onCall(
-  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
-  async (request) => {
-    if (rankOf(request.auth?.token.role) < RANK.admin) {
-      throw new HttpsError(
-        "permission-denied",
-        "Only an admin can change album visibility."
-      );
-    }
-
-    const { eventId, visibility } = (request.data ?? {}) as {
-      eventId?: unknown;
-      visibility?: unknown;
-    };
-    assert(
-      typeof eventId === "string" &&
-        Object.prototype.hasOwnProperty.call(EVENT_START_TIMES, eventId),
-      "eventId is not a recognised event"
-    );
-    assert(
-      typeof visibility === "string" &&
-        (ALBUM_VISIBILITIES as readonly string[]).includes(visibility),
-      'visibility must be "shared" or "private"'
-    );
-
-    await db
-      .collection("albumSettings")
-      .doc(eventId)
-      .set({
-        visibility,
-        updatedAt: FieldValue.serverTimestamp(),
-        updatedBy: request.auth?.uid ?? null,
-      });
-
-    return { ok: true, eventId, visibility };
   }
 );
 
@@ -2278,11 +2158,13 @@ function assertPlainObject(value: unknown, field: string): void {
  * capture time, makes the display and thumbnail copies and writes
  * `galleryPhotos/{photoId}`. Which event a photo belongs to is never stored —
  * the client derives it from `capturedAt` and the live event times
- * (src/lib/gallery/sections.ts), so a moved ceremony takes its photos with it.
+ * (src/lib/gallery/sections.ts), so a moved ceremony takes its photos with it,
+ * unless staff named one on approval (`eventOverride`).
  *
- * The older per-event path (`photos/{eventId}/…`, `listEventPhotos`,
- * `setAlbumVisibility`, `albumSettings`) is left in place until any objects
- * stored there have been moved across — plan §10.
+ * Approval-first: `visible` starts false and only `moderateGalleryPhoto`'s
+ * "approve" sets it, which refuses a photo with no event. The older per-event
+ * albums (`photos/{eventId}/…`, `listEventPhotos`, `setAlbumVisibility`,
+ * `albumSettings`) were retired with this.
  * ---------------------------------------------------------------------- */
 
 /**
@@ -2330,7 +2212,10 @@ function parseHttpsUrl(value: unknown, field: string): string {
 
 /**
  * Firebase download-token URLs — the same shape `getDownloadURL()` returns.
- * See `listEventPhotos` for why these and not signed URLs. A token URL is
+ * Not `getSignedUrl()`: signing needs a service-account key or IAM signBlob
+ * permission on the runtime service account, which neither the Storage
+ * emulator nor a default Gen2 function has. A token is plain object metadata,
+ * so it works the same in both places. A token URL is
  * served without consulting storage.rules, which is the point: the rules close
  * `gallery-derived/` to every client, and whoever holds the URL can fetch
  * that one copy. Hiding a photo replaces the token, so links already handed
@@ -2567,9 +2452,11 @@ export const processGalleryPhoto = onObjectFinalized(
       camera: capture.camera,
       sha256,
       duplicateOf: twin?.id ?? null,
-      // D1: shown at once (once the couple open the gallery), hidable by staff.
-      // A second copy of the same file stays out of the gallery.
-      visible: derived !== null && !twin,
+      // Approval-first: nothing reaches other guests until staff approve it
+      // (moderateGalleryPhoto "approve"), and approval needs an event, so an
+      // Uncategorized photo is never shown to guests.
+      visible: false,
+      eventOverride: null,
       slideshow: false,
       displayPath: derived?.displayPath ?? null,
       thumbPath: derived?.thumbPath ?? null,
@@ -2582,11 +2469,11 @@ export const processGalleryPhoto = onObjectFinalized(
   }
 );
 
-const GALLERY_ACTIONS = ["hide", "show", "star", "unstar", "delete"] as const;
+const GALLERY_ACTIONS = ["approve", "hide", "star", "unstar", "delete"] as const;
 type GalleryAction = (typeof GALLERY_ACTIONS)[number];
 
 /**
- * Hide, show, star for the slideshow, or delete one photo. Couple rank
+ * Approve, hide, star for the slideshow, or delete one photo. Couple rank
  * (`manageGallery`, decision D4): hiding a bad photo at 10pm can't wait for
  * whoever has the admin laptop. The rules deny every client write to
  * `galleryPhotos`, so this is the only way to change one.
@@ -2603,13 +2490,21 @@ export const moderateGalleryPhoto = onCall(
       );
     }
 
-    const { photoId, action } = (request.data ?? {}) as {
+    const { photoId, action, eventId } = (request.data ?? {}) as {
       photoId?: unknown;
       action?: unknown;
+      eventId?: unknown;
     };
     assert(
       typeof photoId === "string" && GALLERY_PHOTO_ID.test(photoId),
       "photoId is not valid"
+    );
+    assert(
+      eventId === undefined ||
+        eventId === null ||
+        (typeof eventId === "string" &&
+          (EVENT_IDS as readonly string[]).includes(eventId)),
+      "eventId is not a recognised event"
     );
     assert(
       typeof action === "string" &&
@@ -2644,10 +2539,32 @@ export const moderateGalleryPhoto = onCall(
         });
         break;
       }
-      case "show":
-        assert(photo.status === "ready", "Only a processed photo can be shown.");
-        await ref.update({ visible: true, ...audit });
+      case "approve": {
+        // Guests see an approved photo only under an event, never under
+        // Uncategorized. So approval needs one: the event staff name now,
+        // one named earlier, or the one the camera's own time places it in.
+        assert(photo.status === "ready", "Only a processed photo can be approved.");
+        const live = (await db.collection("config").doc("live").get()).data() ?? {};
+        const captured =
+          photo.capturedAt instanceof Timestamp ? photo.capturedAt.toDate() : null;
+        const named =
+          typeof eventId === "string"
+            ? eventId
+            : typeof photo.eventOverride === "string"
+              ? photo.eventOverride
+              : null;
+        const placed = named ?? eventAt(captured, liveWindows(live, EVENT_START_TIMES));
+        assert(
+          placed !== null,
+          "Pick the event this photo is from before approving it."
+        );
+        await ref.update({
+          visible: true,
+          ...(typeof eventId === "string" ? { eventOverride: eventId } : {}),
+          ...audit,
+        });
         break;
+      }
       case "star":
         assert(
           photo.status === "ready" && photo.visible === true,
@@ -2680,8 +2597,7 @@ export const moderateGalleryPhoto = onCall(
 /**
  * A link to one untouched original — full resolution, EXIF and all, which is
  * why it is never stored where guests can read it. Couple and admin by rank; a
- * coordinator only with a live `staffPhotoAccess` grant, same as
- * `listEventPhotos`.
+ * coordinator only with a live `staffPhotoAccess` grant.
  */
 export const getGalleryOriginal = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },

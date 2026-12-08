@@ -31,8 +31,8 @@ import { PanelNote } from "./panelKit";
  * Photo access is a third thing again: a per-individual grant in
  * `staffPhotoAccess/{identity}`, flipped inline on any coordinator row from
  * either list. Couple and admin rows don't show the toggle — they already pass
- * by rank in `listEventPhotos`, so a grant for them would be written and never
- * read.
+ * by rank (the galleryPhotos rule and `getGalleryOriginal`), so a grant for
+ * them would be written and never read.
  */
 
 const ROLE_LABEL: Record<string, string> = {

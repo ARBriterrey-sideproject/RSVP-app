@@ -19,33 +19,6 @@ service firebase.storage {
 
     function isCouple() { return roleRank() >= 2; }
 
-    // Per-event photo albums. The ownerUid segment is what stops guests
-    // overwriting each other's uploads.
-    //
-    // `read`/`list` are couple-rank-only, NOT isStaff(): a coordinator has no
-    // blanket photo access by default — the couple opts individual staff in
-    // via the admin-only setStaffPhotoAccess callable, which grants through
-    // Firestore's staffPhotoAccess/{identity}, not through these rules. A
-    // granted coordinator therefore does NOT get direct Storage SDK access —
-    // there is no way for these rules to check that per-individual grant
-    // without a firestore.get() call we haven't verified against the
-    // Storage+Firestore emulator pairing this repo's dev workflow depends on.
-    // Instead the dashboard's listEventPhotos callable (Admin SDK, checks the
-    // grant server-side) is the read path for a granted coordinator; couple
-    // and admin keep using listAll()/getDownloadURL() directly since this
-    // rule already covers them. Revisit `read` again when a gallery viewer
-    // ships for guests, gated by albumSettings/{eventId}.visibility.
-    match /photos/{eventId}/{ownerUid}/{fileId} {
-      allow read, list: if isCouple();
-
-      allow write: if isSignedIn()
-                   && request.auth.uid == ownerUid
-                   && request.resource.size < 15 * 1024 * 1024
-                   && request.resource.contentType.matches('image/.*');
-
-      allow delete: if isCouple();
-    }
-
     // The single wedding gallery (docs/Single_Gallery_Plan.md). Guests write
     // untouched originals here; processGalleryPhoto reads them and writes the
     // display/thumbnail copies under gallery-derived/, which no client reaches
@@ -57,7 +30,7 @@ service firebase.storage {
     // is processed its bytes can't be swapped for something else under the
     // same doc. Delete goes through moderateGalleryPhoto.
     //
-    // Reads are couple-rank only, like photos/ below; a granted coordinator
+    // Reads are couple-rank only; a granted coordinator
     // gets an original through the getGalleryOriginal callable instead.
     match /gallery/{ownerUid}/{photoId} {
       allow read: if isCouple();

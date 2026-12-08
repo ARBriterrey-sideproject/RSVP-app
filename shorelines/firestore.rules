@@ -200,15 +200,6 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // ---- Photo album visibility (v2) ---------------------------------------
-    // One doc per event, defaulting to "private" when absent. Guests never read
-    // this — there is no in-app gallery yet, upload-only this round — so it's
-    // staff-only end to end. Written only by setAlbumVisibility.
-    match /albumSettings/{eventId} {
-      allow read: if isStaff();
-      allow write: if false;
-    }
-
     // ---- The single wedding gallery (docs/Single_Gallery_Plan.md) ----------
     // One doc per uploaded photo, written only by processGalleryPhoto and
     // moderateGalleryPhoto. It carries token URLs for the display and thumbnail

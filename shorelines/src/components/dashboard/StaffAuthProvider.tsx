@@ -76,8 +76,9 @@ export function StaffAuthProvider({ children }: { children: React.ReactNode }) {
 
     // photoAccess has no token-claim equivalent (unlike role) — it's just a
     // callable response field, so it's read straight from syncRole's return
-    // value rather than re-derived. That's fine: listEventPhotos re-checks
-    // the grant server-side on every call, so this is a UI hint only.
+    // value rather than re-derived. That's fine: the galleryPhotos rule and
+    // getGalleryOriginal re-check the grant on every read, so this is a UI
+    // hint only.
     let photoAccess = false;
     let access: StaffAccessStatus | null = null;
     try {

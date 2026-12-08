@@ -1,17 +1,18 @@
 "use client";
 
 /**
- * The guest gallery: every visible photo from the weekend, in sections.
+ * The guest gallery: every photo staff have approved, in event sections.
  *
- * Sections come from `groupIntoSections` — a photo sits under an event only
- * when its camera-written capture time falls inside that event's window, and
- * everything else is under "More from the weekend". Nothing here is stored per
- * photo, so a ceremony moved from the dashboard takes its photos with it.
+ * Sections come from `groupIntoSections` — a photo sits under the event staff
+ * named when approving it, or else the one its camera-written capture time
+ * falls in. A ceremony moved from the dashboard takes its photos with it.
  *
- * Only the guest's own tier's events become sections. A photo the rule places
- * in an event outside their invite is left out of their view rather than shown
- * under a heading naming a ceremony they weren't asked to — the same reason
- * tier codes in URLs are opaque. Uncategorized photos are shown to everyone.
+ * Only the guest's own tier's events become sections. A photo placed in an
+ * event outside their invite is left out of their view rather than shown under
+ * a heading naming a ceremony they weren't asked to — the same reason tier
+ * codes in URLs are opaque. Uncategorized photos are never shown to guests:
+ * approval requires an event, and anything that still lands nowhere (its event
+ * hidden, or its time moved) stays out rather than in a catch-all.
  */
 
 import { useMemo, useState } from "react";
@@ -19,7 +20,7 @@ import { useTranslations } from "next-intl";
 import type { WeddingEvent } from "@/content/schema";
 import { eventCopy } from "@/i18n/weddingCopy";
 import type { GalleryPhoto } from "@/lib/firebase/gallery";
-import { groupIntoSections, UNCATEGORIZED } from "@/lib/gallery/sections";
+import { groupIntoSections } from "@/lib/gallery/sections";
 import { Lightbox } from "./Lightbox";
 
 export function GalleryView({
@@ -48,7 +49,7 @@ export function GalleryView({
   const sections = useMemo(() => {
     if (!photos) return [];
     const shown = mineOnly ? photos.filter((p) => p.ownerUid === uid) : photos;
-    const allowed = new Set<string>([...events.map((e) => e.id), UNCATEGORIZED]);
+    const allowed = new Set<string>(events.map((e) => e.id));
     return groupIntoSections(shown, allEvents).filter((s) => allowed.has(s.id));
   }, [photos, mineOnly, uid, events, allEvents]);
 
@@ -114,9 +115,8 @@ export function GalleryView({
       ) : (
         sections.map((section) => {
           const event = eventById.get(section.id);
-          const title = event
-            ? eventCopy(tWedding, event).name
-            : t("gallery.uncategorized");
+          if (!event) return null;
+          const title = eventCopy(tWedding, event).name;
           return (
             <section key={section.id} className="mt-7">
               <h2 className="flex items-baseline justify-between font-serif text-xl text-deeptide">

@@ -80,7 +80,7 @@ const CAPABILITIES = {
   /** Poll authoring writes `polls/` directly — the couple's call, like the guest list itself. */
   managePolls: RANK.couple,
   /**
-   * The single wedding gallery: open it to guests, hide/show/star/delete
+   * The single wedding gallery: open it to guests, approve/hide/star/delete
    * photos, set the sharing close date. Couple, not admin (plan decision D4):
    * hiding a bad photo at 10pm can't wait for whoever has the admin laptop.
    * Replaces the admin-only per-event `manageAlbums`.

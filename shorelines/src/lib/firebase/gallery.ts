@@ -8,9 +8,12 @@
  * a display copy and a thumbnail, and writes `galleryPhotos/{photoId}`. Every
  * screen reads those docs; nothing here lists the bucket.
  *
- * Which event a photo belongs to is not in the doc. It is derived from
- * `capturedAt` and the live event times by `groupIntoSections`
- * (src/lib/gallery/sections.ts).
+ * Which event a photo belongs to is derived from `capturedAt` and the live
+ * event times by `groupIntoSections` (src/lib/gallery/sections.ts), unless
+ * staff named one when approving it (`eventOverride`).
+ *
+ * Approval-first: `visible` starts false and only staff flip it, through
+ * `moderateGalleryPhoto("approve")`, which refuses a photo with no event.
  */
 
 import { ref, uploadBytesResumable, type UploadTaskSnapshot } from "firebase/storage";
@@ -42,7 +45,12 @@ export interface GalleryPhoto {
   capturedAt: Date | null;
   capturedAtOffset: "exif" | "assumed-ist" | null;
   camera: { make: string | null; model: string | null } | null;
+  /** Approved by staff. Guests other than the uploader see nothing else. */
   visible: boolean;
+  /** Staff have acted on it (approved, hidden or starred) at least once. */
+  reviewed: boolean;
+  /** The event staff named when approving; wins over the camera time. */
+  eventOverride: string | null;
   slideshow: boolean;
   duplicateOf: string | null;
   thumbUrl: string | null;
@@ -86,6 +94,8 @@ function photoFromDoc(doc: QueryDocumentSnapshot<DocumentData>): GalleryPhoto {
         : null,
     camera,
     visible: d.visible === true,
+    reviewed: d.moderatedAt != null,
+    eventOverride: asString(d.eventOverride),
     slideshow: d.slideshow === true,
     duplicateOf: asString(d.duplicateOf),
     thumbUrl: asString(d.thumbUrl),
@@ -205,18 +215,22 @@ export function subscribeGallery(
   );
 }
 
-export type GalleryAction = "hide" | "show" | "star" | "unstar" | "delete";
+export type GalleryAction = "approve" | "hide" | "star" | "unstar" | "delete";
 
-/** Couple rank, enforced server-side. */
+/**
+ * Couple rank, enforced server-side. `eventId` only means something with
+ * "approve": it names (or re-names) the event the photo is shown under.
+ */
 export async function moderateGalleryPhoto(
   photoId: string,
-  action: GalleryAction
+  action: GalleryAction,
+  eventId?: string
 ): Promise<void> {
   const { functions } = getFirebase();
-  await httpsCallable<{ photoId: string; action: GalleryAction }, unknown>(
-    functions,
-    "moderateGalleryPhoto"
-  )({ photoId, action });
+  await httpsCallable<
+    { photoId: string; action: GalleryAction; eventId?: string },
+    unknown
+  >(functions, "moderateGalleryPhoto")({ photoId, action, ...(eventId ? { eventId } : {}) });
 }
 
 /** A link to the untouched original. Couple, admin or a granted coordinator. */

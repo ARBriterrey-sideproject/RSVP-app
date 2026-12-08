@@ -3,6 +3,7 @@ import { captureFromExif } from "../../functions/src/galleryExif";
 import {
   eventAt,
   groupIntoSections,
+  placeOf,
   UNCATEGORIZED,
   type EventWindow,
 } from "../../src/lib/gallery/sections";
@@ -110,6 +111,38 @@ describe("eventAt", () => {
 
   it("has nothing to say about a photo without a capture time", () => {
     expect(eventAt(null, EVENTS)).toBeNull();
+  });
+});
+
+describe("placeOf", () => {
+  const WITH_WEDDING: EventWindow[] = [
+    ...EVENTS,
+    { id: "wedding", startsAt: "2026-12-30T10:00:00+05:30", endsAt: "2026-12-30T14:00:00+05:30" },
+  ];
+
+  it("lets an event staff picked win over the camera time", () => {
+    expect(
+      placeOf({ capturedAt: at("2026-12-29T19:00:00+05:30"), eventOverride: "wedding" }, WITH_WEDDING)
+    ).toBe("wedding");
+  });
+
+  it("places an undated photo by the picked event alone", () => {
+    expect(placeOf({ capturedAt: null, eventOverride: "sangeet" }, EVENTS)).toBe("sangeet");
+  });
+
+  it("places nothing when the picked event isn't in view, rather than guessing", () => {
+    // e.g. the couple hid it, or it's outside a guest's invite.
+    const withoutWedding = WITH_WEDDING.filter((event) => event.id !== "wedding");
+    expect(
+      placeOf(
+        { capturedAt: at("2026-12-29T19:00:00+05:30"), eventOverride: "wedding" },
+        withoutWedding
+      )
+    ).toBeNull();
+  });
+
+  it("falls back to the camera time when nothing was picked", () => {
+    expect(placeOf({ capturedAt: at("2026-12-29T19:00:00+05:30") }, EVENTS)).toBe("sangeet");
   });
 });
 

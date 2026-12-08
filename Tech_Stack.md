@@ -41,7 +41,7 @@ Revised: no pre-loaded guest database, no per-family personalized tokens. Preppi
 - **Firestore Security Rules** — a guest can only read/write the RSVP document tied to their own authenticated UID (`request.auth.uid == resource.data.ownerUid`), regardless of whether that session is anonymous or came back via a recovery-code custom token. They cannot read or edit anyone else's response. Staff collections require a `role` custom claim, set on real Firebase Auth (email/Google/phone) accounts for the couple/coordinators — see Roles_and_Access.md for the full rank model.
 - **Server-side validation via Cloud Functions** — party-size sanity caps, one poll vote per verified phone per poll, string length/content limits, song-request cutoff enforced against each event's start time (not left to the client). RSVP tier is set once at creation from the link the guest arrived on, and is immutable after that — a client can't rewrite which tier they belong to.
 - **Abuse mitigation, given open access** — Firebase App Check on Firestore/Storage/Functions to block non-app traffic; a soft cap on party size per submission (configurable) to keep any single fake entry from skewing headcounts. There's no OTP throttling to lean on for guests now that identity is Anonymous Auth rather than Phone Auth (see Guest Identity section). Since access isn't gated by an allowlist, the dashboard lets admins/couple delete/flag obviously bogus entries.
-- **Storage rules** — uploads restricted by file type, size, and path (`photos/{eventId}/{ownerUid}/{fileId}`) so guests can't overwrite each other's files.
+- **Storage rules** — uploads restricted by file type, size, and path (`gallery/{ownerUid}/{photoId}`, create-only) so guests can't overwrite each other's files. See docs/Single_Gallery_Plan.md.
 - **Secrets** — weather API key, and any future WhatsApp BSP key, live in Cloud Functions config / Secret Manager, never in client code.
 - **Transport/XSS** — HTTPS by default via Firebase Hosting; CSP headers on the app shell.
 
@@ -77,8 +77,10 @@ memories/{memoryId}
   ownerUid, type (voice | text), content/url, createdAt
   // write-only for guests, read-only for admin
 
-photos/{eventId}/{ownerUid}/{fileId}
-  // visibility flag (shared | private) set per event by admin
+galleryPhotos/{photoId}            // one wedding gallery, docs/Single_Gallery_Plan.md
+  ownerUid, status, capturedAt, camera, visible (staff-approved), eventOverride,
+  slideshow, displayUrl, thumbUrl   // written only by Cloud Functions
+  // originals in Storage at gallery/{ownerUid}/{photoId}; copies in gallery-derived/
 ```
 
 ## Build Priority

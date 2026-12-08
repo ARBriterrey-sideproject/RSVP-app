@@ -44,7 +44,7 @@ The upload time is still stored. The dashboard can show it as a hint ("uploaded 
 | Wedding | 30 Dec, 10:00–14:00 |
 | Reception | 30 Dec, 18:30–21:00 |
 
-A photo sorted under a hidden event is still sorted there. Staff see it in that section; guests see it under "More from the weekend" until the event is un-hidden.
+A photo sorted under a hidden event is still sorted there. Staff see it in that section; guests don't see it at all until the event is un-hidden.
 
 None of the windows come within an hour of each other, so a 30-minute margin can't make two events overlap. The sorter should still refuse to place a photo that matches two events, in case times are moved later.
 
@@ -252,6 +252,7 @@ If there are real ones, a one-off script copies each into `gallery/`. The trigge
 | | Question | My recommendation |
 |---|---|---|
 | **D1** | Do new photos appear to guests immediately, or only after a staff member approves them? And the slideshow? | **Gallery: immediately, with staff able to hide. Slideshow: starred photos only.** Uploads are open to anyone with the link, and a projector in front of family is the wrong place to learn that. |
+| **D1 (revised 9 Dec)** | — | **Approval-first.** Nothing a guest uploads reaches other guests until staff approve it, and approval needs an event, so guests never see Uncategorized. Replaces the row above. |
 | **D2** | When can guests upload? | **From the Engagement (28 Dec, 17:00) to 15 January.** The end date goes in `config/live` so it can be moved without a redeploy. |
 | **D3** | When does the gallery open to guests? | **A switch the couple flip, closed by default.** |
 | **D4** | Who can hide, delete, star and open the gallery? | **Couple rank and above.** Today's `manageAlbums` is admin-only, but hiding a bad photo at 10 pm can't wait for whoever has the laptop. Coordinators with a grant stay view-only. |
@@ -267,12 +268,14 @@ Treat these as estimates and check them against the Firebase pricing page before
 
 ## 13. As built: where the code differs from this plan
 
-- **Guests see only their own tier's events as sections.** Photos placed under an event outside their tier are left out of their view. Uncategorized is shown to everyone. §6 said "then the other visible events"; that would have told a reception-only guest which ceremonies they weren't invited to.
+- **Guests see only their own tier's events as sections.** Photos placed under an event outside their tier are left out of their view. Uncategorized is never shown to guests (see the approval note below). §6 said "then the other visible events"; that would have told a reception-only guest which ceremonies they weren't invited to.
 - **Uploads can't be overwritten.** The Storage rule is create-only (`resource == null`). A failed upload is retried under a fresh photo id rather than over the same path.
 - **Hiding a photo re-creates its copies.** That is how the old link is killed. The Storage emulator appends download tokens on `setMetadata` instead of replacing them, so the old URL kept working. Verified: the old link returns 403 after a hide, and the new one returns 200.
 - **The client's default bucket is now `<project>.appspot.com`** unless `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET` is set. The trigger listens on the default bucket. Before this fix, uploads from the browser landed in a bucket the trigger never saw.
 - **Export file names use India time**, not UTC.
-- **`manageAlbums` (admin) became `manageGallery` (couple).** The old Photo albums panel and `src/lib/firebase/photos.ts` are no longer mounted. They get deleted with the old `photos/` path in step 7.
+- **Approval-first (D1 revised).** Every upload starts with `visible: false`. Staff approve from the Gallery panel, which opens on a "Waiting for approval" filter and can approve every waiting photo that already has an event in one go. `approve` refuses a photo with no event, so an Uncategorized photo needs its event picked by hand (stored as `eventOverride`, which wins over the camera time) or it stays out. The uploader still sees their own photos under "Your photos", marked "Waiting for the couple" or "Not in the gallery".
+- **Step 7 is done: the per-event albums are retired.** `albumSettings`, `setAlbumVisibility`, `listEventPhotos`, `PhotoAlbumsPanel`, `src/lib/firebase/photos.ts` and the `photos/` Storage rule are gone. The live project's `photos/` folder was **not** checked first (§10). Anything stored there is still in the bucket, reachable from the Firebase console, but no longer from the app.
+- **`manageAlbums` (admin) became `manageGallery` (couple).** The Gallery panel replaced the old Photo albums panel.
 
 ---
 

@@ -314,7 +314,11 @@ function MyPhoto({ photo }: { photo: GalleryPhoto }) {
           ? t(`rejected.${photo.rejectedReason ?? "closed"}`)
           : photo.duplicateOf
             ? t("duplicate")
-            : null;
+            : !photo.visible
+              ? photo.reviewed
+                ? t("notShown")
+                : t("awaiting")
+              : null;
 
   return (
     <li className="relative aspect-square overflow-hidden rounded-[6px] bg-shell">

@@ -4,10 +4,12 @@
  * THE SINGLE WEDDING GALLERY, STAFF SIDE — docs/Single_Gallery_Plan.md §7.
  *
  * Replaces the per-event Photo albums panel. One switch opens the gallery to
- * guests; each photo can be hidden, shown, starred for the slideshow, or
- * deleted. Sections are derived exactly as guests see them (capture time inside
- * an event's window, else Uncategorized), except that staff also see events the
- * couple have hidden — the dashboard reads the config with `includeHidden`.
+ * guests. Approval-first: a guest's upload reaches nobody else until staff
+ * approve it, and approval needs an event — the camera time's, or one picked
+ * here — so guests never see an Uncategorized photo. Each photo can then be
+ * hidden, starred for the slideshow, or deleted. Sections are derived exactly
+ * as guests see them, except that staff also see events the couple have
+ * hidden — the dashboard reads the config with `includeHidden`.
  *
  * For an Uncategorized photo the card says which event was on when it was
  * *uploaded*. That is a hint for sorting by hand, never used for placement:
@@ -29,11 +31,19 @@ import {
   type GalleryPhoto,
 } from "@/lib/firebase/gallery";
 import { updateWeddingLive } from "@/lib/firebase/liveConfig";
-import { eventAt, groupIntoSections, UNCATEGORIZED } from "@/lib/gallery/sections";
+import { eventAt, groupIntoSections, placeOf, UNCATEGORIZED } from "@/lib/gallery/sections";
 import { joinInstant, splitInstant } from "@/lib/wedding/instant";
 import { Field, PanelNote, SaveBar } from "./panelKit";
 
-type StateFilter = "all" | "visible" | "hidden" | "slideshow" | "attention";
+type StateFilter = "all" | "review" | "visible" | "hidden" | "slideshow" | "attention";
+
+/** Processed, never acted on by staff: the approval queue. */
+function awaitingReview(photo: GalleryPhoto): boolean {
+  return photo.status === "ready" && !photo.visible && !photo.reviewed;
+}
+
+/** Bulk approval runs this many calls at a time. */
+const APPROVE_CONCURRENCY = 4;
 
 const PAGE = 120;
 /** The wedding is in India; export file names use its clock. */
@@ -51,7 +61,10 @@ export function GalleryPanel({
   const [photos, setPhotos] = useState<GalleryPhoto[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [section, setSection] = useState<string>("all");
-  const [stateFilter, setStateFilter] = useState<StateFilter>("all");
+  const [stateFilter, setStateFilter] = useState<StateFilter>("review");
+  const [bulk, setBulk] = useState<{ done: number; total: number; failed: number } | null>(
+    null
+  );
   const [shown, setShown] = useState(PAGE);
 
   useEffect(
@@ -72,7 +85,7 @@ export function GalleryPanel({
   const sectionOf = useMemo(() => {
     const map = new Map<string, string>();
     for (const photo of photos ?? []) {
-      map.set(photo.id, eventAt(photo.capturedAt, events) ?? UNCATEGORIZED);
+      map.set(photo.id, placeOf(photo, events) ?? UNCATEGORIZED);
     }
     return map;
   }, [photos, events]);
@@ -83,8 +96,9 @@ export function GalleryPanel({
     for (const id of sectionOf.values()) bySection.set(id, (bySection.get(id) ?? 0) + 1);
     return {
       total: all.length,
+      review: all.filter(awaitingReview).length,
       visible: all.filter((p) => p.visible).length,
-      hidden: all.filter((p) => !p.visible && p.status === "ready").length,
+      hidden: all.filter((p) => !p.visible && p.reviewed && p.status === "ready").length,
       slideshow: all.filter((p) => p.slideshow).length,
       attention: all.filter(needsAttention).length,
       timed: all.filter((p) => p.capturedAt).length,
@@ -96,10 +110,12 @@ export function GalleryPanel({
     const list = (photos ?? []).filter((photo) => {
       if (section !== "all" && sectionOf.get(photo.id) !== section) return false;
       switch (stateFilter) {
+        case "review":
+          return awaitingReview(photo);
         case "visible":
           return photo.visible;
         case "hidden":
-          return !photo.visible && photo.status === "ready";
+          return !photo.visible && photo.reviewed && photo.status === "ready";
         case "slideshow":
           return photo.slideshow;
         case "attention":
@@ -110,6 +126,42 @@ export function GalleryPanel({
     });
     return groupIntoSections(list, events).flatMap((s) => s.photos);
   }, [photos, section, stateFilter, sectionOf, events]);
+
+  // What "Approve all" would approve: waiting photos in the current view that
+  // already have an event. Uncategorized ones need an event picked one by one.
+  const approvable = useMemo(
+    () =>
+      filtered.filter(
+        (photo) => awaitingReview(photo) && sectionOf.get(photo.id) !== UNCATEGORIZED
+      ),
+    [filtered, sectionOf]
+  );
+
+  async function approveAll() {
+    const queue = [...approvable];
+    if (
+      !window.confirm(
+        `Approve ${queue.length} photo${queue.length === 1 ? "" : "s"}? Guests will see them as soon as the gallery is open.`
+      )
+    ) {
+      return;
+    }
+    const progress = { done: 0, total: queue.length, failed: 0 };
+    setBulk({ ...progress });
+    const worker = async () => {
+      for (let photo = queue.shift(); photo; photo = queue.shift()) {
+        try {
+          await moderateGalleryPhoto(photo.id, "approve");
+        } catch {
+          progress.failed += 1;
+        }
+        progress.done += 1;
+        setBulk({ ...progress });
+      }
+    };
+    await Promise.all(Array.from({ length: APPROVE_CONCURRENCY }, worker));
+    setBulk(progress.failed ? { ...progress } : null);
+  }
 
   const timeFormat = useMemo(
     () =>
@@ -140,10 +192,12 @@ export function GalleryPanel({
   return (
     <div className="flex flex-col gap-4">
       <PanelNote>
-        One gallery for the whole wedding. A photo is placed under an event only
+        One gallery for the whole wedding. Guests see a photo only after you
+        approve it, and only under an event. A photo is placed automatically
         when the camera recorded when it was taken and that time falls within 30
-        minutes of the event. Everything else is Uncategorized, including
-        WhatsApp copies and screenshots.
+        minutes of an event. Everything else is Uncategorized, including
+        WhatsApp copies and screenshots: pick its event before approving it, or
+        leave it out.
       </PanelNote>
 
       {canManage ? <GallerySettings config={config} overlay={overlay} /> : null}
@@ -169,8 +223,9 @@ export function GalleryPanel({
 
       {photos ? (
         <p className="font-sans text-[12.5px] leading-snug text-driftwood-soft">
-          {counts.total} photos · {counts.visible} shown to guests · {counts.slideshow} in
-          the slideshow · {counts.timed} with a camera time
+          {counts.total} photos · {counts.review} waiting for approval · {counts.visible}{" "}
+          approved · {counts.slideshow} in the slideshow · {counts.timed} with a camera
+          time
           {counts.attention ? ` · ${counts.attention} need a look` : ""}
         </p>
       ) : null}
@@ -188,11 +243,12 @@ export function GalleryPanel({
       />
       <ChipRow
         options={[
-          { id: "all", label: "Any state" },
-          { id: "visible", label: `Shown · ${counts.visible}` },
+          { id: "review", label: `Waiting for approval · ${counts.review}` },
+          { id: "visible", label: `Approved · ${counts.visible}` },
           { id: "hidden", label: `Hidden · ${counts.hidden}` },
           { id: "slideshow", label: `Slideshow · ${counts.slideshow}` },
           { id: "attention", label: `Needs a look · ${counts.attention}` },
+          { id: "all", label: "Any state" },
         ]}
         value={stateFilter}
         onChange={(value) => {
@@ -200,6 +256,31 @@ export function GalleryPanel({
           setShown(PAGE);
         }}
       />
+
+      {canManage && approvable.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            disabled={bulk !== null && bulk.done < bulk.total}
+            onClick={() => void approveAll()}
+            className="rounded-pill bg-deeptide px-4 py-2 font-sans text-[13px] font-medium text-foam disabled:opacity-50"
+          >
+            Approve all {approvable.length} with an event
+          </button>
+          <span className="font-sans text-[12px] text-driftwood-faint">
+            Uncategorized photos are left for you to place one by one.
+          </span>
+        </div>
+      ) : null}
+      {bulk ? (
+        <p
+          className={`font-sans text-[12.5px] ${bulk.failed ? "text-coral-ink" : "text-driftwood-soft"}`}
+        >
+          {bulk.done < bulk.total
+            ? `Approving… ${bulk.done} of ${bulk.total}`
+            : `${bulk.failed} of ${bulk.total} couldn't be approved. Try those one by one.`}
+        </p>
+      ) : null}
 
       {loadError ? (
         <p className="font-sans text-[13px] text-coral-ink">{loadError}</p>
@@ -212,6 +293,7 @@ export function GalleryPanel({
           <ul className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4">
             {filtered.slice(0, shown).map((photo) => {
               const placed = sectionOf.get(photo.id) ?? UNCATEGORIZED;
+              const byCamera = eventAt(photo.capturedAt, events);
               const uploadedDuring =
                 placed === UNCATEGORIZED ? eventAt(photo.uploadedAt, events) : null;
               return (
@@ -219,12 +301,15 @@ export function GalleryPanel({
                   key={photo.id}
                   photo={photo}
                   canManage={canManage}
+                  events={events}
+                  byCamera={byCamera}
                   caption={
-                    photo.capturedAt
-                      ? `Taken ${timeFormat.format(photo.capturedAt)}${
-                          placed !== UNCATEGORIZED ? ` · ${eventName.get(placed)}` : ""
-                        }`
-                      : "No camera time"
+                    (photo.capturedAt
+                      ? `Taken ${timeFormat.format(photo.capturedAt)}`
+                      : "No camera time") +
+                    (placed !== UNCATEGORIZED
+                      ? ` · ${eventName.get(placed)}${photo.eventOverride ? " (picked)" : ""}`
+                      : "")
                   }
                   hint={
                     uploadedDuring
@@ -299,33 +384,42 @@ function statusNote(photo: GalleryPhoto): string | null {
         : "Refused: uploads closed";
   }
   if (photo.duplicateOf) return "Duplicate";
-  if (!photo.visible) return "Hidden";
+  if (!photo.visible) return photo.reviewed ? "Hidden" : "Waiting for approval";
   return null;
 }
 
 function PhotoCard({
   photo,
   canManage,
+  events,
+  byCamera,
   caption,
   hint,
 }: {
   photo: GalleryPhoto;
   canManage: boolean;
+  events: WeddingConfig["events"];
+  /** The event the camera time alone places it in, if any. */
+  byCamera: string | null;
   caption: string;
   hint: string | null;
 }) {
   const [busy, setBusy] = useState<GalleryAction | "original" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // "" means "go by the camera time".
+  const [pick, setPick] = useState<string>(photo.eventOverride ?? "");
   const note = statusNote(photo);
+  const hasEvent = pick !== "" || byCamera !== null;
+  const cameraName = byCamera ? events.find((e) => e.id === byCamera)?.name : null;
 
-  async function run(action: GalleryAction) {
+  async function run(action: GalleryAction, eventId?: string) {
     if (action === "delete" && !window.confirm("Delete this photo for good? This can't be undone.")) {
       return;
     }
     setBusy(action);
     setError(null);
     try {
-      await moderateGalleryPhoto(photo.id, action);
+      await moderateGalleryPhoto(photo.id, action, eventId);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "That didn't work.");
     } finally {
@@ -389,15 +483,63 @@ function PhotoCard({
         ) : null}
         <div className="mt-auto flex flex-wrap gap-x-2.5 gap-y-1 pt-1">
           {canManage && photo.status === "ready" ? (
+            <select
+              aria-label="Event"
+              value={pick}
+              disabled={busy !== null}
+              onChange={(event) => {
+                const next = event.target.value;
+                setPick(next);
+                // Re-placing an approved photo saves straight away; a waiting
+                // one keeps the choice until Approve.
+                if (photo.visible && next) void run("approve", next);
+              }}
+              className="mt-1 w-full rounded-[6px] border border-hairline bg-white px-1.5 py-1 font-sans text-[11.5px] text-driftwood"
+            >
+              <option value="" disabled={photo.eventOverride !== null}>
+                {cameraName ? `By camera time: ${cameraName}` : "Pick the event…"}
+              </option>
+              {events.map((event) => (
+                <option key={event.id} value={event.id}>
+                  {event.name}
+                </option>
+              ))}
+            </select>
+          ) : null}
+          {canManage && photo.status === "ready" ? (
             <>
-              <button
-                type="button"
-                disabled={busy !== null}
-                onClick={() => void run(photo.visible ? "hide" : "show")}
-                className={actionClass}
-              >
-                {photo.visible ? "Hide" : "Show"}
-              </button>
+              {photo.visible ? (
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() => void run("hide")}
+                  className={actionClass}
+                >
+                  Hide
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy !== null || !hasEvent}
+                    title={hasEvent ? undefined : "Pick the event first"}
+                    onClick={() => void run("approve", pick || undefined)}
+                    className={actionClass}
+                  >
+                    Approve
+                  </button>
+                  {!photo.reviewed ? (
+                    <button
+                      type="button"
+                      disabled={busy !== null}
+                      onClick={() => void run("hide")}
+                      className={actionClass}
+                    >
+                      Leave out
+                    </button>
+                  ) : null}
+                </>
+              )}
               {photo.visible ? (
                 <button
                   type="button"
@@ -518,7 +660,7 @@ function GallerySettings({
             {open ? "Guests can see the gallery" : "The gallery is closed to guests"}
           </p>
           <p className="mt-0.5 font-sans text-[12px] leading-snug text-driftwood-soft">
-            Guests can share photos either way. Hidden photos never show.
+            Guests can share photos either way. Only photos you approve are shown.
           </p>
           {toggleError ? (
             <p className="mt-1 font-sans text-[12px] text-coral-ink">{toggleError}</p>
@@ -611,7 +753,7 @@ function downloadManifest(
   const rows = photos
     .filter((photo) => photo.status !== "rejected" && photo.originalPath)
     .map((photo) => {
-      const section = eventAt(photo.capturedAt, events) ?? UNCATEGORIZED;
+      const section = placeOf(photo, events) ?? UNCATEGORIZED;
       const folder = section === UNCATEGORIZED ? "Uncategorized" : (name.get(section) ?? section);
       // Name files by India wall-clock time, not UTC: the couple sort these
       // folders by name, and an 11:05 am photo must not read as 05:35.

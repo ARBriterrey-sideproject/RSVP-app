@@ -6,6 +6,9 @@
  * photos move with it and nothing stored goes stale. See
  * docs/Single_Gallery_Plan.md §3.
  *
+ * Staff can also name the event by hand when they approve a photo
+ * (`eventOverride`), which wins over the camera time. Nothing else is stored.
+ *
  * The rule is "sure, or Uncategorized". A photo is placed only when its
  * capture time (already filtered server-side to camera-written EXIF, see
  * functions/src/galleryExif.ts) falls inside exactly one event's window,
@@ -52,6 +55,24 @@ export function eventAt(
   return found;
 }
 
+/**
+ * Where one photo goes: the event staff named, if it is among `events`, else
+ * the camera-time rule. An override naming an event that isn't in `events`
+ * (hidden by the couple, or outside a guest's view) places nothing — it does
+ * not fall back to the camera time, since staff already said where it belongs.
+ */
+export function placeOf(
+  photo: { capturedAt: Date | null; eventOverride?: string | null },
+  events: readonly EventWindow[]
+): string | null {
+  if (photo.eventOverride) {
+    return events.some((event) => event.id === photo.eventOverride)
+      ? photo.eventOverride
+      : null;
+  }
+  return eventAt(photo.capturedAt, events);
+}
+
 export interface Section<T> {
   /** An event id, or `UNCATEGORIZED`. */
   id: string;
@@ -68,7 +89,11 @@ export interface Section<T> {
  * guest's own events can be listed first without changing where a photo goes.
  */
 export function groupIntoSections<
-  T extends { capturedAt: Date | null; uploadedAt: Date | null },
+  T extends {
+    capturedAt: Date | null;
+    uploadedAt: Date | null;
+    eventOverride?: string | null;
+  },
 >(
   photos: readonly T[],
   events: readonly EventWindow[],
@@ -76,7 +101,7 @@ export function groupIntoSections<
 ): Section<T>[] {
   const buckets = new Map<string, T[]>();
   for (const photo of photos) {
-    const id = eventAt(photo.capturedAt, events) ?? UNCATEGORIZED;
+    const id = placeOf(photo, events) ?? UNCATEGORIZED;
     const list = buckets.get(id);
     if (list) list.push(photo);
     else buckets.set(id, [photo]);
