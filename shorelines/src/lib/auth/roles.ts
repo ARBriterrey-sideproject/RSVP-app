@@ -86,6 +86,13 @@ const CAPABILITIES = {
    * Replaces the admin-only per-event `manageAlbums`.
    */
   manageGallery: RANK.couple,
+  /**
+   * The "Gallery activity" panel: QR scans, downloads, favourites, face
+   * searches. Couple, like the gallery itself — the counts are per guest
+   * underneath, and the favourites table shows which photos people kept.
+   * Mirrored by getGalleryAnalytics' own rank check.
+   */
+  viewGalleryAnalytics: RANK.couple,
 } as const;
 
 export type Capability = keyof typeof CAPABILITIES;
