@@ -5,6 +5,8 @@ import {
   cameraTimeToDate,
   dueForAutoApprove,
   hamming,
+  inNightWindow,
+  isKeeper,
   joinsBurst,
   suggestForGroup,
 } from "../../functions/src/culling";
@@ -113,6 +115,55 @@ describe("suggestForGroup", () => {
     expect(out[1].suggested).toBe("similar");
   });
 
+  it("suggests sharp, visibly different frames as alternates, up to three keepers", () => {
+    // Same scene, different moments: 8+ bits apart from each other.
+    const p = (id: string, sharpness: number, phash: string) => ({ ...f(id, sharpness), phash });
+    const out = suggestForGroup([
+      p("a", 480, "00000000000000ff"),
+      p("b", 500, "0000000000000000"),
+      p("c", 470, "000000000000ff00"),
+      p("d", 490, "0000000000ff0000"),
+    ]);
+    const by = Object.fromEntries(out.map((s) => [s.id, s.suggested]));
+    expect(by.b).toBe("best");
+    // Three keepers at most: the best plus the two highest-scoring distinct.
+    expect(out.filter((s) => isKeeper(s.suggested))).toHaveLength(3);
+    expect(by.d).toBe("alternate");
+    expect(by.a).toBe("alternate");
+    expect(by.c).toBe("similar");
+  });
+
+  it("never makes a near-duplicate, a soft or a hashless frame an alternate", () => {
+    const p = (id: string, sharpness: number, phash?: string) => ({ ...f(id, sharpness), phash });
+    const out = suggestForGroup([
+      p("best", 500, "0000000000000000"),
+      p("twin", 495, "0000000000000003"), // 2 bits: the same moment
+      p("soft", 300, "ff00000000000000"), // distinct but 0.6 of the top
+      p("nohash", 499),
+    ]);
+    expect(out.map((s) => s.suggested)).toEqual(["best", "similar", "similar", "similar"]);
+  });
+
+  it("never suggests a culled frame, and keeps the laptop's reason", () => {
+    const out = suggestForGroup([
+      { ...f("noisy-dark", 900, 15), culled: true, cullReason: "exposure" as const },
+      f("ok", 400),
+      { ...f("soft", 50), culled: true, cullReason: "soft" as const },
+    ]);
+    expect(out[0]).toMatchObject({ suggested: "reject", rejectReason: "exposure" });
+    // The culled frame's noise doesn't set the burst's top sharpness.
+    expect(out[1]).toMatchObject({ suggested: "best", cullScore: 1 });
+    expect(out[2]).toMatchObject({ suggested: "reject", rejectReason: "soft" });
+  });
+
+  it("has no keeper when every frame of a burst was culled", () => {
+    const out = suggestForGroup([
+      { ...f("a", 50), culled: true, cullReason: "soft" as const },
+      { ...f("b", 60), culled: true, cullReason: "soft" as const },
+    ]);
+    expect(out.some((s) => isKeeper(s.suggested))).toBe(false);
+  });
+
   it("copes with an all-zero burst (a lens cap)", () => {
     const out = suggestForGroup([f("a", 0, 0, 100), f("b", 0, 0, 100)]);
     expect(out.every((s) => s.suggested === "reject")).toBe(false);
@@ -135,9 +186,33 @@ describe("cameraTimeToDate", () => {
   });
 });
 
+describe("inNightWindow", () => {
+  // 2026-12-29 at the given India time.
+  const ist = (hm: string) =>
+    Date.UTC(2026, 11, 29, Number(hm.slice(0, 2)), Number(hm.slice(3, 5))) - 330 * 60_000;
+
+  it("wraps midnight for a 22:00–07:00 window", () => {
+    expect(inNightWindow(ist("22:00"), "22:00", "07:00")).toBe(true);
+    expect(inNightWindow(ist("23:59"), "22:00", "07:00")).toBe(true);
+    expect(inNightWindow(ist("03:00"), "22:00", "07:00")).toBe(true);
+    expect(inNightWindow(ist("06:59"), "22:00", "07:00")).toBe(true);
+    expect(inNightWindow(ist("07:00"), "22:00", "07:00")).toBe(false);
+    expect(inNightWindow(ist("14:00"), "22:00", "07:00")).toBe(false);
+    expect(inNightWindow(ist("21:59"), "22:00", "07:00")).toBe(false);
+  });
+
+  it("handles a same-day window, an all-day window and junk", () => {
+    expect(inNightWindow(ist("01:30"), "01:00", "05:00")).toBe(true);
+    expect(inNightWindow(ist("23:00"), "01:00", "05:00")).toBe(false);
+    expect(inNightWindow(ist("12:00"), "00:00", "00:00")).toBe(true);
+    expect(inNightWindow(ist("23:00"), "25:00", "07:00")).toBe(false);
+  });
+});
+
 describe("dueForAutoApprove", () => {
+  // 01:30 India time on the 30th: inside the default night window.
   const now = Date.UTC(2026, 11, 29, 20, 0, 0);
-  const on = { autoApprove: true, afterMinutes: 60 };
+  const on = { autoApprove: true, afterMinutes: 60, nightStart: "22:00", nightEnd: "07:00" };
   const shot = (over: Record<string, unknown> = {}) => ({
     status: "proxy",
     suggested: "best",
@@ -145,15 +220,21 @@ describe("dueForAutoApprove", () => {
     ...over,
   });
 
-  it("takes a waiting best frame older than the setting", () => {
+  it("takes a waiting keeper — best or alternate — older than the setting, at night", () => {
     expect(dueForAutoApprove(shot(), on, now)).toBe(true);
+    expect(dueForAutoApprove(shot({ suggested: "alternate" }), on, now)).toBe(true);
   });
 
-  it("does nothing while switched off, or for a young, non-best or decided shot", () => {
+  it("does nothing by day, while switched off, or for a young, non-keeper or decided shot", () => {
+    const noon = Date.UTC(2026, 11, 30, 6, 30, 0); // 12:00 IST
+    expect(dueForAutoApprove(shot({ createdAtMs: noon - 120 * 60_000 }), on, noon)).toBe(false);
     expect(dueForAutoApprove(shot(), { ...on, autoApprove: false }, now)).toBe(false);
     expect(dueForAutoApprove(shot({ createdAtMs: now - 30 * 60_000 }), on, now)).toBe(false);
     expect(dueForAutoApprove(shot({ suggested: "similar" }), on, now)).toBe(false);
-    expect(dueForAutoApprove(shot({ status: "rejected" }), on, now)).toBe(false);
+    expect(dueForAutoApprove(shot({ suggested: "reject" }), on, now)).toBe(false);
+    for (const status of ["culled", "kept_in_burst", "binned", "approved"]) {
+      expect(dueForAutoApprove(shot({ status }), on, now)).toBe(false);
+    }
     expect(dueForAutoApprove(shot({ createdAtMs: null }), on, now)).toBe(false);
   });
 });

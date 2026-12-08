@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { Timestamp } from "firebase-admin/firestore";
 import { describe, expect, it } from "vitest";
 import { adminDb, callFunction, forgedToken, freshUid, PROJECT_ID, REGION } from "./env";
 
@@ -123,6 +124,51 @@ const shot = async (sha1: string) =>
 
 const couple = () => forgedToken(freshUid("couple"), { role: "couple" });
 const coordinator = () => forgedToken(freshUid("coord"), { role: "coordinator" });
+const photographerRole = () => forgedToken(freshUid("photog"), { role: "photographer" });
+
+interface Decided {
+  approved: number;
+  kept: number;
+  binned: number;
+  restored: number;
+  reopened: number;
+  rescued: number;
+  skipped: number;
+  changed: { sha1: string; from: string; to: string }[];
+}
+
+async function decide(data: Record<string, string[]>, token = couple()) {
+  return callFunction<Decided>("decideOfficialShots", data, token);
+}
+
+/** A metadata-only frame: what the laptop sends for a frame it culled. */
+async function ingestCulled(
+  fields: Partial<{
+    sha1: string;
+    photographer: string;
+    taken_at: string | null;
+    sharpness: number;
+    luma_mean: number;
+    phash: string;
+    cull_reason: string;
+  }>
+) {
+  return relay("/ingest", {
+    json: {
+      sha1: randomSha1(),
+      photographer: "photog1",
+      filename: "DSC09999.JPG",
+      taken_at: "2026-12-30T19:30:00",
+      sharpness: 20,
+      luma_mean: 118,
+      clip_pct: 0.5,
+      phash: "a5a5a5a5a5a5a5a5",
+      culled: true,
+      cull_reason: "soft",
+      ...fields,
+    },
+  });
+}
 
 async function settledGallery(id: string, timeoutMs = 25_000) {
   const ref = adminDb().collection("galleryPhotos").doc(id);
@@ -270,70 +316,250 @@ describe("relay — /ingest", { timeout: 60_000 }, () => {
 });
 
 describe("decideOfficialShots", { timeout: 60_000 }, () => {
-  it("refuses a guest and a coordinator", async () => {
+  it("refuses a guest, an unknown role and a signed-out caller", async () => {
     const sha1 = randomSha1();
     await ingest({ sha1, photographer: slug() });
-    const asGuest = await callFunction("decideOfficialShots", { approve: [sha1] }, forgedToken(freshUid("guest")));
+    const asGuest = await decide({ approve: [sha1] }, forgedToken(freshUid("guest")));
     expect(asGuest.error?.status).toBe("PERMISSION_DENIED");
-    const asCoordinator = await callFunction("decideOfficialShots", { approve: [sha1] }, coordinator());
-    expect(asCoordinator.error?.status).toBe("PERMISSION_DENIED");
+    const asDj = await decide({ approve: [sha1] }, forgedToken(freshUid("dj"), { role: "dj" }));
+    expect(asDj.error?.status).toBe("PERMISSION_DENIED");
     const signedOut = await callFunction("decideOfficialShots", { approve: [sha1] });
     expect(signedOut.error?.status).toBe("PERMISSION_DENIED");
     expect((await shot(sha1))!.status).toBe("proxy");
   });
 
-  it("approves with a fresh photoId, rejects, and never overturns a decision", async () => {
+  it("lets the photographer role (the venue laptop) and a coordinator decide", async () => {
     const photographer = slug();
-    const keep = randomSha1();
-    const drop = randomSha1();
-    await ingest({ sha1: keep, photographer, taken_at: "2026-12-30T11:00:00" });
-    await ingest({ sha1: drop, photographer, taken_at: "2026-12-30T11:05:00" });
-
-    const res = await callFunction<{ approved: number; rejected: number; skipped: number }>(
-      "decideOfficialShots",
-      { approve: [keep], reject: [drop] },
-      couple()
-    );
-    expect(res.result).toEqual({ approved: 1, rejected: 1, skipped: 0 });
-    const kept = await shot(keep);
-    expect(kept!.status).toBe("approved");
-    expect(kept!.photoId).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
-    expect(kept!.reviewedBy).toBeTruthy();
-    expect((await shot(drop))!.status).toBe("rejected");
-
-    // A second reviewer pressing the other button changes nothing.
-    const flip = await callFunction<{ skipped: number }>(
-      "decideOfficialShots",
-      { approve: [drop], reject: [keep] },
-      couple()
-    );
-    expect(flip.result?.skipped).toBe(2);
-    expect((await shot(keep))!.status).toBe("approved");
-    expect((await shot(keep))!.photoId).toBe(kept!.photoId);
-    expect((await shot(drop))!.status).toBe("rejected");
-
-    // /wanted lists the approved shot for the relay.
-    const wanted = await relay("/wanted");
-    const items = wanted.body.wanted as { sha1: string; photoId: string }[];
-    expect(items.find((item) => item.sha1 === keep)?.photoId).toBe(kept!.photoId);
-    expect(items.some((item) => item.sha1 === drop)).toBe(false);
+    const a = randomSha1();
+    const b = randomSha1();
+    await ingest({ sha1: a, photographer, taken_at: "2026-12-30T11:00:00" });
+    await ingest({ sha1: b, photographer, taken_at: "2026-12-30T11:05:00" });
+    const res = await decide({ approve: [a] }, photographerRole());
+    expect(res.result?.approved).toBe(1);
+    expect(await shot(a)).toMatchObject({ status: "approved", decidedBy: "reviewer" });
+    const res2 = await decide({ keep: [b] }, coordinator());
+    expect(res2.result?.kept).toBe(1);
   });
 
-  it("refuses malformed ids, an empty call, a shot in both lists and an oversized list", async () => {
+  it("approves the ticked frames of a burst and keeps the rest in it — nothing is rejected", async () => {
+    const photographer = slug();
+    const [a, b, c] = [randomSha1(), randomSha1(), randomSha1()];
+    await ingest({ sha1: a, photographer, taken_at: "2026-12-30T11:10:00", sharpness: 500 });
+    await ingest({ sha1: b, photographer, taken_at: "2026-12-30T11:10:01", sharpness: 480 });
+    await ingest({ sha1: c, photographer, taken_at: "2026-12-30T11:10:02", sharpness: 470 });
+
+    const res = await decide({ approve: [a, b], keep: [c] });
+    expect(res.result).toMatchObject({ approved: 2, kept: 1, skipped: 0 });
+    expect(res.result!.changed).toEqual(
+      expect.arrayContaining([
+        { sha1: a, from: "proxy", to: "approved" },
+        { sha1: c, from: "proxy", to: "kept_in_burst" },
+      ])
+    );
+    const [da, db, dc] = await Promise.all([shot(a), shot(b), shot(c)]);
+    expect(da!.photoId).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
+    expect(db!.photoId).not.toBe(da!.photoId);
+    expect(dc).toMatchObject({ status: "kept_in_burst", photoId: null });
+
+    // /wanted lists both ticked originals, not the kept one.
+    const wanted = (await relay("/wanted")).body.wanted as { sha1: string; kind: string }[];
+    expect(wanted.filter((w) => [a, b].includes(w.sha1)).map((w) => w.kind)).toEqual(["original", "original"]);
+    expect(wanted.some((w) => w.sha1 === c)).toBe(false);
+
+    // A kept frame can be picked later, on its own.
+    const later = await decide({ approve: [c] });
+    expect(later.result?.changed).toEqual([{ sha1: c, from: "kept_in_burst", to: "approved" }]);
+  });
+
+  it("undoes a burst decision with reopen, keeping each frame's photoId for next time", async () => {
+    const photographer = slug();
+    const [a, b] = [randomSha1(), randomSha1()];
+    await ingest({ sha1: a, photographer, taken_at: "2026-12-30T11:20:00" });
+    await ingest({ sha1: b, photographer, taken_at: "2026-12-30T11:20:01" });
+    await decide({ approve: [a], keep: [b] });
+    const photoId = (await shot(a))!.photoId;
+
+    const undo = await decide({ reopen: [a, b] });
+    expect(undo.result).toMatchObject({ reopened: 2, skipped: 0 });
+    expect((await shot(a))!.status).toBe("proxy");
+    expect((await shot(b))!.status).toBe("proxy");
+    const wanted = (await relay("/wanted")).body.wanted as { sha1: string }[];
+    expect(wanted.some((w) => w.sha1 === a)).toBe(false);
+
+    await decide({ approve: [a] });
+    expect((await shot(a))!.photoId).toBe(photoId);
+  });
+
+  it("bins, restores to where a frame was, and never overturns a decision it doesn't own", async () => {
+    const photographer = slug();
+    const [keep, drop, gone] = [randomSha1(), randomSha1(), randomSha1()];
+    await ingest({ sha1: keep, photographer, taken_at: "2026-12-30T11:30:00" });
+    await ingest({ sha1: drop, photographer, taken_at: "2026-12-30T11:35:00" });
+    await ingestCulled({ sha1: gone, photographer, taken_at: "2026-12-30T11:40:00" });
+
+    const res = await decide({ approve: [keep], bin: [drop, gone] });
+    expect(res.result).toMatchObject({ approved: 1, binned: 2, skipped: 0 });
+    expect(await shot(drop)).toMatchObject({ status: "binned", binnedFrom: "proxy" });
+    expect(await shot(gone)).toMatchObject({ status: "binned", binnedFrom: "culled" });
+
+    // Pressing the opposite buttons changes nothing: an approved shot can't
+    // be binned, a binned one can't be approved without a restore.
+    const flip = await decide({ approve: [drop], bin: [keep] });
+    expect(flip.result?.skipped).toBe(2);
+    expect((await shot(keep))!.status).toBe("approved");
+
+    // `reject` is still accepted, as the old name for bin — and is idempotent.
+    const again = await decide({ reject: [drop] });
+    expect(again.result).toMatchObject({ binned: 0, skipped: 1 });
+
+    const restore = await decide({ restore: [drop, gone] });
+    expect(restore.result?.changed).toEqual(
+      expect.arrayContaining([
+        { sha1: drop, from: "binned", to: "proxy" },
+        { sha1: gone, from: "binned", to: "culled" },
+      ])
+    );
+    expect(await shot(drop)).toMatchObject({ binnedFrom: null });
+  });
+
+  it("refuses malformed ids, an empty call, a shot in two lists and an oversized list", async () => {
+    const twice = randomSha1();
     for (const data of [
       {},
       { approve: ["nope"] },
       { approve: "abc" },
       { approve: [randomSha1().replace(/./, "g")] },
-      (() => {
-        const sha1 = randomSha1();
-        return { approve: [sha1], reject: [sha1] };
-      })(),
+      { approve: [twice], reject: [twice] },
+      { approve: [twice], keep: [twice] },
+      { bin: [twice], restore: [twice] },
       { reject: Array.from({ length: 501 }, randomSha1) },
+      { approve: Array.from({ length: 300 }, randomSha1), keep: Array.from({ length: 300 }, randomSha1) },
     ]) {
       const res = await callFunction("decideOfficialShots", data, couple());
       expect(res.error?.status, JSON.stringify(data).slice(0, 80)).toBe("INVALID_ARGUMENT");
     }
+  });
+});
+
+describe("culled on the laptop — metadata only, and Rescue", { timeout: 60_000 }, () => {
+  it("stores a culled frame with no preview, inside its burst, never as a keeper", async () => {
+    const photographer = slug();
+    const [a, culled, b] = [randomSha1(), randomSha1(), randomSha1()];
+    await ingest({ sha1: a, photographer, taken_at: "2026-12-30T12:00:00", sharpness: 400 });
+    const res = await ingestCulled({
+      sha1: culled,
+      photographer,
+      taken_at: "2026-12-30T12:00:01",
+      sharpness: 900, // a dark frame's noise can read as sharp
+      luma_mean: 12,
+      cull_reason: "exposure",
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.culled).toBe(true);
+    await ingest({ sha1: b, photographer, taken_at: "2026-12-30T12:00:02", sharpness: 380 });
+
+    const doc = await shot(culled);
+    expect(doc).toMatchObject({
+      status: "culled",
+      proxyPath: null,
+      proxyUrl: null,
+      thumbUrl: null,
+      suggested: "reject",
+      rejectReason: "exposure",
+      cullReason: "exposure",
+      previewWanted: false,
+    });
+    expect(doc!.groupId).toBe((await shot(a))!.groupId);
+    expect((await shot(b))!.groupId).toBe(doc!.groupId);
+    // The culled frame didn't set the burst's top sharpness.
+    expect((await shot(a))!.suggested).toBe("best");
+
+    // Nothing was written to Storage for it.
+    const { getStorage } = await import("firebase-admin/storage");
+    const { adminApp } = await import("./env");
+    process.env.FIREBASE_STORAGE_EMULATOR_HOST ??= `127.0.0.1:${process.env.STORAGE_EMULATOR_PORT ?? 9199}`;
+    const [exists] = await getStorage(adminApp())
+      .bucket(`${PROJECT_ID}.appspot.com`)
+      .file(`official-proxies/${culled}.jpg`)
+      .exists();
+    expect(exists).toBe(false);
+
+    // A culled frame can't be approved or kept: there's nothing to look at.
+    const tried = await decide({ approve: [culled] });
+    expect(tried.result?.skipped).toBe(1);
+  });
+
+  it("names a new photographer after their slug until the couple rename them", async () => {
+    const photographer = slug();
+    await ingestCulled({ photographer });
+    const doc = (await adminDb().collection("officialPhotographers").doc(photographer).get()).data();
+    expect(doc!.displayName).toBe(photographer);
+  });
+
+  it("refuses a culled frame that carries a preview or no reason", async () => {
+    expect((await ingestCulled({})).status).toBe(200);
+    const bad = await relay("/ingest", {
+      json: {
+        sha1: randomSha1(),
+        photographer: "photog1",
+        filename: "x.jpg",
+        taken_at: null,
+        sharpness: 1,
+        luma_mean: 1,
+        clip_pct: 1,
+        phash: "0000000000000000",
+        culled: true,
+        cull_reason: "soft",
+        proxy_b64: await proxyB64(),
+      },
+    });
+    expect(bad.status).toBe(400);
+    for (const reason of [undefined, "ugly"]) {
+      expect((await ingestCulled({ cull_reason: reason })).status).toBe(400);
+    }
+    const noFlag = await relay("/ingest", {
+      json: {
+        sha1: randomSha1(),
+        photographer: "photog1",
+        sharpness: 1,
+        luma_mean: 1,
+        clip_pct: 1,
+        phash: "0000000000000000",
+      },
+    });
+    expect(noFlag.status).toBe(400);
+  });
+
+  it("rescues a culled frame: /wanted asks for its preview, which brings it back for review", async () => {
+    const photographer = slug();
+    const [a, culled] = [randomSha1(), randomSha1()];
+    await ingest({ sha1: a, photographer, taken_at: "2026-12-30T12:10:00", sharpness: 400 });
+    await ingestCulled({ sha1: culled, photographer, taken_at: "2026-12-30T12:10:01", sharpness: 60 });
+    await decide({ approve: [a] });
+
+    const res = await decide({ rescue: [culled] }, photographerRole());
+    expect(res.result?.changed).toEqual([{ sha1: culled, from: "culled", to: "culled" }]);
+    expect((await shot(culled))!.previewWanted).toBe(true);
+    // A second Rescue is a no-op.
+    expect((await decide({ rescue: [culled] })).result?.skipped).toBe(1);
+
+    const wanted = (await relay("/wanted")).body.wanted as { sha1: string; kind: string }[];
+    expect(wanted.find((w) => w.sha1 === culled)?.kind).toBe("preview");
+
+    // The laptop answers with the full ingest body, preview included.
+    const back = await ingest({ sha1: culled, photographer, taken_at: "2026-12-30T12:10:01", sharpness: 60 });
+    expect(back.status).toBe(200);
+    expect(back.body.rescued).toBe(true);
+    const doc = await shot(culled);
+    expect(doc).toMatchObject({ status: "proxy", previewWanted: false });
+    expect((await fetch(doc!.thumbUrl)).status).toBe(200);
+    expect(doc!.groupId).toBe((await shot(a))!.groupId);
+
+    const after = (await relay("/wanted")).body.wanted as { sha1: string }[];
+    expect(after.some((w) => w.sha1 === culled)).toBe(false);
+    // A resend is a duplicate, not a second rescue.
+    const dup = await ingest({ sha1: culled, photographer, taken_at: "2026-12-30T12:10:01" });
+    expect(dup.body.duplicate).toBe(true);
   });
 });
 
@@ -398,6 +624,44 @@ describe("relay — /original into the gallery", { timeout: 90_000 }, () => {
     expect(wanted.some((item) => item.sha1 === sha1)).toBe(false);
   });
 
+  it("un-approving an uploaded shot hides its gallery photo and deletes nothing; re-approving shows it again", async () => {
+    const { original, sha1, photoId } = await approvedShot("2026-12-30T19:40:00");
+    expect((await relay(`/original?sha1=${sha1}`, { body: original })).status).toBe(200);
+    const shown = await settledGallery(photoId);
+    expect(shown.visible).toBe(true);
+    expect((await fetch(shown.displayUrl)).status).toBe(200);
+
+    const undo = await decide({ keep: [sha1] });
+    expect(undo.result?.changed).toEqual([{ sha1, from: "uploaded", to: "kept_in_burst" }]);
+    const hiddenDoc = (await adminDb().collection("galleryPhotos").doc(photoId).get()).data()!;
+    expect(hiddenDoc).toMatchObject({ visible: false, slideshow: false, status: "ready" });
+    // Same rotation as the Gallery panel's Hide: links already handed out die.
+    expect(hiddenDoc.displayUrl).not.toBe(shown.displayUrl);
+    expect((await fetch(shown.displayUrl)).status).not.toBe(200);
+    expect((await fetch(hiddenDoc.displayUrl)).status).toBe(200);
+    expect(await shot(sha1)).toMatchObject({ status: "kept_in_burst", galleryWasVisible: true, photoId });
+
+    // /wanted doesn't ask for the original again…
+    let wanted = (await relay("/wanted")).body.wanted as { sha1: string }[];
+    expect(wanted.some((w) => w.sha1 === sha1)).toBe(false);
+    // …and approving again re-shows the same gallery photo, no re-upload.
+    const redo = await decide({ approve: [sha1] });
+    expect(redo.result?.changed).toEqual([{ sha1, from: "kept_in_burst", to: "uploaded" }]);
+    const again = (await adminDb().collection("galleryPhotos").doc(photoId).get()).data()!;
+    expect(again.visible).toBe(true);
+    wanted = (await relay("/wanted")).body.wanted as { sha1: string }[];
+    expect(wanted.some((w) => w.sha1 === sha1)).toBe(false);
+  });
+
+  it("un-approving before the original arrives drops it from /wanted, and /original then refuses it", async () => {
+    const { original, sha1 } = await approvedShot("2026-12-30T19:41:00");
+    await decide({ reopen: [sha1] });
+    const wanted = (await relay("/wanted")).body.wanted as { sha1: string }[];
+    expect(wanted.some((w) => w.sha1 === sha1)).toBe(false);
+    expect((await relay(`/original?sha1=${sha1}`, { body: original })).status).toBe(409);
+    expect((await shot(sha1))!.status).toBe("proxy");
+  });
+
   it("leaves an original outside every event unapproved, for a manual event pick", async () => {
     // 03:00 IST on the 29th: between events.
     const { original, sha1, photoId } = await approvedShot("2026-12-29T03:00:00");
@@ -440,21 +704,130 @@ describe("relay — /original into the gallery", { timeout: 90_000 }, () => {
   });
 });
 
-describe("updateRelaySettings", () => {
-  it("refuses a coordinator, lets the couple switch auto-approve, and validates", async () => {
-    const asCoordinator = await callFunction("updateRelaySettings", { autoApprove: true }, coordinator());
-    expect(asCoordinator.error?.status).toBe("PERMISSION_DENIED");
+describe("updateRelaySettings and photographers' names", () => {
+  it("refuses a coordinator and a photographer, lets the couple set the night window, and validates", async () => {
+    for (const token of [coordinator(), photographerRole()]) {
+      const refused = await callFunction("updateRelaySettings", { autoApprove: true }, token);
+      expect(refused.error?.status).toBe("PERMISSION_DENIED");
+    }
 
-    const res = await callFunction("updateRelaySettings", { autoApprove: true, afterMinutes: 45 }, couple());
+    const res = await callFunction(
+      "updateRelaySettings",
+      { autoApprove: false, afterMinutes: 45, nightStart: "23:30", nightEnd: "06:00" },
+      couple()
+    );
     expect(res.status).toBe(200);
     const doc = (await adminDb().collection("config").doc("relay").get()).data()!;
-    expect(doc.autoApprove).toBe(true);
-    expect(doc.afterMinutes).toBe(45);
+    expect(doc).toMatchObject({ autoApprove: false, afterMinutes: 45, nightStart: "23:30", nightEnd: "06:00" });
 
-    for (const data of [{}, { autoApprove: "yes" }, { afterMinutes: 5 }, { afterMinutes: 30.5 }]) {
+    for (const data of [
+      {},
+      { autoApprove: "yes" },
+      { afterMinutes: 5 },
+      { afterMinutes: 30.5 },
+      { nightStart: "10pm" },
+      { nightEnd: "24:00" },
+    ]) {
       const bad = await callFunction("updateRelaySettings", data, couple());
       expect(bad.error?.status, JSON.stringify(data)).toBe("INVALID_ARGUMENT");
     }
-    await callFunction("updateRelaySettings", { autoApprove: false, afterMinutes: 60 }, couple());
+    await adminDb().collection("config").doc("relay").delete();
+  });
+
+  it("lets the couple name a photographer for photo credits, before or after their first shot", async () => {
+    const photographer = slug();
+    for (const token of [coordinator(), photographerRole()]) {
+      const refused = await callFunction(
+        "updateOfficialPhotographer",
+        { slug: photographer, displayName: "Me" },
+        token
+      );
+      expect(refused.error?.status).toBe("PERMISSION_DENIED");
+    }
+    const res = await callFunction(
+      "updateOfficialPhotographer",
+      { slug: photographer, displayName: "  Anil Rao Studios  " },
+      couple()
+    );
+    expect(res.result).toMatchObject({ ok: true, displayName: "Anil Rao Studios" });
+    // The first ingest doesn't overwrite a name already chosen.
+    await ingest({ photographer });
+    const doc = (await adminDb().collection("officialPhotographers").doc(photographer).get()).data()!;
+    expect(doc).toMatchObject({ displayName: "Anil Rao Studios", shots: 1 });
+
+    for (const data of [
+      { slug: "Not A Slug", displayName: "x" },
+      { slug: photographer, displayName: "" },
+      { slug: photographer, displayName: "x".repeat(61) },
+      { slug: photographer },
+    ]) {
+      const bad = await callFunction("updateOfficialPhotographer", data, couple());
+      expect(bad.error?.status, JSON.stringify(data)).toBe("INVALID_ARGUMENT");
+    }
+  });
+});
+
+describe("night auto-approve", { timeout: 60_000 }, () => {
+  // The scheduled function's body, run directly: there's no Pub/Sub emulator.
+  // Loaded from the compiled functions, with their own firebase-admin pointed
+  // at the same Firestore emulator.
+  const relayLib = () =>
+    functionsRequire("./lib/cameraRelay.js") as typeof import("../../functions/src/cameraRelay");
+
+  // 01:00 India time on 1 Jan 2020, and shots backdated to before it, so the
+  // run can't touch any other test's shots (all created today).
+  const NIGHT = Date.UTC(2019, 11, 31, 19, 30);
+  const NOON = Date.UTC(2020, 0, 1, 6, 30);
+
+  async function oldBurst() {
+    const photographer = slug();
+    const p = (s: string, sharpness: number, phash: string) => ({
+      sha1: randomSha1(),
+      photographer,
+      taken_at: `2026-12-30T13:00:0${s}`,
+      sharpness,
+      phash,
+    });
+    const frames = [
+      p("0", 500, "0000000000000000"),
+      p("1", 490, "00000000000000ff"),
+      p("2", 495, "0000000000000001"), // the same moment as the best
+      p("3", 100, "0000000000000002"), // soft
+    ];
+    for (const frame of frames) await ingest(frame);
+    const backdated = Timestamp.fromMillis(NIGHT - 3 * 3600_000);
+    await Promise.all(
+      frames.map((f) => adminDb().collection("officialShots").doc(f.sha1).update({ createdAt: backdated }))
+    );
+    return frames.map((f) => f.sha1);
+  }
+
+  it("is on by default: at night, approves every keeper of a waiting burst and keeps the rest, undoably", async () => {
+    await adminDb().collection("config").doc("relay").delete();
+    const [best, alternate, twin, soft] = await oldBurst();
+    expect((await shot(alternate))!.suggested).toBe("alternate");
+
+    // Not by day.
+    expect((await relayLib().runAutoApprove(NOON)).approved).toBe(0);
+    expect((await shot(best))!.status).toBe("proxy");
+
+    const run = await relayLib().runAutoApprove(NIGHT);
+    expect(run.approved).toBeGreaterThanOrEqual(2);
+    expect(await shot(best)).toMatchObject({ status: "approved", decidedBy: "auto", reviewedBy: "auto" });
+    expect(await shot(alternate)).toMatchObject({ status: "approved", decidedBy: "auto" });
+    expect(await shot(twin)).toMatchObject({ status: "kept_in_burst", decidedBy: "auto" });
+    expect((await shot(soft))!.status).toBe("kept_in_burst");
+
+    // Undone like any other approval.
+    const undo = await decide({ reopen: [best, alternate, twin, soft] });
+    expect(undo.result?.reopened).toBe(4);
+  });
+
+  it("does nothing when the couple switch it off", async () => {
+    await adminDb().collection("config").doc("relay").set({ autoApprove: false });
+    const [best] = await oldBurst();
+    expect((await relayLib().runAutoApprove(NIGHT)).approved).toBe(0);
+    expect((await shot(best))!.status).toBe("proxy");
+    await adminDb().collection("config").doc("relay").delete();
   });
 });

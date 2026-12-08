@@ -1,10 +1,16 @@
 #!/usr/bin/env node
 /**
- * Deletes rejected official shots — their preview, review thumbnail and
+ * Deletes binned official shots — their preview, review thumbnail and
  * `officialShots` doc — on the retention date agreed with the couple
- * (spec §7.3, docs/face-search/Camera_Relay.md). A rejected shot's original
- * was never uploaded, so this is everything of it the cloud holds. The relay
+ * (spec §7.3, docs/face-search/Camera_Relay.md). A binned shot's original was
+ * never uploaded, so this is everything of it the cloud holds. The relay
  * laptop's copies are deleted separately, by hand (see shorelines/relay/README.md).
+ *
+ * Only ever `status == "binned"` — a frame a reviewer explicitly put in the
+ * Bin. Never "kept_in_burst" (not picked, but kept), never "culled" (its
+ * pixels never left the laptop; the doc is a few numbers), never anything
+ * approved. Each doc is re-read just before it is deleted, so one restored
+ * from the Bin while this runs survives.
  *
  * Dry run by default: it lists what it would delete and touches nothing.
  *
@@ -13,8 +19,8 @@
  *     --bucket shorelines-rsvp-app.firebasestorage.app \
  *     [--delete]
  *
- * `--before` compares against when the shot was rejected (`reviewedAt`), in
- * India time. Production needs Application Default Credentials
+ * `--before` compares against when the shot was binned (`binnedAt`), in India
+ * time. Production needs Application Default Credentials
  * (`gcloud auth application-default login`) and `GCLOUD_PROJECT` set. Against
  * the emulators set FIRESTORE_EMULATOR_HOST, FIREBASE_STORAGE_EMULATOR_HOST
  * and GCLOUD_PROJECT=demo-shorelines, and pass --bucket demo-shorelines.appspot.com.
@@ -59,15 +65,15 @@ async function main() {
   const bucket = getStorage().bucket(opts.bucket);
 
   // Equality on status only (no composite index needed); the date is checked
-  // here. A few thousand rejected docs at most.
-  const snap = await db.collection("officialShots").where("status", "==", "rejected").get();
+  // here. A few thousand binned docs at most.
+  const snap = await db.collection("officialShots").where("status", "==", "binned").get();
   const due = snap.docs.filter((doc) => {
-    const at = doc.get("reviewedAt");
+    const at = doc.get("binnedAt");
     return at instanceof Timestamp && at.toDate() < cutoff;
   });
 
   console.log(
-    `${due.length} rejected shot(s) reviewed before ${opts.before} IST (of ${snap.size} rejected)` +
+    `${due.length} binned shot(s) binned before ${opts.before} IST (of ${snap.size} in the Bin)` +
       (opts.delete ? " — deleting" : " — dry run, pass --delete to remove them")
   );
   if (!opts.delete) {
@@ -85,6 +91,12 @@ async function main() {
       (p) => typeof p === "string" && p.startsWith("official-proxies/")
     );
     try {
+      // Restored since the listing? Then it isn't ours to delete.
+      const now = await doc.ref.get();
+      if (now.get("status") !== "binned") {
+        console.log(`  skipped ${doc.id}: no longer in the Bin`);
+        continue;
+      }
       await Promise.all(
         paths.map((p) => bucket.file(p).delete({ ignoreNotFound: true }))
       );
