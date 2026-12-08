@@ -499,6 +499,55 @@ describe("galleryPhotos/{photoId} — the single wedding gallery", () => {
   });
 });
 
+describe("officialShots, officialPhotographers, config/relay — photographer review", () => {
+  beforeEach(async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "officialShots", "a".repeat(40)), {
+        sha1: "a".repeat(40),
+        photographer: "photog1",
+        status: "proxy",
+        suggested: "best",
+        proxyUrl: "https://example.test/p.jpg",
+      });
+      await setDoc(doc(db, "officialPhotographers", "photog1"), { shots: 1 });
+      await setDoc(doc(db, "config", "relay"), { autoApprove: false, afterMinutes: 60 });
+    });
+  });
+
+  it("lets the couple and admin read and list them", async () => {
+    for (const role of ["couple", "admin"]) {
+      const db = testEnv.authenticatedContext(`${role}-1`, { role }).firestore();
+      await assertSucceeds(getDocs(query(collection(db, "officialShots"), where("status", "==", "proxy"))));
+      await assertSucceeds(getDoc(doc(db, "officialShots", "a".repeat(40))));
+      await assertSucceeds(getDocs(collection(db, "officialPhotographers")));
+      await assertSucceeds(getDoc(doc(db, "config", "relay")));
+    }
+  });
+
+  it("refuses a coordinator, a guest and a signed-out visitor", async () => {
+    const contexts = [
+      testEnv.authenticatedContext("coord-1", { role: "coordinator" }).firestore(),
+      testEnv.authenticatedContext("guest-1").firestore(),
+      testEnv.unauthenticatedContext().firestore(),
+    ];
+    for (const db of contexts) {
+      await assertFails(getDoc(doc(db, "officialShots", "a".repeat(40))));
+      await assertFails(getDocs(collection(db, "officialShots")));
+      await assertFails(getDocs(collection(db, "officialPhotographers")));
+      await assertFails(getDoc(doc(db, "config", "relay")));
+    }
+  });
+
+  it("refuses every client write, admin included — the relay and the callables own them", async () => {
+    const admin = testEnv.authenticatedContext("admin-1", { role: "admin" }).firestore();
+    await assertFails(updateDoc(doc(admin, "officialShots", "a".repeat(40)), { status: "approved" }));
+    await assertFails(setDoc(doc(admin, "officialShots", "b".repeat(40)), { status: "approved" }));
+    await assertFails(deleteDoc(doc(admin, "officialShots", "a".repeat(40))));
+    await assertFails(setDoc(doc(admin, "officialPhotographers", "x"), { shots: 1 }));
+    await assertFails(setDoc(doc(admin, "config", "relay"), { autoApprove: true }));
+  });
+});
+
 describe("aggregates/{docId}", () => {
   it("is readable by staff, not by a guest, and never client-writable", async () => {
     await seed(async (db) => {

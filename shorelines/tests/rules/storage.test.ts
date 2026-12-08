@@ -115,6 +115,29 @@ describe("gallery/{ownerUid}/{photoId} — the single wedding gallery", () => {
   });
 });
 
+describe("official photographers — official-proxies/ and official- gallery folders", () => {
+  it("closes official-proxies/ to every client — previews are served by token URL only", async () => {
+    for (const role of ["admin", "couple"]) {
+      const db = testEnv.authenticatedContext(`${role}-1`, { role }).storage();
+      await assertFails(getBytes(ref(db, "official-proxies/abc.jpg")));
+      await assertFails(
+        uploadBytes(ref(db, "official-proxies/abc.jpg"), SMALL_IMAGE, { contentType: "image/jpeg" })
+      );
+    }
+  });
+
+  it("refuses a client writing into an official- gallery folder, even under its own uid", async () => {
+    // Only reachable with a uid that starts official-, which Firebase Auth
+    // never issues — the rule is there in case one ever is.
+    const sneaky = testEnv.authenticatedContext("official-photog1").storage();
+    await assertFails(
+      uploadBytes(ref(sneaky, "gallery/official-photog1/abcdefgh1234"), SMALL_IMAGE, {
+        contentType: "image/jpeg",
+      })
+    );
+  });
+});
+
 describe("memories/{ownerUid}/{fileId} — voice notes", () => {
   it("lets a guest write only under their own uid, and refuses read-back", async () => {
     const ownerStorage = testEnv.authenticatedContext("guest-1").storage();

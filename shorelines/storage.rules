@@ -19,6 +19,16 @@ service firebase.storage {
 
     function isCouple() { return roleRank() >= 2; }
 
+    // Official photographers' previews and review thumbnails
+    // (docs/face-search/Camera_Relay.md). Written by the `relay` function with
+    // the Admin SDK and opened only through the download-token URLs stored on
+    // `officialShots/{sha1}`, which only the couple can read. No client path,
+    // admin included — the catch-all below would refuse it too; this block
+    // exists so nobody "fixes" the review screen by opening it.
+    match /official-proxies/{allPaths=**} {
+      allow read, write: if false;
+    }
+
     // The single wedding gallery (docs/Single_Gallery_Plan.md). Guests write
     // untouched originals here; processGalleryPhoto reads them and writes the
     // display/thumbnail copies under gallery-derived/, which no client reaches
@@ -41,6 +51,10 @@ service firebase.storage {
       allow create: if isSignedIn()
                     && resource == null
                     && request.auth.uid == ownerUid
+                    // `official-…` is the relay's folder; processGalleryPhoto
+                    // skips the guest limits there (cameraRelay.ts), so no
+                    // client may write into one.
+                    && !ownerUid.matches('official-.*')
                     && photoId.matches('^[A-Za-z0-9_-]{8,64}$')
                     && request.resource.size < 25 * 1024 * 1024
                     && request.resource.contentType.matches('image/.*');
