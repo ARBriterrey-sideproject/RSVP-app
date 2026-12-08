@@ -441,6 +441,19 @@ export function isFaceSearchOpen(config: WeddingConfig = weddingConfig): boolean
 }
 
 /**
+ * Which downloads guests are offered from the gallery: none, the web-size
+ * display copy, or that plus a full-size copy. Downloads default on and full
+ * size off (docs/face-search/Gallery_Extras.md); getGalleryDownload checks the
+ * same switches again before handing out a full-size link.
+ */
+export function galleryDownloads(
+  config: WeddingConfig = weddingConfig
+): { enabled: boolean; original: boolean } {
+  const enabled = config.photos?.downloadsEnabled !== false;
+  return { enabled, original: enabled && config.photos?.originalDownloads === true };
+}
+
+/**
  * Whether the Photos tab leads anywhere: during uploads, or whenever the
  * gallery is open — which can be long after the weekend.
  */

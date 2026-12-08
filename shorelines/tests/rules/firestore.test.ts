@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, it } from "vitest";
 import { assertFails, assertSucceeds, type RulesTestEnvironment } from "@firebase/rules-unit-testing";
-import { collection, collectionGroup, doc, getDoc, getDocs, query, setDoc, updateDoc, deleteDoc, where, type Firestore } from "firebase/firestore";
+import { addDoc, collection, collectionGroup, doc, getDoc, getDocs, query, serverTimestamp, setDoc, Timestamp, updateDoc, deleteDoc, where, type Firestore } from "firebase/firestore";
 import { makeFirestoreTestEnv } from "./env";
 
 /**
@@ -523,5 +523,125 @@ describe("catch-all", () => {
       .firestore();
     await assertFails(getDoc(doc(adminDb, "somethingElse", "x")));
     await assertFails(setDoc(doc(adminDb, "somethingElse", "x"), { a: 1 }));
+  });
+});
+
+// ---- Gallery extras (docs/face-search/Gallery_Extras.md) -------------------
+// Kept in this file rather than their own: every suite here clears the one
+// emulator database before each case, and a second file running in parallel
+// would have its seed wiped mid-test.
+
+describe("galleryEvents/{id} — the gallery activity log", () => {
+  const event = (uid: string, extra: Record<string, unknown> = {}) => ({
+    uid,
+    kind: "download",
+    photoId: "photo-0001",
+    meta: { size: "web" },
+    createdAt: serverTimestamp(),
+    ...extra,
+  });
+  const guestDb = (uid = "guest-1") => testEnv.authenticatedContext(uid).firestore();
+
+  it("lets a signed-in guest append their own well-formed event", async () => {
+    const db = guestDb();
+    await assertSucceeds(addDoc(collection(db, "galleryEvents"), event("guest-1")));
+    await assertSucceeds(
+      addDoc(collection(db, "galleryEvents"), event("guest-1", { kind: "qr_open", photoId: null, meta: { src: "qr" } }))
+    );
+    await assertSucceeds(
+      addDoc(collection(db, "galleryEvents"), { uid: "guest-1", kind: "gallery_open", createdAt: serverTimestamp() })
+    );
+  });
+
+  it("refuses an event signed with someone else's uid, or signed out", async () => {
+    await assertFails(addDoc(collection(guestDb(), "galleryEvents"), event("guest-2")));
+    const anon = testEnv.unauthenticatedContext().firestore();
+    await assertFails(addDoc(collection(anon, "galleryEvents"), event("guest-1")));
+  });
+
+  it("refuses an unknown kind, a client clock, extra keys or a fat meta", async () => {
+    const db = guestDb();
+    const add = (data: Record<string, unknown>) => addDoc(collection(db, "galleryEvents"), data);
+    await assertFails(add(event("guest-1", { kind: "selfie" })));
+    await assertFails(add(event("guest-1", { createdAt: Timestamp.fromMillis(0) })));
+    await assertFails(add(event("guest-1", { userAgent: "Mozilla/5.0" })));
+    await assertFails(add(event("guest-1", { meta: { size: "web", ip: "10.0.0.1" } })));
+    await assertFails(add(event("guest-1", { meta: { src: "x".repeat(200) } })));
+    await assertFails(add(event("guest-1", { photoId: "../../etc" })));
+  });
+
+  it("refuses a client claiming a full-size download (the server logs those)", async () => {
+    await assertFails(
+      addDoc(collection(guestDb(), "galleryEvents"), event("guest-1", { meta: { size: "original" } }))
+    );
+  });
+
+  it("is append-only and unreadable from any client, admin included", async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "galleryEvents", "e1"), { uid: "guest-1", kind: "view", createdAt: Timestamp.now() });
+    });
+    const owner = guestDb();
+    await assertFails(getDoc(doc(owner, "galleryEvents", "e1")));
+    await assertFails(updateDoc(doc(owner, "galleryEvents", "e1"), { kind: "download" }));
+    await assertFails(deleteDoc(doc(owner, "galleryEvents", "e1")));
+    const admin = testEnv.authenticatedContext("admin-1", { role: "admin" }).firestore();
+    await assertFails(getDocs(collection(admin, "galleryEvents")));
+  });
+});
+
+describe("galleryFavourites/{uid_photoId} — a guest's hearts", () => {
+  beforeEach(async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "galleryPhotos", "shown-0001"), { ownerUid: "guest-9", status: "ready", visible: true });
+      await setDoc(doc(db, "galleryPhotos", "hidden-0001"), { ownerUid: "guest-9", status: "ready", visible: false });
+      await setDoc(doc(db, "galleryPhotos", "busy-00001"), { ownerUid: "guest-9", status: "processing", visible: true });
+    });
+  });
+  const heart = (uid: string, photoId: string) => ({ uid, photoId, createdAt: serverTimestamp() });
+
+  it("lets a guest heart a visible, ready photo, read it back and remove it", async () => {
+    const db = testEnv.authenticatedContext("guest-1").firestore();
+    const ref = doc(db, "galleryFavourites", "guest-1_shown-0001");
+    await assertSucceeds(setDoc(ref, heart("guest-1", "shown-0001")));
+    await assertSucceeds(getDoc(ref));
+    await assertSucceeds(
+      getDocs(query(collection(db, "galleryFavourites"), where("uid", "==", "guest-1")))
+    );
+    await assertSucceeds(deleteDoc(ref));
+  });
+
+  it("refuses a heart on a hidden, unprocessed or missing photo", async () => {
+    const db = testEnv.authenticatedContext("guest-1").firestore();
+    await assertFails(setDoc(doc(db, "galleryFavourites", "guest-1_hidden-0001"), heart("guest-1", "hidden-0001")));
+    await assertFails(setDoc(doc(db, "galleryFavourites", "guest-1_busy-00001"), heart("guest-1", "busy-00001")));
+    await assertFails(setDoc(doc(db, "galleryFavourites", "guest-1_nothing-001"), heart("guest-1", "nothing-001")));
+  });
+
+  it("refuses a heart filed under another guest, or under the wrong id", async () => {
+    const db = testEnv.authenticatedContext("guest-1").firestore();
+    await assertFails(setDoc(doc(db, "galleryFavourites", "guest-2_shown-0001"), heart("guest-2", "shown-0001")));
+    await assertFails(setDoc(doc(db, "galleryFavourites", "anything"), heart("guest-1", "shown-0001")));
+    await assertFails(
+      setDoc(doc(db, "galleryFavourites", "guest-1_shown-0001"), { ...heart("guest-1", "shown-0001"), note: "x" })
+    );
+  });
+
+  it("keeps hearts private: no reading, listing or deleting someone else's", async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "galleryFavourites", "guest-2_shown-0001"), {
+        uid: "guest-2",
+        photoId: "shown-0001",
+        createdAt: Timestamp.now(),
+      });
+    });
+    const db = testEnv.authenticatedContext("guest-1").firestore();
+    await assertFails(getDoc(doc(db, "galleryFavourites", "guest-2_shown-0001")));
+    await assertFails(getDocs(collection(db, "galleryFavourites")));
+    await assertFails(deleteDoc(doc(db, "galleryFavourites", "guest-2_shown-0001")));
+    await assertFails(
+      updateDoc(doc(testEnv.authenticatedContext("guest-2").firestore(), "galleryFavourites", "guest-2_shown-0001"), {
+        photoId: "hidden-0001",
+      })
+    );
   });
 });

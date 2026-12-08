@@ -47,6 +47,10 @@ export interface LiveConfigUpdate {
   photographerGalleryUrl?: string | null;
   /** Face search's kill switch. Couple rank. */
   faceSearchEnabled?: boolean;
+  /** Gallery downloads' kill switch. Couple rank. */
+  downloadsEnabled?: boolean;
+  /** Full-size gallery downloads. Couple rank. */
+  originalDownloads?: boolean;
 }
 
 /**

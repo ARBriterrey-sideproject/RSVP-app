@@ -262,6 +262,13 @@ export interface PhotosConfig {
    * the gallery itself is open.
    */
   faceSearchEnabled?: boolean;
+  /**
+   * Runtime-only. Whether guests are offered a download button at all — the
+   * couple's kill switch (docs/face-search/Gallery_Extras.md). Absent means on.
+   */
+  downloadsEnabled?: boolean;
+  /** Runtime-only. Whether that button also offers a full-size copy. Absent means off. */
+  originalDownloads?: boolean;
   /** The face-search consent's facts. Compiled, because guests agree to them. */
   faceSearch?: FaceSearchConfig;
 }
@@ -347,6 +354,10 @@ export interface WeddingOverlay {
   photographerGalleryUrl?: string;
   /** Face search's kill switch. Couple rank. */
   faceSearchEnabled?: boolean;
+  /** Gallery downloads' kill switch; absent means on. Couple rank. */
+  downloadsEnabled?: boolean;
+  /** Full-size gallery downloads; absent means off. Couple rank. */
+  originalDownloads?: boolean;
   /** ISO 8601. Written server-side; shown in the dashboard as "last edited". */
   updatedAt?: string;
   /** The staff uid that last wrote this. Audit only, never rendered to guests. */
