@@ -1715,6 +1715,8 @@ export const updateWeddingLive = onCall(
       photoUploadsCloseAt,
       photographerGalleryUrl,
       faceSearchEnabled,
+      downloadsEnabled,
+      originalDownloads,
     } = (request.data ?? {}) as {
       events?: unknown;
       schedule?: unknown;
@@ -1725,6 +1727,8 @@ export const updateWeddingLive = onCall(
       photoUploadsCloseAt?: unknown;
       photographerGalleryUrl?: unknown;
       faceSearchEnabled?: unknown;
+      downloadsEnabled?: unknown;
+      originalDownloads?: unknown;
     };
 
     const touchesTimes = events !== undefined || schedule !== undefined;
@@ -1735,7 +1739,9 @@ export const updateWeddingLive = onCall(
       galleryOpen !== undefined ||
       photoUploadsCloseAt !== undefined ||
       photographerGalleryUrl !== undefined ||
-      faceSearchEnabled !== undefined;
+      faceSearchEnabled !== undefined ||
+      downloadsEnabled !== undefined ||
+      originalDownloads !== undefined;
     assert(
       touchesTimes ||
         touchesContacts ||
@@ -1947,6 +1953,17 @@ export const updateWeddingLive = onCall(
       );
       update.faceSearchEnabled = faceSearchEnabled;
     }
+    // Gallery downloads (docs/face-search/Gallery_Extras.md). Read with these
+    // defaults by getGalleryDownload and src/content/overlay.ts: downloads on,
+    // full size off.
+    if (downloadsEnabled !== undefined) {
+      assert(typeof downloadsEnabled === "boolean", "downloadsEnabled must be a boolean");
+      update.downloadsEnabled = downloadsEnabled;
+    }
+    if (originalDownloads !== undefined) {
+      assert(typeof originalDownloads === "boolean", "originalDownloads must be a boolean");
+      update.originalDownloads = originalDownloads;
+    }
     if (photoUploadsCloseAt !== undefined) {
       update.photoUploadsCloseAt =
         photoUploadsCloseAt === null
@@ -2031,6 +2048,8 @@ export const getWeddingLive = onRequest(
         photoUploadsCloseAt: data.photoUploadsCloseAt,
         photographerGalleryUrl: data.photographerGalleryUrl,
         faceSearchEnabled: data.faceSearchEnabled,
+        downloadsEnabled: data.downloadsEnabled,
+        originalDownloads: data.originalDownloads,
         updatedAt: data.updatedAt,
         updatedBy: data.updatedBy,
       });
@@ -2471,3 +2490,5 @@ export const getGalleryOriginal = onCall(
   }
 );
 export * from "./faceSearch";
+
+export * from "./galleryExtras";

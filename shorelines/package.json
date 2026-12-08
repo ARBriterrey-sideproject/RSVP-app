@@ -10,7 +10,7 @@
     "intake": "node scripts/intake.mjs",
     "test:unit": "vitest run tests/unit",
     "test:rules": "vitest run tests/rules",
-    "test:functions": "vitest run tests/functions",
+    "test:functions": "vitest run tests/functions --no-file-parallelism",
     "test:emulators": "firebase emulators:exec --project demo-shorelines --only auth,firestore,functions,storage \"npm run test:rules && npm run test:functions\"",
     "test:e2e": "playwright test",
     "test": "npm run test:emulators"

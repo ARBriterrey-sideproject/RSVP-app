@@ -35,6 +35,7 @@ import { reindexGalleryFaces } from "@/lib/firebase/faceSearch";
 import { eventAt, groupIntoSections, placeOf, UNCATEGORIZED } from "@/lib/gallery/sections";
 import { joinInstant, splitInstant } from "@/lib/wedding/instant";
 import { Field, PanelNote, SaveBar } from "./panelKit";
+import { GalleryDownloadSettings } from "./GalleryDownloadSettings";
 
 type StateFilter = "all" | "review" | "visible" | "hidden" | "slideshow" | "attention";
 
@@ -202,6 +203,7 @@ export function GalleryPanel({
       </PanelNote>
 
       {canManage ? <GallerySettings config={config} overlay={overlay} /> : null}
+      {canManage ? <GalleryDownloadSettings overlay={overlay} /> : null}
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 font-sans text-[13px]">
         <a

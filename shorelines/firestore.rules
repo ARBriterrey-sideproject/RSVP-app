@@ -230,6 +230,77 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // ---- Gallery extras: activity log and favourites -----------------------
+    // docs/face-search/Gallery_Extras.md. Both are direct client writes, the
+    // one exception to the "callables only" rule above, because nothing in
+    // them is sensitive and a callable round trip per heart or per photo
+    // viewed would cost the guest more than the data is worth. What a rule
+    // can't check, the analytics never trust: counts are of distinct guests,
+    // and original-size downloads are logged by getGalleryDownload instead.
+
+    // Append-only. Nobody reads this from a client, admin included:
+    // getGalleryAnalytics reads it with the Admin SDK and hands back counts.
+    // No IP address, user agent, selfie or face data ever goes in — the key
+    // list below is the whole schema.
+    match /galleryEvents/{eventId} {
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasOnly(['uid', 'kind', 'photoId', 'meta', 'createdAt'])
+        && request.resource.data.keys().hasAll(['uid', 'kind', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.kind in
+             ['qr_open', 'gallery_open', 'view', 'favourite', 'unfavourite', 'download', 'upload']
+        && request.resource.data.createdAt == request.time
+        && galleryEventPhotoOk(request.resource.data.get('photoId', null))
+        && galleryEventMetaOk(request.resource.data.get('meta', null));
+      allow read, update, delete: if false;
+    }
+
+    // Same shape as GALLERY_PHOTO_ID in functions/src/shared.ts.
+    function galleryEventPhotoOk(photoId) {
+      return photoId == null
+        || (photoId is string && photoId.matches('^[A-Za-z0-9_-]{8,64}$'));
+    }
+
+    // Two known keys and nothing else, so a guest can't park a blob here.
+    // `size` is 'web' only: an original-size download is logged server-side,
+    // so a client claiming one would only be counting it twice.
+    function galleryEventMetaOk(meta) {
+      return meta == null
+        || (meta is map
+            && meta.keys().hasOnly(['src', 'size'])
+            && (!('src' in meta) || (meta.src is string && meta.src.size() <= 24))
+            && (!('size' in meta) || meta.size == 'web'));
+    }
+
+    // One doc per heart, id `{uid}_{photoId}`, so a second heart on the same
+    // photo is the same doc and favouriting can't inflate a count. Private to
+    // the guest. A heart can only go on a photo guests can actually see;
+    // one already given stays when the photo is later hidden (the client
+    // filters it out against the live feed) and is deleted with the photo by
+    // the onGalleryPhotoDeleted trigger.
+    match /galleryFavourites/{favId} {
+      allow get, list: if isSignedIn() && resource.data.uid == request.auth.uid;
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasOnly(['uid', 'photoId', 'createdAt'])
+        && request.resource.data.keys().hasAll(['uid', 'photoId', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.photoId is string
+        && request.resource.data.photoId.matches('^[A-Za-z0-9_-]{8,64}$')
+        && favId == request.auth.uid + '_' + request.resource.data.photoId
+        && request.resource.data.createdAt == request.time
+        && favouritablePhoto(request.resource.data.photoId);
+      allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
+      allow update: if false;
+    }
+
+    function favouritablePhoto(photoId) {
+      let path = /databases/$(database)/documents/galleryPhotos/$(photoId);
+      return exists(path)
+        && get(path).data.get('visible', false) == true
+        && get(path).data.get('status', '') == 'ready';
+    }
+    // ---- End gallery extras --------------------------------------------------
+
     function galleryOpen() {
       return exists(/databases/$(database)/documents/config/live)
         && get(/databases/$(database)/documents/config/live)

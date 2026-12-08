@@ -80,7 +80,9 @@ function mergePhotos(
   if (
     !uploadsCloseAt &&
     overlay.galleryOpen === undefined &&
-    overlay.faceSearchEnabled === undefined
+    overlay.faceSearchEnabled === undefined &&
+    overlay.downloadsEnabled === undefined &&
+    overlay.originalDownloads === undefined
   ) {
     return base;
   }
@@ -90,6 +92,10 @@ function mergePhotos(
     uploadsCloseAt: uploadsCloseAt ?? "",
     galleryOpen: overlay.galleryOpen === true,
     faceSearchEnabled: overlay.faceSearchEnabled === true,
+    // On unless switched off, unlike the others: the setup doc's suggested
+    // default is web-size downloads on, full size off.
+    downloadsEnabled: overlay.downloadsEnabled !== false,
+    originalDownloads: overlay.originalDownloads === true,
     photographerGalleryUrl:
       typeof overlay.photographerGalleryUrl === "string" &&
       overlay.photographerGalleryUrl.startsWith("https://")

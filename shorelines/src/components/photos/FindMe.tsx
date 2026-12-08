@@ -31,6 +31,7 @@ import {
 } from "@/lib/firebase/faceSearch";
 import { StepPhone } from "@/components/rsvp/steps/StepPhone";
 import { Lightbox } from "./Lightbox";
+import type { DownloadPolicy } from "./PhotoActions";
 
 type Stage = "phone" | "consent" | "selfie" | "searching" | "results";
 
@@ -38,7 +39,10 @@ export function FindMe({
   consentVersion,
   retainUntil,
   contact,
+  downloads,
 }: {
+  /** The couple's download switches, so a match obeys them like the gallery does. */
+  downloads: DownloadPolicy;
   consentVersion: string;
   /** ISO date; face data is deleted by then. */
   retainUntil: string;
@@ -170,7 +174,7 @@ export function FindMe({
       ) : stage === "selfie" ? (
         <SelfiePicker onPick={search} />
       ) : (
-        <Results result={result!} onAgain={() => setResult(null)} />
+        <Results result={result!} downloads={downloads} onAgain={() => setResult(null)} />
       )}
 
       {refusal ? (
@@ -231,7 +235,15 @@ function SelfiePicker({ onPick }: { onPick: (file: File) => void }) {
   );
 }
 
-function Results({ result, onAgain }: { result: FaceSearchResult; onAgain: () => void }) {
+function Results({
+  result,
+  downloads,
+  onAgain,
+}: {
+  result: FaceSearchResult;
+  downloads: DownloadPolicy;
+  onAgain: () => void;
+}) {
   const t = useTranslations("photos.find");
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<{ list: "confident" | "possible"; index: number } | null>(null);
@@ -304,6 +316,7 @@ function Results({ result, onAgain }: { result: FaceSearchResult; onAgain: () =>
             setConfirming(null);
             setOpen(null);
           }}
+          downloads={downloads}
           extra={(photo) =>
             confirming === photo.id ? (
               <div className="flex flex-col items-center gap-2 text-center font-sans text-[13px] text-foam">

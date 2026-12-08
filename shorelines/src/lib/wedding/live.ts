@@ -166,6 +166,10 @@ function decodeOverlay(raw: unknown): WeddingOverlay | null {
     galleryOpen: typeof raw.galleryOpen === "boolean" ? raw.galleryOpen : undefined,
     faceSearchEnabled:
       typeof raw.faceSearchEnabled === "boolean" ? raw.faceSearchEnabled : undefined,
+    downloadsEnabled:
+      typeof raw.downloadsEnabled === "boolean" ? raw.downloadsEnabled : undefined,
+    originalDownloads:
+      typeof raw.originalDownloads === "boolean" ? raw.originalDownloads : undefined,
     photoUploadsCloseAt:
       typeof raw.photoUploadsCloseAt === "string" ? raw.photoUploadsCloseAt : undefined,
     photographerGalleryUrl:
