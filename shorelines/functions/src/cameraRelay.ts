@@ -4,21 +4,30 @@
  * stack; docs/face-search/Camera_Relay.md says what changed and why.
  *
  *   camera ──SFTP──▶ relay laptop (shorelines/relay/relay_agent.py)
- *     keeps every original on its own disk, sends a ~1600 px preview + scores
+ *     keeps every original on its own disk, scores every frame, and sends a
+ *     ~1600 px preview + scores — or, for a frame it scores as a likely
+ *     reject, the scores alone (status "culled": no pixels leave the laptop)
  *   ──POST /ingest──▶ `relay` (here): stores the preview, groups the burst,
- *     suggests the best frame → `officialShots/{sha1}`, status "proxy"
+ *     suggests its keepers → `officialShots/{sha1}`, status "proxy"
  *   ──review screen (/dashboard/review)──▶ `decideOfficialShots`
- *     approve → "approved" + a photoId; reject → "rejected" (never uploaded)
+ *     ticked frames → "approved" + a photoId; unticked → "kept_in_burst"
+ *     (still reviewable, never uploaded unless picked later); bin → "binned"
+ *     (restorable); reopen/keep/restore undo any of it; rescue asks the
+ *     laptop for a culled frame's preview
  *   ──GET /wanted, POST /original──▶ the relay sends approved originals only,
  *     saved to `gallery/official-{photographer}/{photoId}` → "uploaded"
  *   ──processGalleryPhoto (index.ts)──▶ the ordinary gallery pipeline, which
  *     auto-approves the photo when its camera time places it in an event.
  *
+ * Nothing here deletes a frame. The only delete is the retention script
+ * (functions/scripts/purge-rejected-shots.mjs), and it touches "binned" only.
+ *
  * Review state lives in `officialShots`, never on `galleryPhotos`: guests can
- * read an approved gallery doc, and a rejected frame's scores and preview link
- * are nobody's business but the reviewer's. Rules: couple-rank read, no client
- * write. Previews live under `official-proxies/`, closed to every client and
- * served by download-token URL only, exactly like `gallery-derived/`.
+ * read an approved gallery doc, and a binned frame's scores and preview link
+ * are nobody's business but the reviewer's. Rules: reviewer-rank read (the
+ * `photographer` role and up), no client write. Previews live under
+ * `official-proxies/`, closed to every client and served by download-token
+ * URL only, exactly like `gallery-derived/`.
  *
  * The relay holds one credential: a bearer token (`RELAY_TOKEN`). Bytes are
  * proxied through this function on purpose, so a venue laptop never holds a
@@ -30,8 +39,10 @@ import {
   FieldValue,
   Timestamp,
   type DocumentData,
+  type DocumentReference,
   type DocumentSnapshot,
   type QueryDocumentSnapshot,
+  type Transaction,
 } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import { HttpsError, onCall, onRequest, type Request } from "firebase-functions/v2/https";
@@ -39,7 +50,19 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import { logger } from "firebase-functions/v2";
 import type { Response } from "express";
 import sharp from "sharp";
-import { MAX_BURST_FRAMES, cameraTimeToDate, isPhash, joinsBurst, suggestForGroup } from "./culling";
+import {
+  HHMM,
+  MAX_BURST_FRAMES,
+  cameraTimeToDate,
+  inNightWindow,
+  isKeeper,
+  isPhash,
+  isRejectReason,
+  joinsBurst,
+  suggestForGroup,
+  type AutoApproveSettings,
+  type RejectReason,
+} from "./culling";
 import {
   ENFORCE_APP_CHECK,
   RANK,
@@ -47,6 +70,7 @@ import {
   assert,
   db,
   rankOf,
+  rotateDownloadToken,
   storageTokenUrl,
   type Bucket,
 } from "./shared";
@@ -73,11 +97,51 @@ export const MAX_OFFICIAL_ORIGINAL_BYTES = 30 * 1024 * 1024;
 const MAX_DECIDE = 500;
 const WANTED_PAGE = 200;
 
-export const RELAY_SETTINGS_DEFAULTS = { autoApprove: false, afterMinutes: 60 } as const;
+/**
+ * On by default since the 9 Dec revision (it was off): at night nobody is
+ * reviewing, and guests should still wake up to photos. Only inside the night
+ * window, only after an hour unreviewed, and every auto decision is undoable.
+ */
+export const RELAY_SETTINGS_DEFAULTS: AutoApproveSettings = {
+  autoApprove: true,
+  afterMinutes: 60,
+  nightStart: "22:00",
+  nightEnd: "07:00",
+};
 const AFTER_MINUTES_MIN = 10;
 const AFTER_MINUTES_MAX = 720;
+const DISPLAY_NAME_MAX = 60;
 
-export type ShotStatus = "proxy" | "approved" | "uploaded" | "rejected";
+/**
+ * proxy          waiting for review, preview on the server
+ * culled         scored a likely reject on the laptop: numbers only, no preview
+ *                (a "Rescue" sets previewWanted and the laptop sends one)
+ * kept_in_burst  not ticked when its burst was decided: stays reviewable, no
+ *                original uploaded unless it is picked later
+ * approved       ticked; its original is wanted from the laptop
+ * uploaded       the original is in the gallery
+ * binned         explicitly binned; restorable, the only state purged later
+ */
+export type ShotStatus =
+  | "proxy"
+  | "culled"
+  | "kept_in_burst"
+  | "approved"
+  | "uploaded"
+  | "binned";
+
+export const DECIDE_ACTIONS = ["approve", "keep", "bin", "restore", "reopen", "rescue"] as const;
+export type DecideAction = (typeof DECIDE_ACTIONS)[number];
+
+/** Which states each action moves a shot out of. Anything else is skipped. */
+const ACTION_FROM: Record<DecideAction, readonly ShotStatus[]> = {
+  approve: ["proxy", "kept_in_burst"],
+  keep: ["proxy", "approved", "uploaded"],
+  bin: ["proxy", "kept_in_burst", "culled"],
+  restore: ["binned"],
+  reopen: ["kept_in_burst", "approved", "uploaded"],
+  rescue: ["culled"],
+};
 
 /* ---------------------------------------------------------------- auth -- */
 
@@ -162,6 +226,110 @@ interface IngestBody {
   clip_pct?: unknown;
   phash?: unknown;
   proxy_b64?: unknown;
+  /** The laptop scored this frame a likely reject and kept its pixels. */
+  culled?: unknown;
+  cull_reason?: unknown;
+}
+
+/** One frame of a burst, as the suggestion needs it. */
+interface Member {
+  id: string;
+  takenAtMs: number;
+  sharpness: number;
+  lumaMean: number;
+  clipPct: number;
+  phash: string;
+  culled: boolean;
+  cullReason: RejectReason | null;
+  doc: DocumentSnapshot | null;
+}
+
+/**
+ * A frame with no preview on the server is a culled one, whatever its status
+ * (a culled frame can be binned and restored): the suggestion must never make
+ * a frame nobody can see a keeper.
+ */
+function memberOf(doc: DocumentSnapshot, overrides: Partial<Member> = {}): Member {
+  const reason = doc.get("cullReason");
+  return {
+    id: doc.id,
+    takenAtMs: (doc.get("takenAt") as Timestamp | null)?.toMillis?.() ?? 0,
+    sharpness: Number(doc.get("sharpness")) || 0,
+    lumaMean: Number(doc.get("lumaMean")),
+    clipPct: Number(doc.get("clipPct")) || 0,
+    phash: String(doc.get("phash") ?? ""),
+    culled: typeof doc.get("proxyPath") !== "string",
+    cullReason: isRejectReason(reason) ? reason : null,
+    doc,
+    ...overrides,
+  };
+}
+
+/**
+ * Re-ranks a burst and writes every changed suggestion. Returns the
+ * suggestion for `focus` (a frame whose doc is written by the caller).
+ */
+function resuggest(
+  tx: Transaction,
+  members: Member[],
+  focus: string
+): { cullScore: number; suggested: string; rejectReason: RejectReason | null } {
+  members.sort((a, b) => a.takenAtMs - b.takenAtMs || a.id.localeCompare(b.id));
+  const suggestions = new Map(suggestForGroup(members).map((s) => [s.id, s]));
+  for (const member of members) {
+    if (!member.doc || member.id === focus) continue;
+    const next = suggestions.get(member.id)!;
+    if (
+      member.doc.get("suggested") !== next.suggested ||
+      member.doc.get("cullScore") !== next.cullScore ||
+      member.doc.get("rejectReason") !== next.rejectReason
+    ) {
+      tx.update(member.doc.ref, {
+        cullScore: next.cullScore,
+        suggested: next.suggested,
+        rejectReason: next.rejectReason,
+      });
+    }
+  }
+  const mine = suggestions.get(focus)!;
+  return { cullScore: mine.cullScore, suggested: mine.suggested, rejectReason: mine.rejectReason };
+}
+
+/** Re-encodes the relay's preview and makes the review thumbnail. */
+async function previewCopies(b64: string): Promise<{ proxy: Buffer; thumb: Buffer }> {
+  // Re-encoded, not stored as sent: whatever the relay's Pillow left in the
+  // file (EXIF, GPS, a colour profile) stays out of the copy reviewers open.
+  const raw = Buffer.from(b64, "base64");
+  try {
+    const meta = await sharp(raw).metadata();
+    if (meta.format !== "jpeg") throw new Error("not a JPEG");
+    if ((meta.width ?? 0) > MAX_PROXY_EDGE || (meta.height ?? 0) > MAX_PROXY_EDGE) {
+      throw new Error("larger than a preview");
+    }
+    const proxy = await sharp(raw).rotate().jpeg({ quality: 78, mozjpeg: true }).toBuffer();
+    const thumb = await sharp(proxy)
+      .resize({ width: REVIEW_THUMB_EDGE, height: REVIEW_THUMB_EDGE, fit: "inside" })
+      .jpeg({ quality: 70, mozjpeg: true })
+      .toBuffer();
+    return { proxy, thumb };
+  } catch (error) {
+    throw new BadRequest(`proxy_b64 is not a usable JPEG preview (${String(error)})`);
+  }
+}
+
+async function savePreview(
+  sha1: string,
+  b64: string
+): Promise<{ proxyPath: string; proxyUrl: string; thumbPath: string; thumbUrl: string }> {
+  const { proxy, thumb } = await previewCopies(b64);
+  const bucket = getStorage().bucket();
+  const proxyPath = `official-proxies/${sha1}.jpg`;
+  const thumbPath = `official-proxies/${sha1}-thumb.jpg`;
+  const [proxyUrl, thumbUrl] = await Promise.all([
+    savePrivateCopy(bucket, proxyPath, proxy, derivedToken("proxy", sha1)),
+    savePrivateCopy(bucket, thumbPath, thumb, derivedToken("thumb", sha1)),
+  ]);
+  return { proxyPath, proxyUrl, thumbPath, thumbUrl };
 }
 
 async function ingest(req: Request, res: Response): Promise<void> {
@@ -182,55 +350,49 @@ async function ingest(req: Request, res: Response): Promise<void> {
   if (body.taken_at != null && takenAt === null) {
     throw new BadRequest("taken_at must be YYYY-MM-DDTHH:MM:SS camera time, or null");
   }
-  if (typeof body.proxy_b64 !== "string" || body.proxy_b64.length === 0) {
-    throw new BadRequest("proxy_b64 is required");
+  if (body.culled !== undefined && typeof body.culled !== "boolean") {
+    throw new BadRequest("culled must be true or false");
   }
-  if (body.proxy_b64.length > Math.ceil((MAX_PROXY_BYTES * 4) / 3) + 4) {
-    throw new BadRequest("the preview is too large");
+  const culled = body.culled === true;
+  const hasPreview = body.proxy_b64 !== undefined && body.proxy_b64 !== null;
+  let cullReason: RejectReason | null = null;
+  if (culled) {
+    // The point of culling on the laptop is that these pixels never leave it.
+    if (hasPreview) throw new BadRequest("a culled frame carries no preview");
+    if (!isRejectReason(body.cull_reason)) {
+      throw new BadRequest("cull_reason must be soft or exposure");
+    }
+    cullReason = body.cull_reason;
+  } else {
+    if (typeof body.proxy_b64 !== "string" || body.proxy_b64.length === 0) {
+      throw new BadRequest("proxy_b64 is required unless the frame is culled");
+    }
+    if (body.proxy_b64.length > Math.ceil((MAX_PROXY_BYTES * 4) / 3) + 4) {
+      throw new BadRequest("the preview is too large");
+    }
   }
 
   const ref = db.collection(SHOTS).doc(sha1);
   const before = await ref.get();
   if (before.exists) {
+    if (!culled && typeof before.get("proxyPath") !== "string") {
+      // A culled frame's preview arriving after a reviewer pressed Rescue.
+      await rescued(ref, sha1, body.proxy_b64 as string, res);
+      return;
+    }
     // A camera resend, a relay restart, a retry after a timeout: all harmless.
     res.status(200).json({ ok: true, duplicate: true, status: before.get("status") });
     return;
   }
 
-  // Re-encoded, not stored as sent: whatever the relay's Pillow left in the
-  // file (EXIF, GPS, a colour profile) stays out of the copy reviewers open.
-  const raw = Buffer.from(body.proxy_b64, "base64");
-  let proxy: Buffer;
-  let thumb: Buffer;
-  try {
-    const meta = await sharp(raw).metadata();
-    if (meta.format !== "jpeg") throw new Error("not a JPEG");
-    if ((meta.width ?? 0) > MAX_PROXY_EDGE || (meta.height ?? 0) > MAX_PROXY_EDGE) {
-      throw new Error("larger than a preview");
-    }
-    proxy = await sharp(raw).rotate().jpeg({ quality: 78, mozjpeg: true }).toBuffer();
-    thumb = await sharp(proxy)
-      .resize({ width: REVIEW_THUMB_EDGE, height: REVIEW_THUMB_EDGE, fit: "inside" })
-      .jpeg({ quality: 70, mozjpeg: true })
-      .toBuffer();
-  } catch (error) {
-    throw new BadRequest(`proxy_b64 is not a usable JPEG preview (${String(error)})`);
-  }
-
-  const bucket = getStorage().bucket();
-  const proxyPath = `official-proxies/${sha1}.jpg`;
-  const thumbPath = `official-proxies/${sha1}-thumb.jpg`;
-  const [proxyUrl, thumbUrl] = await Promise.all([
-    savePrivateCopy(bucket, proxyPath, proxy, derivedToken("proxy", sha1)),
-    savePrivateCopy(bucket, thumbPath, thumb, derivedToken("thumb", sha1)),
-  ]);
+  const preview = culled ? null : await savePreview(sha1, body.proxy_b64 as string);
 
   const result = await db.runTransaction(async (tx) => {
     // Every ingest for this photographer reads and writes this doc, so their
     // ingests commit one at a time and a burst can't be split into two groups
     // by two relay threads racing to its first frame.
     const lockRef = db.collection(PHOTOGRAPHERS).doc(photographer);
-    await tx.get(lockRef);
+    const lock = await tx.get(lockRef);
     const existing = await tx.get(ref);
     if (existing.exists) return { duplicate: true as const, status: existing.get("status") };
 
@@ -238,7 +400,9 @@ async function ingest(req: Request, res: Response): Promise<void> {
     // just after. The relay ingests a photographer's files in order, but a
     // retry or a restart can still deliver a burst's frames out of order, and
     // checking only the predecessor split such a burst into one group per
-    // frame (seen in a dry run with two relay threads).
+    // frame (seen in a dry run with two relay threads). Culled frames take
+    // part like any other: they have a time and a pHash, which is all
+    // grouping needs, so a culled frame still shows up inside its burst.
     const frameOf = (doc: QueryDocumentSnapshot) => {
       const t = doc.get("takenAt");
       return {
@@ -278,41 +442,35 @@ async function ingest(req: Request, res: Response): Promise<void> {
         break;
       }
     }
-    const joins = joinedGroup !== null;
     // Deterministic: a burst is named after its photographer and the first
     // frame that started it.
     const groupId = joinedGroup ?? `${photographer}-${sha1.slice(0, 12)}`;
 
-    const members = [
-      ...(joins ? groupDocs : []).map((doc) => ({
-        id: doc.id,
-        takenAtMs: (doc.get("takenAt") as Timestamp | null)?.toMillis?.() ?? 0,
-        sharpness: Number(doc.get("sharpness")) || 0,
-        lumaMean: Number(doc.get("lumaMean")),
-        clipPct: Number(doc.get("clipPct")) || 0,
-        doc: doc as DocumentSnapshot | null,
-      })),
+    const members: Member[] = [
+      ...groupDocs.map((doc) => memberOf(doc)),
       {
         id: sha1,
         takenAtMs: takenAt?.getTime() ?? 0,
         sharpness,
         lumaMean,
         clipPct,
+        phash,
+        culled,
+        cullReason,
         doc: null,
       },
-    ].sort((a, b) => a.takenAtMs - b.takenAtMs || a.id.localeCompare(b.id));
-    const suggestions = new Map(suggestForGroup(members).map((s) => [s.id, s]));
+    ];
+    const mine = resuggest(tx, members, sha1);
 
-    const mine = suggestions.get(sha1)!;
     tx.set(ref, {
       sha1,
       photographer,
       filename: cleanFilename(body.filename),
       takenAt: takenAt ? Timestamp.fromDate(takenAt) : null,
-      proxyPath,
-      proxyUrl,
-      thumbPath,
-      thumbUrl,
+      proxyPath: preview?.proxyPath ?? null,
+      proxyUrl: preview?.proxyUrl ?? null,
+      thumbPath: preview?.thumbPath ?? null,
+      thumbUrl: preview?.thumbUrl ?? null,
       sharpness,
       lumaMean,
       clipPct,
@@ -321,55 +479,113 @@ async function ingest(req: Request, res: Response): Promise<void> {
       cullScore: mine.cullScore,
       suggested: mine.suggested,
       rejectReason: mine.rejectReason,
-      status: "proxy" satisfies ShotStatus,
+      cullReason,
+      previewWanted: false,
+      status: (culled ? "culled" : "proxy") satisfies ShotStatus,
       reviewedBy: null,
       reviewedAt: null,
+      decidedBy: null,
       photoId: null,
       createdAt: FieldValue.serverTimestamp(),
     });
-    for (const member of members) {
-      if (!member.doc) continue;
-      const next = suggestions.get(member.id)!;
-      if (
-        member.doc.get("suggested") !== next.suggested ||
-        member.doc.get("cullScore") !== next.cullScore ||
-        member.doc.get("rejectReason") !== next.rejectReason
-      ) {
-        tx.update(member.doc.ref, {
-          cullScore: next.cullScore,
-          suggested: next.suggested,
-          rejectReason: next.rejectReason,
-        });
-      }
-    }
     tx.set(
       lockRef,
       {
         photographer,
         shots: FieldValue.increment(1),
         lastIngestAt: FieldValue.serverTimestamp(),
+        // The gallery credits official photos "by <displayName>"; until the
+        // couple name the photographer, the SFTP account name stands in.
+        ...(typeof lock.get("displayName") === "string" ? {} : { displayName: photographer }),
       },
       { merge: true }
     );
-    return { duplicate: false as const, groupId, suggested: mine.suggested };
+    return { duplicate: false as const, groupId, suggested: mine.suggested, culled };
   });
 
   res.status(200).json({ ok: true, ...result });
 }
 
+/**
+ * A rescued frame's preview: attach it, and from then on the frame is like
+ * any other. A culled frame goes back into the review queue; one that was
+ * binned while culled stays in the bin, but would now restore to the queue.
+ * The burst is re-ranked, since a frame it could not see before may be its
+ * best. Idempotent: a second copy finds the preview already there.
+ */
+async function rescued(
+  ref: DocumentReference,
+  sha1: string,
+  b64: string,
+  res: Response
+): Promise<void> {
+  const preview = await savePreview(sha1, b64);
+  const result = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (typeof snap.get("proxyPath") === "string") {
+      return { duplicate: true as const, status: snap.get("status") as ShotStatus };
+    }
+    const groupId = String(snap.get("groupId") ?? "");
+    const groupDocs = groupId
+      ? (await tx.get(db.collection(SHOTS).where("groupId", "==", groupId))).docs
+      : [snap as QueryDocumentSnapshot];
+    const members = groupDocs.map((doc) =>
+      doc.id === sha1 ? memberOf(doc, { culled: false, doc: null }) : memberOf(doc)
+    );
+    if (!members.some((m) => m.id === sha1)) members.push(memberOf(snap, { culled: false, doc: null }));
+    const mine = resuggest(tx, members, sha1);
+    const status = snap.get("status") as ShotStatus;
+    const nextStatus: ShotStatus = status === "culled" ? "proxy" : status;
+    tx.update(ref, {
+      ...preview,
+      previewWanted: false,
+      rescuedAt: FieldValue.serverTimestamp(),
+      status: nextStatus,
+      ...(status === "binned" && snap.get("binnedFrom") === "culled" ? { binnedFrom: "proxy" } : {}),
+      cullScore: mine.cullScore,
+      suggested: mine.suggested,
+      rejectReason: mine.rejectReason,
+    });
+    return { duplicate: false as const, status: nextStatus };
+  });
+  res.status(200).json({ ok: true, rescued: !result.duplicate, ...result });
+}
+
+/**
+ * What the laptop should send next. Previews first: a reviewer pressed
+ * Rescue and is waiting to see the frame. Then approved originals, oldest
+ * approval first. An old agent that predates `kind` only ever sees originals,
+ * because it never culls and so nothing can be rescued.
+ */
 async function wanted(res: Response): Promise<void> {
-  const snap = await db
-    .collection(SHOTS)
-    .where("status", "==", "approved" satisfies ShotStatus)
-    .orderBy("reviewedAt", "asc")
-    .limit(WANTED_PAGE)
-    .get();
+  const [previews, originals] = await Promise.all([
+    db
+      .collection(SHOTS)
+      .where("status", "==", "culled" satisfies ShotStatus)
+      .where("previewWanted", "==", true)
+      .limit(WANTED_PAGE)
+      .get(),
+    db
+      .collection(SHOTS)
+      .where("status", "==", "approved" satisfies ShotStatus)
+      .orderBy("reviewedAt", "asc")
+      .limit(WANTED_PAGE)
+      .get(),
+  ]);
   res.status(200).json({
-    wanted: snap.docs.map((doc) => ({
-      sha1: doc.id,
-      photoId: doc.get("photoId"),
-      photographer: doc.get("photographer"),
-    })),
+    wanted: [
+      ...previews.docs.map((doc) => ({
+        kind: "preview",
+        sha1: doc.id,
+        photographer: doc.get("photographer"),
+      })),
+      ...originals.docs.map((doc) => ({
+        kind: "original",
+        sha1: doc.id,
+        photoId: doc.get("photoId"),
+        photographer: doc.get("photographer"),
+      })),
+    ],
   });
 }
 
@@ -421,12 +637,22 @@ async function original(req: Request, res: Response): Promise<void> {
       contentType: "image/jpeg",
       metadata: { metadata: { officialSha1: sha1, photographer } },
     });
-  await ref.update({
-    status: "uploaded" satisfies ShotStatus,
-    originalPath: path,
-    originalBytes: bytes.length,
-    uploadedAt: FieldValue.serverTimestamp(),
+  // A reviewer may have un-approved the shot while the bytes were in flight.
+  // The original is kept either way (originalPath), so a later approval finds
+  // it instead of asking the laptop again; only an approved shot becomes
+  // "uploaded".
+  const landed = await db.runTransaction(async (tx) => {
+    const now = await tx.get(ref);
+    const still = now.get("status") === "approved" && now.get("photoId") === photoId;
+    tx.update(ref, {
+      ...(still ? { status: "uploaded" satisfies ShotStatus } : {}),
+      originalPath: path,
+      originalBytes: bytes.length,
+      uploadedAt: FieldValue.serverTimestamp(),
+    });
+    return still;
   });
+  if (!landed) logger.warn("official original landed after un-approval", { sha1, photoId });
   res.status(200).json({ ok: true, photoId });
 }
 
@@ -436,8 +662,10 @@ async function original(req: Request, res: Response): Promise<void> {
  * apply to a laptop script.
  *
  *   GET  /health                    token check, nothing else
- *   POST /ingest                    JSON: metadata + base64 preview; idempotent by sha1
- *   GET  /wanted                    approved shots whose originals are still on the relay
+ *   POST /ingest                    JSON: metadata + base64 preview, or a culled
+ *                                   frame's metadata alone; idempotent by sha1;
+ *                                   a rescued frame's preview comes this way too
+ *   GET  /wanted                    previews to rescue, then approved originals
  *   POST /original?sha1=<sha1>      raw JPEG body, ≤ 30 MB
  */
 export const relay = onRequest(
@@ -487,56 +715,251 @@ export const relay = onRequest(
 
 /* ------------------------------------------------------------ decisions -- */
 
+export interface Decider {
+  /** The reviewer's uid, or "auto" for the night auto-approve. */
+  uid: string;
+  by: "reviewer" | "auto";
+}
+
+export type DecideLists = Partial<Record<DecideAction, readonly string[]>>;
+
+export interface DecideResult {
+  approved: number;
+  kept: number;
+  binned: number;
+  restored: number;
+  reopened: number;
+  rescued: number;
+  skipped: number;
+  /** Every shot that actually moved, with where from: what an Undo needs. */
+  changed: { sha1: string; from: ShotStatus; to: ShotStatus }[];
+}
+
+const RESTORABLE: readonly ShotStatus[] = ["proxy", "kept_in_burst", "culled"];
+
 /**
- * Approve or reject shots that are still `proxy`; anything already decided is
- * skipped, so the review screen, a second reviewer and the night-time
- * auto-approve can't overturn each other. Approval assigns the photoId the
- * original will be published under.
+ * Moves shots between review states. Every action only takes shots from the
+ * states in ACTION_FROM and skips the rest, so it is idempotent (a second
+ * press finds the shot already moved) and two reviewers or the auto-approve
+ * can't push a shot somewhere its current state doesn't allow. Nothing is
+ * deleted, and every move has an inverse:
+ *
+ *   approve  proxy | kept_in_burst → approved (or straight back to uploaded,
+ *            re-showing its gallery photo, when its original already arrived)
+ *   keep     proxy → kept_in_burst; approved | uploaded → kept_in_burst
+ *            (un-approve)
+ *   reopen   kept_in_burst | approved | uploaded → proxy (back in the queue)
+ *   bin      proxy | kept_in_burst | culled → binned (remembers binnedFrom)
+ *   restore  binned → where it was binned from
+ *   rescue   culled → asks the laptop for its preview (previewWanted)
+ *
+ * Un-approving an uploaded shot hides its gallery photo (visible false, new
+ * download tokens, the same as the Gallery panel's Hide) and deletes nothing;
+ * approving it again re-shows the photo only if it was showing before. A
+ * gallery photo still being processed can't be hidden yet, so that shot is
+ * skipped and the reviewer tries again in a moment.
  */
-export async function decideShots(
-  approve: readonly string[],
-  reject: readonly string[],
-  reviewer: string
-): Promise<{ approved: number; rejected: number; skipped: number }> {
-  const work = [
-    ...approve.map((sha1) => ({ sha1, to: "approved" as const })),
-    ...reject.map((sha1) => ({ sha1, to: "rejected" as const })),
-  ];
-  const totals = { approved: 0, rejected: 0, skipped: 0 };
+export async function decideShots(lists: DecideLists, decider: Decider): Promise<DecideResult> {
+  const work: { sha1: string; action: DecideAction }[] = [];
+  for (const action of DECIDE_ACTIONS) {
+    for (const sha1 of lists[action] ?? []) work.push({ sha1, action });
+  }
+  const totals: DecideResult = {
+    approved: 0,
+    kept: 0,
+    binned: 0,
+    restored: 0,
+    reopened: 0,
+    rescued: 0,
+    skipped: 0,
+    changed: [],
+  };
+  const counter: Record<DecideAction, keyof Omit<DecideResult, "changed" | "skipped">> = {
+    approve: "approved",
+    keep: "kept",
+    bin: "binned",
+    restore: "restored",
+    reopen: "reopened",
+    rescue: "rescued",
+  };
+  const toRotate: { ref: DocumentReference; displayPath: unknown; thumbPath: unknown }[] = [];
+
   for (let i = 0; i < work.length; i += 100) {
     const chunk = work.slice(i, i + 100);
-    const counted = await db.runTransaction(async (tx) => {
+    const outcome = await db.runTransaction(async (tx) => {
       const snaps = await tx.getAll(...chunk.map((item) => db.collection(SHOTS).doc(item.sha1)));
-      const local = { approved: 0, rejected: 0, skipped: 0 };
+      // The gallery docs of shots leaving or re-entering "uploaded". All reads
+      // before any write, as a transaction requires.
+      const galleryRefs = snaps.map((snap, index) => {
+        const { action } = chunk[index];
+        const status = snap.get("status");
+        const photoId = snap.get("photoId");
+        const touches =
+          typeof photoId === "string" &&
+          ((status === "uploaded" && (action === "keep" || action === "reopen")) ||
+            (action === "approve" && typeof snap.get("originalPath") === "string"));
+        return touches ? db.collection("galleryPhotos").doc(photoId) : null;
+      });
+      const present = galleryRefs.filter((ref): ref is DocumentReference => ref !== null);
+      const gallerySnaps = present.length ? await tx.getAll(...present) : [];
+      const galleryOf = new Map(gallerySnaps.map((g) => [g.ref.path, g]));
+
+      const local = { changed: [] as DecideResult["changed"], skipped: 0, rotate: [] as typeof toRotate };
+      const stamp = {
+        reviewedBy: decider.uid,
+        reviewedAt: FieldValue.serverTimestamp(),
+        decidedBy: decider.by,
+      };
       snaps.forEach((snap, index) => {
-        const { to } = chunk[index];
-        if (!snap.exists || snap.get("status") !== "proxy") {
+        const { action, sha1 } = chunk[index];
+        const from = snap.get("status") as ShotStatus;
+        if (!snap.exists || !ACTION_FROM[action].includes(from)) {
           local.skipped += 1;
           return;
         }
-        tx.update(snap.ref, {
-          status: to,
-          reviewedBy: reviewer,
-          reviewedAt: FieldValue.serverTimestamp(),
-          ...(to === "approved" ? { photoId: newPhotoId() } : {}),
-        });
-        local[to] += 1;
+        const gRef = galleryRefs[index];
+        const gallery = gRef ? galleryOf.get(gRef.path) : undefined;
+        let to: ShotStatus;
+        const update: Record<string, unknown> = {};
+
+        switch (action) {
+          case "approve": {
+            update.photoId =
+              typeof snap.get("photoId") === "string" ? snap.get("photoId") : newPhotoId();
+            if (gallery?.exists && gallery.get("status") !== "processing") {
+              // Its original is already in the gallery, hidden by an earlier
+              // un-approve: show it again only if it was showing then.
+              to = "uploaded";
+              const wasVisible = snap.get("galleryWasVisible") === true;
+              tx.update(gallery.ref, {
+                visible: wasVisible,
+                moderatedAt: FieldValue.serverTimestamp(),
+                moderatedBy: "review",
+              });
+            } else {
+              to = "approved";
+              if (typeof snap.get("originalPath") === "string" && !gallery?.exists) {
+                // The gallery copy is gone: ask the laptop for the original again.
+                update.originalPath = null;
+              } else if (gallery?.exists) {
+                // Still processing: wait rather than race the trigger.
+                local.skipped += 1;
+                return;
+              }
+            }
+            Object.assign(update, stamp);
+            break;
+          }
+          case "keep":
+          case "reopen": {
+            to = action === "keep" ? "kept_in_burst" : "proxy";
+            if (from === "uploaded") {
+              if (!gallery?.exists || gallery.get("status") === "processing") {
+                local.skipped += 1;
+                return;
+              }
+              const wasVisible = gallery.get("visible") === true;
+              tx.update(gallery.ref, {
+                visible: false,
+                slideshow: false,
+                moderatedAt: FieldValue.serverTimestamp(),
+                moderatedBy: decider.uid,
+              });
+              update.galleryWasVisible = wasVisible;
+              if (wasVisible) {
+                local.rotate.push({
+                  ref: gallery.ref,
+                  displayPath: gallery.get("displayPath"),
+                  thumbPath: gallery.get("thumbPath"),
+                });
+              }
+            }
+            Object.assign(update, stamp);
+            break;
+          }
+          case "bin":
+            to = "binned";
+            Object.assign(update, {
+              binnedFrom: from,
+              binnedAt: FieldValue.serverTimestamp(),
+              binnedBy: decider.uid,
+              previewWanted: false,
+              ...stamp,
+            });
+            break;
+          case "restore": {
+            const hasPreview = typeof snap.get("proxyPath") === "string";
+            const back = snap.get("binnedFrom") as ShotStatus;
+            to = RESTORABLE.includes(back) ? back : hasPreview ? "proxy" : "culled";
+            if (to !== "culled" && !hasPreview) to = "culled";
+            if (to === "culled" && hasPreview) to = "proxy";
+            Object.assign(update, { binnedFrom: null, binnedAt: null, binnedBy: null, ...stamp });
+            break;
+          }
+          case "rescue":
+            if (snap.get("previewWanted") === true) {
+              local.skipped += 1;
+              return;
+            }
+            to = "culled";
+            Object.assign(update, {
+              previewWanted: true,
+              previewWantedAt: FieldValue.serverTimestamp(),
+              rescuedBy: decider.uid,
+            });
+            break;
+        }
+        tx.update(snap.ref, { ...update, status: to });
+        local.changed.push({ sha1, from, to });
       });
       return local;
     });
-    totals.approved += counted.approved;
-    totals.rejected += counted.rejected;
-    totals.skipped += counted.skipped;
+    totals.skipped += outcome.skipped;
+    for (const change of outcome.changed) {
+      const action = chunk.find((item) => item.sha1 === change.sha1)!.action;
+      totals[counter[action]] += 1;
+      totals.changed.push(change);
+    }
+    toRotate.push(...outcome.rotate);
+  }
+
+  // After the commits: a transaction may run more than once, and Storage
+  // isn't part of it. A failed rotation leaves the photo hidden with its old
+  // token, which is logged; nothing is lost.
+  if (toRotate.length) {
+    const bucket = getStorage().bucket();
+    await Promise.all(
+      toRotate.map(async ({ ref, displayPath, thumbPath }) => {
+        const [displayUrl, thumbUrl] = await Promise.all([
+          rotateDownloadToken(bucket, displayPath),
+          rotateDownloadToken(bucket, thumbPath),
+        ]);
+        if (displayUrl || thumbUrl) {
+          await ref.update({
+            ...(displayUrl ? { displayUrl } : {}),
+            ...(thumbUrl ? { thumbUrl } : {}),
+          });
+        }
+      })
+    );
   }
   return totals;
 }
 
+function assertReviewer(role: unknown): void {
+  // reviewOfficialShots = photographer (1), the lowest staff rank: whoever
+  // sits at the venue laptop. Keep in sync with CAPABILITIES in
+  // src/lib/auth/roles.ts and isReviewer() in firestore.rules.
+  if (rankOf(role) < RANK.photographer) {
+    throw new HttpsError("permission-denied", "Only reviewers can decide photographers' shots.");
+  }
+}
+
 function assertCouple(role: unknown): void {
-  // manageGallery = couple (2), as for moderateGalleryPhoto. The spec says
-  // admin; decision D4 put gallery moderation at couple rank. Keep in sync
-  // with CAPABILITIES in src/lib/auth/roles.ts.
+  // manageRelaySettings = couple (3). Keep in sync with CAPABILITIES in
+  // src/lib/auth/roles.ts.
   if (rankOf(role) < RANK.couple) {
-    throw new HttpsError("permission-denied", "Only the couple can review photographers' shots.");
+    throw new HttpsError("permission-denied", "Only the couple can change the review settings.");
   }
 }
 
@@ -553,42 +976,55 @@ function sha1List(value: unknown, field: string): string[] {
   return [...out];
 }
 
+/**
+ * The review screen's one write path. Each list names shots for one action
+ * (see decideShots); `reject` is the pre-9-Dec name for `bin` and still
+ * accepted. A shot may appear in one list only.
+ */
 export const decideOfficialShots = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
-    assertCouple(request.auth?.token.role);
-    const { approve, reject } = (request.data ?? {}) as { approve?: unknown; reject?: unknown };
-    const approveList = sha1List(approve, "approve");
-    const rejectList = sha1List(reject, "reject");
-    assert(approveList.length + rejectList.length > 0, "Nothing to decide.");
-    const both = new Set(approveList);
-    assert(
-      !rejectList.some((sha1) => both.has(sha1)),
-      "A shot can't be approved and rejected at once."
-    );
-    const result = await decideShots(approveList, rejectList, request.auth!.uid);
-    logger.info("official shots decided", { uid: request.auth?.uid, ...result });
+    assertReviewer(request.auth?.token.role);
+    const data = (request.data ?? {}) as Record<string, unknown>;
+    const lists: Record<DecideAction, string[]> = {
+      approve: sha1List(data.approve, "approve"),
+      keep: sha1List(data.keep, "keep"),
+      bin: [...new Set([...sha1List(data.bin, "bin"), ...sha1List(data.reject, "reject")])],
+      restore: sha1List(data.restore, "restore"),
+      reopen: sha1List(data.reopen, "reopen"),
+      rescue: sha1List(data.rescue, "rescue"),
+    };
+    const all = Object.values(lists).flat();
+    assert(all.length > 0, "Nothing to decide.");
+    assert(all.length <= MAX_DECIDE, `At most ${MAX_DECIDE} shots per call.`);
+    assert(new Set(all).size === all.length, "A shot can be in one list only.");
+    const result = await decideShots(lists, { uid: request.auth!.uid, by: "reviewer" });
+    logger.info("official shots decided", {
+      uid: request.auth?.uid,
+      ...result,
+      changed: result.changed.length,
+    });
     return result;
   }
 );
 
-/* ------------------------------------------------------ night auto-approve -- */
+/* ------------------------------------------------- settings and credits -- */
 
 /**
  * Its own document, not `config/live`: nothing on a guest page reads it, and
- * the overlay's callable belongs to the schedule. Couple-readable in the rules
- * so the review screen can show the switch.
+ * the overlay's callable belongs to the schedule. Reviewer-readable in the
+ * rules so the review screen can show what the night will do; couple-written.
  */
 export const updateRelaySettings = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
     assertCouple(request.auth?.token.role);
-    const { autoApprove, afterMinutes } = (request.data ?? {}) as {
-      autoApprove?: unknown;
-      afterMinutes?: unknown;
-    };
+    const { autoApprove, afterMinutes, nightStart, nightEnd } = (request.data ?? {}) as Record<
+      string,
+      unknown
+    >;
     assert(
-      autoApprove !== undefined || afterMinutes !== undefined,
+      [autoApprove, afterMinutes, nightStart, nightEnd].some((v) => v !== undefined),
       "Nothing to change."
     );
     assert(
@@ -603,6 +1039,15 @@ export const updateRelaySettings = onCall(
           afterMinutes <= AFTER_MINUTES_MAX),
       `afterMinutes must be a whole number from ${AFTER_MINUTES_MIN} to ${AFTER_MINUTES_MAX}`
     );
+    for (const [field, value] of [
+      ["nightStart", nightStart],
+      ["nightEnd", nightEnd],
+    ] as const) {
+      assert(
+        value === undefined || (typeof value === "string" && HHMM.test(value)),
+        `${field} must be HH:MM, India time`
+      );
+    }
     await db
       .collection("config")
       .doc("relay")
@@ -610,6 +1055,8 @@ export const updateRelaySettings = onCall(
         {
           ...(autoApprove !== undefined ? { autoApprove } : {}),
           ...(afterMinutes !== undefined ? { afterMinutes } : {}),
+          ...(nightStart !== undefined ? { nightStart } : {}),
+          ...(nightEnd !== undefined ? { nightEnd } : {}),
           updatedAt: FieldValue.serverTimestamp(),
           updatedBy: request.auth!.uid,
         },
@@ -619,46 +1066,114 @@ export const updateRelaySettings = onCall(
   }
 );
 
-export async function readRelaySettings(): Promise<{ autoApprove: boolean; afterMinutes: number }> {
-  const data: DocumentData = (await db.collection("config").doc("relay").get()).data() ?? {};
+/** An unset field means the default — so auto-approve is on unless switched off. */
+export function relaySettingsFrom(data: DocumentData): AutoApproveSettings {
   return {
-    autoApprove: data.autoApprove === true,
+    autoApprove: data.autoApprove !== false,
     afterMinutes:
-      typeof data.afterMinutes === "number" && data.afterMinutes >= AFTER_MINUTES_MIN
+      typeof data.afterMinutes === "number" &&
+      data.afterMinutes >= AFTER_MINUTES_MIN &&
+      data.afterMinutes <= AFTER_MINUTES_MAX
         ? data.afterMinutes
         : RELAY_SETTINGS_DEFAULTS.afterMinutes,
+    nightStart:
+      typeof data.nightStart === "string" && HHMM.test(data.nightStart)
+        ? data.nightStart
+        : RELAY_SETTINGS_DEFAULTS.nightStart,
+    nightEnd:
+      typeof data.nightEnd === "string" && HHMM.test(data.nightEnd)
+        ? data.nightEnd
+        : RELAY_SETTINGS_DEFAULTS.nightEnd,
   };
 }
 
+export async function readRelaySettings(): Promise<AutoApproveSettings> {
+  return relaySettingsFrom((await db.collection("config").doc("relay").get()).data() ?? {});
+}
+
 /**
- * Spec §4.6.7: when nobody is reviewing (overnight), approve each burst's
- * suggested best frame once it has waited N minutes, so guests still see
- * photos in the morning. Off by default. Only `proxy` shots are touched, so a
- * reviewer's decision always stands. Same rule as `dueForAutoApprove` in
- * culling.ts.
+ * Names a photographer for the gallery's photo credit ("by …"). The SFTP
+ * account name is the slug and the default; the couple replace it with the
+ * name the photographer wants printed. May be set before that photographer's
+ * first shot arrives. Couple rank, like the settings above.
  */
+export const updateOfficialPhotographer = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    assertCouple(request.auth?.token.role);
+    const { slug, displayName } = (request.data ?? {}) as Record<string, unknown>;
+    assert(typeof slug === "string" && PHOTOGRAPHER_SLUG.test(slug), "slug is not a photographer");
+    assert(typeof displayName === "string", "displayName must be text");
+    // eslint-disable-next-line no-control-regex
+    const name = (displayName as string).replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+    assert(
+      name.length >= 1 && name.length <= DISPLAY_NAME_MAX,
+      `displayName must be 1–${DISPLAY_NAME_MAX} characters`
+    );
+    await db.collection(PHOTOGRAPHERS).doc(slug as string).set(
+      {
+        photographer: slug,
+        displayName: name,
+        displayNameUpdatedAt: FieldValue.serverTimestamp(),
+        displayNameUpdatedBy: request.auth!.uid,
+      },
+      { merge: true }
+    );
+    return { ok: true, slug, displayName: name };
+  }
+);
+
+/* ------------------------------------------------------ night auto-approve -- */
+
+/** Bursts one scheduled run decides at most; the next run picks up the rest. */
+const AUTO_GROUPS_PER_RUN = 300;
+
+/**
+ * Spec §4.6.7, extended: at night, when nobody is reviewing, take each burst
+ * whose keepers have waited N minutes and decide it the way "Approve
+ * suggested" would — every keeper (best and alternates) approved, the rest of
+ * the burst's waiting frames kept in the burst. On by default, only inside
+ * the night window. Recorded as `decidedBy: "auto"`, and undone like any
+ * other decision (reopen). Only `proxy` frames are touched, so a reviewer's
+ * decision always stands. Same rule as `dueForAutoApprove` in culling.ts.
+ */
+export async function runAutoApprove(nowMs: number): Promise<{ bursts: number; approved: number }> {
+  const settings = await readRelaySettings();
+  if (!settings.autoApprove || !inNightWindow(nowMs, settings.nightStart, settings.nightEnd)) {
+    return { bursts: 0, approved: 0 };
+  }
+  const cutoff = Timestamp.fromMillis(nowMs - settings.afterMinutes * 60_000);
+  const due = await db
+    .collection(SHOTS)
+    .where("status", "==", "proxy" satisfies ShotStatus)
+    .where("suggested", "in", ["best", "alternate"])
+    .where("createdAt", "<=", cutoff)
+    .orderBy("createdAt", "asc")
+    .limit(MAX_DECIDE)
+    .get();
+  const groups = [...new Set(due.docs.map((doc) => String(doc.get("groupId"))))].slice(
+    0,
+    AUTO_GROUPS_PER_RUN
+  );
+  let approved = 0;
+  for (const group of groups) {
+    const frames = (await db.collection(SHOTS).where("groupId", "==", group).get()).docs.filter(
+      (doc) => doc.get("status") === "proxy"
+    );
+    const approve = frames.filter((doc) => isKeeper(doc.get("suggested"))).map((doc) => doc.id);
+    const keep = frames.filter((doc) => !isKeeper(doc.get("suggested"))).map((doc) => doc.id);
+    if (!approve.length) continue;
+    const result = await decideShots({ approve, keep }, { uid: "auto", by: "auto" });
+    approved += result.approved;
+  }
+  return { bursts: groups.length, approved };
+}
+
 export const autoApproveOfficialShots = onSchedule(
   { schedule: "every 10 minutes", region: REGION, timeZone: "Asia/Kolkata", timeoutSeconds: 300 },
   async () => {
-    const settings = await readRelaySettings();
-    if (!settings.autoApprove) return;
-    const cutoff = Timestamp.fromMillis(Date.now() - settings.afterMinutes * 60_000);
-    let total = 0;
-    for (let round = 0; round < 10; round += 1) {
-      const snap = await db
-        .collection(SHOTS)
-        .where("status", "==", "proxy" satisfies ShotStatus)
-        .where("suggested", "==", "best")
-        .where("createdAt", "<=", cutoff)
-        .orderBy("createdAt", "asc")
-        .limit(MAX_DECIDE)
-        .get();
-      if (snap.empty) break;
-      const { approved } = await decideShots(snap.docs.map((d) => d.id), [], "auto-approve");
-      total += approved;
-      if (snap.size < MAX_DECIDE || approved === 0) break;
-    }
-    if (total) logger.info("official shots auto-approved", { total, ...settings });
+    const result = await runAutoApprove(Date.now());
+    if (result.approved) logger.info("official shots auto-approved", result);
   }
 );
 
@@ -681,6 +1196,8 @@ export async function officialUploadFor(
   const shot = snap.docs[0];
   if (!shot) return null;
   if (shot.get("photographer") !== photographer) return null;
+  // "approved" or "uploaded" only: a shot un-approved while its original was
+  // in flight is not trusted as official, and its photo waits hidden.
   if (!["approved", "uploaded"].includes(shot.get("status"))) return null;
   return { photographer, sha1: shot.id };
 }

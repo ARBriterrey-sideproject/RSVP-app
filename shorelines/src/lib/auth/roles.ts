@@ -10,12 +10,21 @@
  * that can silently drift apart. They get separate *accounts* — that's what
  * gives an audit trail — but the same role.
  *
- * Keep the ranks in sync with roleRank() in firestore.rules / storage.rules and
- * RANK in functions/src/index.ts. Three copies is the cost of Firestore rules
- * not being able to import TypeScript.
+ * ── STAFF RANKS ── the same table lives in FOUR places that change together:
+ * this file, RANK/STAFF_ROLES in functions/src/shared.ts, and roleRank() in
+ * firestore.rules and storage.rules (rules can't import TypeScript).
+ *
+ *   photographer 1   the venue-laptop reviewer: the review screen, nothing else
+ *   coordinator  2
+ *   couple       3
+ *   admin        4
+ *
+ * Code compares symbolic ranks (RANK.couple), never numbers, so adding a role
+ * means renumbering these four tables and the few `roleRank() >= n` helpers in
+ * the two rules files — nothing else.
  */
 
-export const STAFF_ROLES = ["coordinator", "couple", "admin"] as const;
+export const STAFF_ROLES = ["photographer", "coordinator", "couple", "admin"] as const;
 export type StaffRole = (typeof STAFF_ROLES)[number];
 
 /**
@@ -25,9 +34,10 @@ export type StaffRole = (typeof STAFF_ROLES)[number];
  * with things the bride isn't.
  */
 const RANK: Record<StaffRole, number> = {
-  coordinator: 1,
-  couple: 2,
-  admin: 3,
+  photographer: 1,
+  coordinator: 2,
+  couple: 3,
+  admin: 4,
 };
 
 /**
@@ -36,6 +46,21 @@ const RANK: Record<StaffRole, number> = {
  * moving a capability between roles is a one-line edit here.
  */
 const CAPABILITIES = {
+  /**
+   * The official photographers' review screen (/dashboard/review) and its
+   * dashboard panel: approve, keep, bin, restore, rescue. The `photographer`
+   * role exists for this alone — whoever sits at the venue laptop — and
+   * everything below is out of its reach. Mirrored by decideOfficialShots'
+   * rank check and the officialShots rule.
+   */
+  reviewOfficialShots: RANK.photographer,
+  /**
+   * The review screen's settings: night auto-approve and photographers'
+   * display names. Couple, like the gallery they feed. Mirrored by
+   * updateRelaySettings / updateOfficialPhotographer.
+   */
+  manageRelaySettings: RANK.couple,
+
   /** The response list and the headcount/dietary aggregates. */
   viewResponses: RANK.coordinator,
   /** Phone numbers, arrival times, pickup requests — needed to arrange cars. */
@@ -123,5 +148,9 @@ export const ROLE_COPY: Record<StaffRole, { label: string; description: string }
     coordinator: {
       label: "Coordinator",
       description: "Guest numbers, travel and logistics.",
+    },
+    photographer: {
+      label: "Photographer",
+      description: "Reviewing the official photographers' shots, and nothing else.",
     },
   };

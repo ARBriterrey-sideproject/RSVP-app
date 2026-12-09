@@ -40,6 +40,22 @@
         { "fieldPath": "status", "order": "ASCENDING" },
         { "fieldPath": "takenAt", "order": "ASCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "officialShots",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "reviewedAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "officialShots",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "binnedAt", "order": "DESCENDING" }
+      ]
     }
   ],
   "fieldOverrides": [

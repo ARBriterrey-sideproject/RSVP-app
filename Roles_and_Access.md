@@ -19,22 +19,25 @@ There are **two entirely separate populations**, and nothing crosses between the
 
 A guest never carries a `role`, so every staff rule evaluates to false for them without a special case. That's the reason roles are a claim rather than a field on a document: a claim rides inside the ID token, so the rules can check it without a read.
 
-## Three roles, ranked
+## Four roles, ranked
 
-Roles **nest** — they do not overlap. Everything a coordinator may do, the couple may do; everything the couple may do, an admin may do.
+Roles **nest** — they do not overlap. Everything a photographer may do, a coordinator may do; everything a coordinator may do, the couple may do; everything the couple may do, an admin may do.
 
 | Role | Rank | Who holds it |
 |---|---|---|
-| `admin` | 3 | Whoever maintains the app |
-| `couple` | 2 | Bride and groom |
-| `coordinator` | 1 | Wedding planner, logistics helpers |
+| `admin` | 4 | Whoever maintains the app |
+| `couple` | 3 | Bride and groom |
+| `coordinator` | 2 | Wedding planner, logistics helpers |
+| `photographer` | 1 | Whoever reviews the official photographers' shots at the venue laptop (and the photographers themselves). The review screen and its panel, **nothing else** — no replies, contacts, recovery links, chat, memories, private events, song requests or gallery |
 | *(absent or unrecognised)* | 0 | A signed-in stranger — no access to anything |
 
 Ranking rather than a permission matrix means every rule is a single `>=` comparison instead of a list of role names to keep aligned across four files. It also matches the real hierarchy: nobody hires a coordinator who is trusted with things the bride isn't.
 
 **Bride and groom share one role on purpose.** There is no capability one should have and the other shouldn't, so splitting them would create two identical rows that can silently drift apart. They get separate *accounts* — that's what gives an audit trail — but the same role.
 
-> **Where the ranks live.** The table above is duplicated in four places: [`src/lib/auth/roles.ts`](shorelines/src/lib/auth/roles.ts), [`functions/src/index.ts`](shorelines/functions/src/index.ts), [`firestore.rules`](shorelines/firestore.rules) and [`storage.rules`](shorelines/storage.rules). Firestore rules cannot import TypeScript, so this is unavoidable. All four carry a comment pointing at the others — **change them together.**
+> **Where the ranks live.** The table above is duplicated in four places: [`src/lib/auth/roles.ts`](shorelines/src/lib/auth/roles.ts), [`functions/src/shared.ts`](shorelines/functions/src/shared.ts) (`RANK` / `STAFF_ROLES`), [`firestore.rules`](shorelines/firestore.rules) and [`storage.rules`](shorelines/storage.rules) (`roleRank()` and the `isReviewer()` / `isStaff()` / `isCouple()` / `isAdmin()` thresholds). Firestore rules cannot import TypeScript, so this is unavoidable. Each carries one `STAFF RANKS` comment block listing the table — **change them together.** Code elsewhere compares symbolic ranks (`RANK.couple`), never numbers.
+>
+> **The photographer role (9 Dec) shifted every rank up by one** (coordinator 1→2, couple 2→3, admin 3→4); no existing role gained or lost anything. Note the one consequence of nesting: `reviewOfficialShots` sits at rank 1, so a **coordinator can now review official shots too** (it couldn't before). In the rules, `isStaff()` now means coordinator and up, so it still excludes the photographer role; `isReviewer()` (rank ≥ 1) opens only `officialShots`, `officialPhotographers` and `config/relay`. A photographer account is still a signed-in user, so it can read what *any* signed-in guest can (the group chat room, polls, the open gallery) — those rules ask for a session, not a role.
 
 ---
 
@@ -42,26 +45,28 @@ Ranking rather than a permission matrix means every rule is a single `>=` compar
 
 Defined in `CAPABILITIES` in [roles.ts](shorelines/src/lib/auth/roles.ts). UI asks `can(role, "managePrivateEvents")`; it never compares role names itself, so moving a capability between roles is a one-line edit in that file.
 
-| Capability | Min rank | Coordinator | Couple | Admin | Dashboard panel |
-|---|---|:---:|:---:|:---:|---|
-| `viewResponses` | coordinator | ✅ | ✅ | ✅ | Replies |
-| `viewContactDetails` | coordinator | ✅ | ✅ | ✅ | Travel & pickups |
-| `copyInviteLinks` | coordinator | ✅ | ✅ | ✅ | Invite links |
-| `editEmergencyContacts` | coordinator | ✅ | ✅ | ✅ | Emergency contacts |
-| `viewMemories` | couple | ❌ | ✅ | ✅ | Messages to you |
-| `managePrivateEvents` | couple | ❌ | ✅ | ✅ | Private events |
-| `editSchedule` | couple | ❌ | ✅ | ✅ | Schedule |
-| `flagResponse` | couple | ❌ | ✅ | ✅ | *(within Replies)* |
-| `deleteResponse` | couple | ❌ | ✅ | ✅ | *(within Replies)* |
-| `manageStaff` | admin | ❌ | ❌ | ✅ | Staff access |
-| `moderateChat` | coordinator | ✅ | ✅ | ✅ | Live chat |
-| `viewSongRequests` | coordinator | ✅ | ✅ | ✅ | Song requests |
-| `managePolls` | couple | ❌ | ✅ | ✅ | Polls |
-| `overrideSongDeadline` | admin | ❌ | ❌ | ✅ | *(within Song requests)* |
-| `manageGallery` | couple | ❌ | ✅ | ✅ | Gallery |
-| `viewGalleryAnalytics` | couple | ❌ | ✅ | ✅ | Gallery activity |
+| Capability | Min rank | Photographer | Coordinator | Couple | Admin | Dashboard panel |
+|---|---|:---:|:---:|:---:|:---:|---|
+| `reviewOfficialShots` | photographer | ✅ | ✅ | ✅ | ✅ | Photographer review (and `/dashboard/review`) |
+| `manageRelaySettings` | couple | ❌ | ❌ | ✅ | ✅ | *(settings on `/dashboard/review`)* |
+| `viewResponses` | coordinator | ❌ | ✅ | ✅ | ✅ | Replies |
+| `viewContactDetails` | coordinator | ❌ | ✅ | ✅ | ✅ | Travel & pickups |
+| `copyInviteLinks` | coordinator | ❌ | ✅ | ✅ | ✅ | Invite links |
+| `editEmergencyContacts` | coordinator | ❌ | ✅ | ✅ | ✅ | Emergency contacts |
+| `viewMemories` | couple | ❌ | ❌ | ✅ | ✅ | Messages to you |
+| `managePrivateEvents` | couple | ❌ | ❌ | ✅ | ✅ | Private events |
+| `editSchedule` | couple | ❌ | ❌ | ✅ | ✅ | Schedule |
+| `flagResponse` | couple | ❌ | ❌ | ✅ | ✅ | *(within Replies)* |
+| `deleteResponse` | couple | ❌ | ❌ | ✅ | ✅ | *(within Replies)* |
+| `manageStaff` | admin | ❌ | ❌ | ❌ | ✅ | Staff access |
+| `moderateChat` | coordinator | ❌ | ✅ | ✅ | ✅ | Live chat |
+| `viewSongRequests` | coordinator | ❌ | ✅ | ✅ | ✅ | Song requests |
+| `managePolls` | couple | ❌ | ❌ | ✅ | ✅ | Polls |
+| `overrideSongDeadline` | admin | ❌ | ❌ | ❌ | ✅ | *(within Song requests)* |
+| `manageGallery` | couple | ❌ | ❌ | ✅ | ✅ | Gallery |
+| `viewGalleryAnalytics` | couple | ❌ | ❌ | ✅ | ✅ | Gallery activity |
 
-A coordinator therefore sees **6 of the 13** panels; the couple see 12; an admin sees 13. A coordinator individually granted photo access (see below) sees a 7th, view-only "Gallery" entry that isn't one of the 12 — it's injected client-side rather than gated through `CAPABILITIES`, since it belongs to one specific person rather than a rank.
+A photographer sees exactly **one** panel, Photographer review (the panel moved off `manageGallery` onto `reviewOfficialShots`, so coordinators now see it too). A coordinator individually granted photo access (see below) also sees a view-only "Gallery" entry — it's injected client-side rather than gated through `CAPABILITIES`, since it belongs to one specific person rather than a rank.
 
 ### Why the four non-obvious lines sit where they do
 
@@ -208,7 +213,7 @@ If `syncRole` fails for any reason *other* than `failed-precondition`, the provi
 | `chats/{roomId}/messages/{id}` | `read` | `group`: `isSignedIn() \|\| isStaff()`. `dm_{uid}`: `isStaff() \|\| (isSignedIn() && roomId == "dm_" + auth.uid)` | One open room for everyone attending, plus one concierge thread per guest. No guest-to-guest DMs |
 | | `write` | `false` | Only `sendChatMessage` / `moderateChatMessage`; a guest may address `group` or their own `dm_` room only, enforced server-side, plus a 3-second per-guest send cooldown (`chatCooldowns/{uid}`) that staff are exempt from |
 | `galleryPhotos/{photoId}` | `read` | the uploader (`ownerUid == auth.uid`); `isCouple()`; staff with a `staffPhotoAccess` grant; any staff for an approved, ready, starred photo (the slideshow); any signed-in user for an approved (`visible`), ready photo while `config/live.galleryOpen == true` and `galleryKeepUntil` has not passed (end of day, IST) | Written only by `processGalleryPhoto`, `moderateGalleryPhoto` and `setGalleryCredit` |
-| `officialShots/{sha1}`, `officialPhotographers/{slug}`, `config/relay` | `read` | `isCouple()` (`manageGallery`). No client writes, admin included — written only by `relay`, `decideOfficialShots`, `updateRelaySettings` and the scheduled auto-approve. See [docs/face-search/Camera_Relay.md](docs/face-search/Camera_Relay.md) |
+| `officialShots/{sha1}`, `officialPhotographers/{slug}`, `config/relay` | `read` | `isReviewer()` (`reviewOfficialShots`, photographer and up). No client writes, admin included — written only by `relay`, `decideOfficialShots`, `updateRelaySettings`, `updateOfficialPhotographer` and the scheduled auto-approve. See [docs/face-search/Camera_Relay.md](docs/face-search/Camera_Relay.md) |
 | | `write` | `false` | |
 | `galleryCredits/{uid}` | `get` | the guest whose uid it is. No list, no client writes, admin included | The guest's "by …" name; written only by `setGalleryCredit` |
 | `galleryEvents/{id}` | `create` | any signed-in user, for their own uid, a known `kind`, `createdAt == request.time`, fixed keys, `meta` limited to `src` and `size: 'web'`. No client read, update or delete, admin included | Read by `getGalleryAnalytics` only |
@@ -261,8 +266,9 @@ The per-event albums that came before (`photos/{eventId}/…`, `albumSettings`, 
 | `getGalleryDownload` | any signed-in user, anonymous included | A full-size, metadata-free copy of one approved, ready photo while the gallery is open (switched on and inside the keep date) and `config/live` has `downloadsEnabled` and `originalDownloads` on. Logs the download. See [docs/face-search/Gallery_Extras.md](docs/face-search/Gallery_Extras.md) |
 | `getGalleryAnalytics` | rank ≥ `couple` | Counts for the Gallery activity panel, read with the Admin SDK from `galleryEvents`, `faceSearchLog`, `galleryFavourites` and `galleryPhotos` |
 | `relay` | bearer `RELAY_TOKEN` (HTTP, not callable) | The on-site camera relay's API: `/ingest` a preview, `/wanted`, `/original`. No user account involved |
-| `decideOfficialShots` | rank ≥ `couple` | Approve / reject official shots still waiting for review (spec says admin; couple per decision D4) |
-| `updateRelaySettings` | rank ≥ `couple` | The night-time auto-approve switch in `config/relay` |
+| `decideOfficialShots` | rank ≥ `photographer` | approve / keep / bin / restore / reopen / rescue official shots (`reject` = bin). Nothing it does deletes a frame; every action has an inverse (the review screen's Undo) |
+| `updateRelaySettings` | rank ≥ `couple` | Night auto-approve in `config/relay`: on/off, minutes, the IST night window |
+| `updateOfficialPhotographer` | rank ≥ `couple` | `officialPhotographers/{slug}.displayName`, the gallery's photo credit |
 | `setStaffPhotoAccess` | rank ≥ `admin` | Writes or deletes `staffPhotoAccess/{identity}`. A grant for a couple/admin identity is accepted but never read, since they already pass by rank |
 
 ---

@@ -252,7 +252,7 @@ function millis(value: unknown): number | null {
 export const getGalleryAnalytics = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK, memory: "512MiB" },
   async (request) => {
-    // viewGalleryAnalytics = couple (2). Keep in sync with CAPABILITIES in
+    // viewGalleryAnalytics = couple (3). Keep in sync with CAPABILITIES in
     // src/lib/auth/roles.ts.
     if (rankOf(request.auth?.token.role) < RANK.couple) {
       throw new HttpsError(

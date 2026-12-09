@@ -1021,7 +1021,8 @@ export const syncRole = onCall(
       const assigned = pinned ?? (record?.status === "approved" ? record.role : null);
       const access: StaffAccessStatus | null = pinned ? "approved" : record?.status ?? null;
       const photoAccess = assigned
-        ? rankOf(assigned) >= RANK.couple || (await hasPhotoAccess(identity))
+        ? rankOf(assigned) >= RANK.couple ||
+          (rankOf(assigned) >= RANK.coordinator && (await hasPhotoAccess(identity)))
         : false;
       if (assigned === current) return { role: assigned, changed: false, photoAccess, access };
 
@@ -1058,7 +1059,8 @@ export const syncRole = onCall(
     // — the client can't read `staffAccess` itself, the rules deny it.
     const access: StaffAccessStatus | null = pinned ? "approved" : record?.status ?? null;
     const photoAccess = assigned
-      ? rankOf(assigned) >= RANK.couple || (await hasPhotoAccess(identity))
+      ? rankOf(assigned) >= RANK.couple ||
+          (rankOf(assigned) >= RANK.coordinator && (await hasPhotoAccess(identity)))
       : false;
 
     if (assigned === current) return { role: assigned, changed: false, photoAccess, access };
@@ -1756,7 +1758,7 @@ export const updateWeddingLive = onCall(
       "Nothing to update."
     );
 
-    // manageGallery = couple (2). Keep in sync with CAPABILITIES in
+    // manageGallery = couple (3). Keep in sync with CAPABILITIES in
     // src/lib/auth/roles.ts.
     if (touchesGallery && rank < RANK.couple) {
       throw new HttpsError(
@@ -1765,7 +1767,7 @@ export const updateWeddingLive = onCall(
       );
     }
 
-    // editSchedule = couple (2). Keep in sync with CAPABILITIES in
+    // editSchedule = couple (3). Keep in sync with CAPABILITIES in
     // src/lib/auth/roles.ts.
     if ((touchesTimes || touchesHidden) && rank < RANK.couple) {
       throw new HttpsError(
@@ -1774,7 +1776,7 @@ export const updateWeddingLive = onCall(
       );
     }
 
-    // overrideSongDeadline = admin (3). Keep in sync with CAPABILITIES in
+    // overrideSongDeadline = admin (4). Keep in sync with CAPABILITIES in
     // src/lib/auth/roles.ts.
     if (touchesSongOverride && rank < RANK.admin) {
       throw new HttpsError(
@@ -2376,7 +2378,7 @@ type GalleryAction = (typeof GALLERY_ACTIONS)[number];
 export const moderateGalleryPhoto = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
-    // manageGallery = couple (2). Keep in sync with CAPABILITIES in
+    // manageGallery = couple (3). Keep in sync with CAPABILITIES in
     // src/lib/auth/roles.ts.
     if (rankOf(request.auth?.token.role) < RANK.couple) {
       throw new HttpsError(

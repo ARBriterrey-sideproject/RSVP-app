@@ -1,6 +1,6 @@
 # The on-site relay agent (relay_agent.py) and the dry-run camera (fake_camera.py).
+# No OpenCV: the sharpness score is a numpy Laplacian (9 Dec revision).
 requests>=2.31
 pillow>=10.0
-opencv-python-headless>=4.8
 imagehash>=4.3
 numpy>=1.26

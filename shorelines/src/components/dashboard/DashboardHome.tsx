@@ -130,10 +130,10 @@ const PANELS = [
     ),
   },
   {
-    // Shares manageGallery with the Gallery entry below, so it carries its own
-    // id: panels are keyed and opened by `id ?? capability`.
+    // Its own capability, held from the photographer role up: whoever sits at
+    // the venue laptop sees this panel and nothing else.
     id: "photographerReview",
-    capability: "manageGallery",
+    capability: "reviewOfficialShots",
     title: "Photographer review",
     description: "Approve the official photographers' shots before they reach the gallery.",
     group: "Live & engagement",
@@ -200,6 +200,8 @@ const PANEL_ICON_PATHS: Record<(typeof PANELS)[number]["capability"], string> = 
   managePolls: "M5 20V10m6 10V4m6 16v-7",
   viewSongRequests:
     "M9 18V6l11-2v12M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm11-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
+  reviewOfficialShots:
+    "M4 7h4l2-3h4l2 3h4v12H4V7Zm8 9a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm5-6h.01",
   manageGallery:
     "M4 8h3l1.5-2h7L17 8h3v11H4V8Zm8 8a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z",
   viewGalleryAnalytics: "M4 20V4m0 16h16M8 16v-4m4 4V8m4 8v-6",

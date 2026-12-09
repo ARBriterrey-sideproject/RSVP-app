@@ -15,27 +15,46 @@ service cloud.firestore {
     }
 
     /*
-     * Staff roles nest: admin > couple > coordinator. The `role` custom claim is
-     * set only by the syncRole callable, against a server-side roster, and only
-     * for accounts with a verified email — a phone-auth guest never carries one.
+     * Staff roles nest: admin > couple > coordinator > photographer. The `role`
+     * custom claim is set only by the syncRole callable, against a server-side
+     * roster, and only for accounts with a verified email — a phone-auth guest
+     * never carries one.
      *
-     * Ranks must match RANK in src/lib/auth/roles.ts and functions/src/index.ts.
+     * ── STAFF RANKS ── the same table lives in FOUR places that change
+     * together: src/lib/auth/roles.ts, RANK in functions/src/shared.ts, this
+     * file and storage.rules.
+     *
+     *   photographer 1   the venue-laptop reviewer: isReviewer() only
+     *   coordinator  2   isStaff()
+     *   couple       3   isCouple()
+     *   admin        4   isAdmin()
+     *
      * An unknown or absent role ranks 0, so a signed-in stranger gets nothing.
      */
     function roleRank() {
       return isSignedIn()
-        ? {'admin': 3, 'couple': 2, 'coordinator': 1}
+        ? {'admin': 4, 'couple': 3, 'coordinator': 2, 'photographer': 1}
             .get(request.auth.token.get('role', ''), 0)
         : 0;
     }
 
-    /** Anyone behind the dashboard at all. */
-    function isStaff() { return roleRank() >= 1; }
+    /**
+     * Anyone who may open the official photographers' review — the lowest
+     * staff rank. A photographer reads officialShots and nothing else; every
+     * other staff rule below asks for isStaff() or more.
+     */
+    function isReviewer() { return roleRank() >= 1; }
+
+    /**
+     * Guest-facing staff: coordinator and up. Deliberately NOT the photographer
+     * role, which must never see replies, contacts, chat or private events.
+     */
+    function isStaff() { return roleRank() >= 2; }
 
     /** The couple and up. Excludes coordinators by design. */
-    function isCouple() { return roleRank() >= 2; }
+    function isCouple() { return roleRank() >= 3; }
 
-    function isAdmin() { return roleRank() >= 3; }
+    function isAdmin() { return roleRank() >= 4; }
 
     function isOwner(ownerUid) {
       return isSignedIn() && request.auth.uid == ownerUid;
@@ -208,26 +227,29 @@ service cloud.firestore {
     // purpose: guests can read an approved gallery doc, and a rejected frame's
     // scores and preview link are the reviewers' business only.
     //
-    // Couple rank (`manageGallery`, decision D4 — the spec said admin). Reads
-    // only: the review screen lists and counts these directly. Every write
-    // goes through the relay endpoint, `decideOfficialShots` or the scheduled
-    // auto-approve, so a client can never mark its own shot approved.
+    // Reviewer rank (`reviewOfficialShots`): the photographer role at the
+    // venue laptop and everyone above it. Reads only: the review screen lists
+    // and counts these directly. Every write goes through the relay endpoint,
+    // `decideOfficialShots` or the scheduled auto-approve, so a client can
+    // never mark its own shot approved.
     match /officialShots/{sha1} {
-      allow get, list: if isCouple();
+      allow get, list: if isReviewer();
       allow write: if false;
     }
 
-    // One doc per photographer slug: serialises their ingests, and lists who is
-    // shooting for the review screen's filter.
+    // One doc per photographer slug: serialises their ingests, lists who is
+    // shooting for the review screen's filter, and carries the `displayName`
+    // the gallery credits ("by …"). Named by `updateOfficialPhotographer`.
     match /officialPhotographers/{photographer} {
-      allow get, list: if isCouple();
+      allow get, list: if isReviewer();
       allow write: if false;
     }
 
-    // The night-time auto-approve switch. Its own doc, not config/live: no
-    // guest page reads it. Written only by `updateRelaySettings`.
+    // The night-time auto-approve settings. Its own doc, not config/live: no
+    // guest page reads it. Readable by reviewers so the screen can say what
+    // the night will do; written only by `updateRelaySettings` (couple).
     match /config/relay {
-      allow get: if isCouple();
+      allow get: if isReviewer();
       allow list, write: if false;
     }
 

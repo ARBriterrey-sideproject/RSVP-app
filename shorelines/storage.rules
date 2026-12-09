@@ -7,17 +7,22 @@ service firebase.storage {
       return request.auth != null;
     }
 
-    /* Mirrors roleRank() in firestore.rules — see src/lib/auth/roles.ts. */
+    /*
+     * ── STAFF RANKS ── mirrors roleRank() in firestore.rules, RANK in
+     * functions/src/shared.ts and src/lib/auth/roles.ts; change all four
+     * together. photographer 1, coordinator 2, couple 3, admin 4. Nothing in
+     * Storage is open to the photographer role: previews are token URLs.
+     */
     function roleRank() {
       return isSignedIn()
-        ? {'admin': 3, 'couple': 2, 'coordinator': 1}
+        ? {'admin': 4, 'couple': 3, 'coordinator': 2, 'photographer': 1}
             .get(request.auth.token.get('role', ''), 0)
         : 0;
     }
 
-    function isStaff() { return roleRank() >= 1; }
+    function isStaff() { return roleRank() >= 2; }
 
-    function isCouple() { return roleRank() >= 2; }
+    function isCouple() { return roleRank() >= 3; }
 
     // Official photographers' previews and review thumbnails
     // (docs/face-search/Camera_Relay.md). Written by the `relay` function with

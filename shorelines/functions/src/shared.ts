@@ -78,16 +78,27 @@ export function effectiveHiddenIds(saved: unknown): readonly unknown[] {
 }
 
 /**
- * Staff roles. Nested, not overlapping — see src/lib/auth/roles.ts, which holds
- * the same table for the client, and roleRank() in firestore.rules.
+ * Staff roles. Nested, not overlapping.
+ *
+ * ── STAFF RANKS ── the same table lives in FOUR places that change together:
+ * src/lib/auth/roles.ts, this file, and roleRank() in firestore.rules and
+ * storage.rules.
+ *
+ *   photographer 1   the venue-laptop reviewer: the review screen, nothing else
+ *   coordinator  2
+ *   couple       3
+ *   admin        4
+ *
+ * Callables compare symbolic ranks (RANK.couple), never numbers.
  */
-export const STAFF_ROLES = ["coordinator", "couple", "admin"] as const;
+export const STAFF_ROLES = ["photographer", "coordinator", "couple", "admin"] as const;
 export type StaffRole = (typeof STAFF_ROLES)[number];
 
 export const RANK: Record<StaffRole, number> = {
-  coordinator: 1,
-  couple: 2,
-  admin: 3,
+  photographer: 1,
+  coordinator: 2,
+  couple: 3,
+  admin: 4,
 };
 
 export function rankOf(role: unknown): number {

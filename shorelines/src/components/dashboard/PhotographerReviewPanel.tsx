@@ -23,9 +23,12 @@ export function PhotographerReviewPanel() {
   return (
     <div className="flex flex-col gap-3">
       <PanelNote>
-        The photographers&apos; cameras send every shot to the laptop at the venue,
-        which sends a preview here. Nothing reaches the gallery until you approve
-        it; rejected shots are never uploaded in full.
+        The photographers&apos; cameras send every shot to the laptop at the venue.
+        It sends a preview here of each shot worth looking at, and keeps the ones
+        it culls (soft, badly exposed) to itself — you can rescue any of them.
+        Nothing reaches the gallery until it is approved, and nothing is thrown
+        away unless someone bins it; the Bin can be restored, and every decision
+        can be undone.
       </PanelNote>
       {error ? (
         <p className="font-sans text-[13px] text-coral-ink">{error}</p>
