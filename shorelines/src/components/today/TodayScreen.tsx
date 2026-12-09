@@ -23,6 +23,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { onSnapshot } from "firebase/firestore";
 import { getFirebase } from "@/lib/firebase/client";
 import { useGuestRsvp } from "@/components/today/useGuestRsvp";
+import { InstallBanner } from "@/components/today/InstallBanner";
 import {
   pollFromDoc,
   pollsQuery,
@@ -34,7 +35,6 @@ import {
 import { submitSongRequest } from "@/lib/firebase/songRequests";
 import {
   ACCENT_FILL,
-  ACCENT_TINT,
   LOGISTICS,
   dayKey,
   eventsForTier,
@@ -47,7 +47,13 @@ import {
   type WeddingConfig,
   type WeddingEvent,
 } from "@/content/wedding";
-import { eventCopy, scheduleCopy, type Lookup } from "@/i18n/weddingCopy";
+import {
+  colourName,
+  eventCopy,
+  scheduleCopy,
+  type Lookup,
+} from "@/i18n/weddingCopy";
+import { DressColours } from "@/components/DressColours";
 import { BOTTOM_TAB_BAR_HEIGHT } from "@/components/nav/BottomTabBar";
 import { AppShell } from "@/components/layout/AppShell";
 import { Palm } from "@/components/motifs";
@@ -332,6 +338,7 @@ export function TodayScreen({
 }) {
   const t = useTranslations("today");
   const tWedding = useTranslations("wedding");
+  const tLanding = useTranslations("landing");
   const locale = useLocale();
   const timeZone = config.dates.timeZone;
 
@@ -350,7 +357,8 @@ export function TodayScreen({
   // Same pattern as ScheduleScreen and RsvpFlow: the stored tier, guest name
   // and per-event replies can only come from the guest's own Firestore
   // document, never the link they arrived on. Shared with UpcomingScreen.
-  const { storedTier, guestName, perEventAttendance, loaded } = useGuestRsvp();
+  const { storedTier, guestName, perEventAttendance, recoveryCode, loaded } =
+    useGuestRsvp();
   const effectiveTier = storedTier ?? tier;
 
   const eligible = useMemo(
@@ -438,17 +446,22 @@ export function TodayScreen({
     return t("countdown.minutes", { m: minutes });
   }, [nextEvent, now, t]);
 
-  const dressCodes = useMemo(() => {
-    const seen = new Set<string>();
-    const list: { label: string; accent: WeddingEvent["accent"] }[] = [];
-    for (const event of todayEvents) {
-      const label = eventCopy(tWedding, event).dressCode;
-      if (seen.has(label)) continue;
-      seen.add(label);
-      list.push({ label, accent: event.accent });
-    }
-    return list;
-  }, [todayEvents, tWedding]);
+  // One entry per event, not per distinct label: two ceremonies can share a
+  // dress-code line but not a palette, and the colours are the point now.
+  const dressCodes = useMemo(
+    () =>
+      todayEvents.map((event) => {
+        const copy = eventCopy(tWedding, event);
+        return {
+          id: event.id,
+          name: copy.name,
+          label: copy.dressCode,
+          accent: event.accent,
+          palette: event.dressPalette,
+        };
+      }),
+    [todayEvents, tWedding]
+  );
 
   const [weather, setWeather] = useState<Weather>(null);
   useEffect(() => {
@@ -657,16 +670,26 @@ export function TodayScreen({
                   {t("dressCode.fullGuide")}
                 </Link>
               </div>
-              <div className="mt-2.5 flex flex-wrap gap-1.5">
+              <ul className="mt-3 flex flex-col gap-3.5">
                 {dressCodes.map((d) => (
-                  <span
-                    key={d.label}
-                    className={`rounded-pill px-2.5 py-1 font-sans text-[11px] font-medium text-driftwood ${ACCENT_TINT[d.accent]}`}
-                  >
-                    {d.label}
-                  </span>
+                  <li key={d.id}>
+                    {dressCodes.length > 1 && (
+                      <p className="mb-1.5 font-display text-[20px] leading-none text-driftwood">
+                        {d.name}
+                      </p>
+                    )}
+                    <DressColours
+                      defaultOpen
+                      palette={d.palette}
+                      accent={d.accent}
+                      dressCode={d.label}
+                      colourLabel={(name) => colourName(tWedding, name)}
+                      seeLabel={tLanding("seeColours")}
+                      hideLabel={tLanding("hideColours")}
+                    />
+                  </li>
                 ))}
-              </div>
+              </ul>
               <p className="mt-3 font-sans text-[12px] leading-[1.6] text-driftwood-soft">
                 {t("dressCode.footnote")}
               </p>
@@ -752,6 +775,7 @@ export function TodayScreen({
           </p>
         </div>
       </div>
+      {perEventAttendance && <InstallBanner recoveryCode={recoveryCode} />}
     </AppShell>
   );
 }

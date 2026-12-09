@@ -31,6 +31,8 @@ export type GuestRsvp = {
   guestName: string | null;
   partySize: number | null;
   perEventAttendance: Record<string, boolean> | null;
+  /** The guest's own recovery code — only ever read off their own document; keys the per-guest manifest. */
+  recoveryCode: string | null;
   /** The lookup has settled — `perEventAttendance` being null now means "no reply", not "not yet read". */
   loaded: boolean;
 };
@@ -40,6 +42,7 @@ const EMPTY: GuestRsvp = {
   guestName: null,
   partySize: null,
   perEventAttendance: null,
+  recoveryCode: null,
   loaded: false,
 };
 
@@ -89,6 +92,8 @@ export function useGuestRsvp(): GuestRsvp {
         guestName: firstName || null,
         partySize: Array.isArray(party) ? party.length : null,
         perEventAttendance: attendance,
+        recoveryCode:
+          typeof stored.recoveryCode === "string" ? stored.recoveryCode : null,
         loaded: true,
       });
     });
