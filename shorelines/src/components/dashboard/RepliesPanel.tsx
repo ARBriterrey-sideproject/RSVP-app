@@ -37,11 +37,9 @@ export function RepliesPanel({ events }: { events: WeddingEvent[] }) {
   const canFlag = allows("flagResponse");
   const canDelete = allows("deleteResponse");
   // Same rank as phone numbers and pickup requests — a recovery link lets
-  // whoever holds it edit that family's reply, so it's contact-detail-grade,
-  // not something every coordinator should see just for headcounts.
-  const canViewRecovery = allows("viewContactDetails");
-  // Phone numbers are contact details, so the copy action shares the gate.
-  const canViewContact = canViewRecovery;
+  // whoever holds it edit that family's reply, and "wants updates" plus the
+  // numbers to send them to are contact-detail-grade too.
+  const canViewContact = allows("viewContactDetails");
 
   useEffect(() => {
     void (async () => {
@@ -68,10 +66,10 @@ export function RepliesPanel({ events }: { events: WeddingEvent[] }) {
     const needle = filter.trim().toLowerCase();
     return records.filter(
       (record) =>
-        (!onlyWantsUpdates || record.wantsUpdates) &&
+        (!(canViewContact && onlyWantsUpdates) || record.wantsUpdates) &&
         (!needle || leadName(record).toLowerCase().includes(needle))
     );
-  }, [records, filter, onlyWantsUpdates]);
+  }, [records, filter, onlyWantsUpdates, canViewContact]);
 
   const wantsUpdatesCount = useMemo(
     () => (records ?? []).filter((record) => record.wantsUpdates).length,
@@ -89,7 +87,7 @@ export function RepliesPanel({ events }: { events: WeddingEvent[] }) {
       setNumbersCopied(true);
       setTimeout(() => setNumbersCopied(false), 2000);
     } catch {
-      // Clipboard is blocked outside a secure context; nothing to fall back to here.
+      setError("Couldn't copy the numbers — the browser blocked clipboard access.");
     }
   }
 
@@ -194,14 +192,16 @@ export function RepliesPanel({ events }: { events: WeddingEvent[] }) {
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 font-sans text-[12px] text-driftwood-soft">
-        <label className="flex items-center gap-2">
-          <input
-            type="checkbox"
-            checked={onlyWantsUpdates}
-            onChange={(event) => setOnlyWantsUpdates(event.target.checked)}
-          />
-          Wants updates only ({wantsUpdatesCount})
-        </label>
+        {canViewContact ? (
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={onlyWantsUpdates}
+              onChange={(event) => setOnlyWantsUpdates(event.target.checked)}
+            />
+            Wants updates only ({wantsUpdatesCount})
+          </label>
+        ) : null}
         {canViewContact && wantsUpdatesCount > 0 ? (
           <button
             type="button"
@@ -236,7 +236,7 @@ export function RepliesPanel({ events }: { events: WeddingEvent[] }) {
                       Flagged
                     </span>
                   ) : null}
-                  {record.wantsUpdates ? (
+                  {canViewContact && record.wantsUpdates ? (
                     <span className="ml-2 rounded-pill bg-shallows/40 px-2 py-0.5 font-sans text-[10px] font-medium text-deeptide">
                       Wants updates
                     </span>
@@ -259,9 +259,9 @@ export function RepliesPanel({ events }: { events: WeddingEvent[] }) {
               </p>
             ) : null}
 
-            {canFlag || canDelete || (canViewRecovery && record.recoveryCode) ? (
+            {canFlag || canDelete || (canViewContact && record.recoveryCode) ? (
               <div className="mt-2.5 flex items-center gap-3 border-t border-hairline/60 pt-2.5">
-                {canViewRecovery && record.recoveryCode ? (
+                {canViewContact && record.recoveryCode ? (
                   <button
                     type="button"
                     onClick={() => void copyRecoveryLink(record)}
