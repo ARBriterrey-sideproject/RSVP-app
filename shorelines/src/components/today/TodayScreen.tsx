@@ -23,6 +23,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { onSnapshot } from "firebase/firestore";
 import { getFirebase } from "@/lib/firebase/client";
 import { useGuestRsvp } from "@/components/today/useGuestRsvp";
+import { InstallBanner } from "@/components/today/InstallBanner";
 import {
   pollFromDoc,
   pollsQuery,
@@ -356,7 +357,8 @@ export function TodayScreen({
   // Same pattern as ScheduleScreen and RsvpFlow: the stored tier, guest name
   // and per-event replies can only come from the guest's own Firestore
   // document, never the link they arrived on. Shared with UpcomingScreen.
-  const { storedTier, guestName, perEventAttendance, loaded } = useGuestRsvp();
+  const { storedTier, guestName, perEventAttendance, recoveryCode, loaded } =
+    useGuestRsvp();
   const effectiveTier = storedTier ?? tier;
 
   const eligible = useMemo(
@@ -773,6 +775,7 @@ export function TodayScreen({
           </p>
         </div>
       </div>
+      {perEventAttendance && <InstallBanner recoveryCode={recoveryCode} />}
     </AppShell>
   );
 }

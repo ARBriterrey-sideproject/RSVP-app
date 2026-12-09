@@ -44,6 +44,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { Palm } from "@/components/motifs";
 import { ScallopEdge } from "@/components/rsvp/ui";
 import { useGuestRsvp } from "@/components/today/useGuestRsvp";
+import { InstallBanner } from "@/components/today/InstallBanner";
 
 function EventRow({
   event,
@@ -109,7 +110,7 @@ export function UpcomingScreen({
   // at mount is enough for a number that changes once a night.
   const [now] = useState(() => initialNow ?? new Date());
 
-  const { storedTier, guestName, partySize, perEventAttendance, loaded } =
+  const { storedTier, guestName, partySize, perEventAttendance, recoveryCode, loaded } =
     useGuestRsvp();
   const effectiveTier = storedTier ?? tier;
 
@@ -292,6 +293,7 @@ export function UpcomingScreen({
           </p>
         </div>
       </div>
+      {perEventAttendance && <InstallBanner recoveryCode={recoveryCode} />}
     </AppShell>
   );
 }
