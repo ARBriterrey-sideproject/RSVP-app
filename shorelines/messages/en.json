@@ -33,7 +33,25 @@
     "placeholderGroup": "Message everyone",
     "placeholderConcierge": "Message the coordinators",
     "send": "Send",
-    "sendFailed": "That didn’t send. Try again."
+    "sendFailed": "That didn’t send. Try again.",
+    "remoteLabel": "You’re watching from afar",
+    "paused": "Chat is paused",
+    "pausedBody": "The couple have paused the room for now. The coordinators are still a message away.",
+    "verifyToJoin": "Verify your number to join",
+    "verifyBody": "Anyone can read along. To post, confirm your mobile number first.",
+    "report": "Report",
+    "reported": "Reported — thank you",
+    "errors": {
+      "chatClosed": "Chat is paused right now — try again a little later.",
+      "verifyRequired": "Verify your number to post here.",
+      "profanity": "Please keep it kind — that message wasn’t sent.",
+      "slowDown": "Slow down a little before sending another message.",
+      "signIn": "Your session ended. Reload the page and try again.",
+      "notFound": "That message is no longer here.",
+      "invalid": "That message couldn’t be sent. Check it and try again.",
+      "sendFailed": "That didn’t send. Try again.",
+      "reportFailed": "That report didn’t go through. Try again."
+    }
   },
   "memories": {
     "back": "Back",
