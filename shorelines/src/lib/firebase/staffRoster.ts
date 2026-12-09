@@ -11,6 +11,8 @@ export interface StaffAccessRequest {
   value: string;
   status: StaffAccessStatus;
   role: StaffRole | null;
+  /** Cameras a photographer may see; empty for every other role. */
+  cameras?: string[];
   displayName: string | null;
   /** ISO-8601; Firestore Timestamps don't survive the callable round-trip. */
   requestedAt: string | null;
@@ -32,7 +34,7 @@ export async function getStaffRoster(): Promise<StaffRosterResult> {
   const { functions } = getFirebase();
   const call = httpsCallable<Record<string, never>, StaffRosterResult>(
     functions,
-    "getStaffRoster"
+    "getStaffRoster",
   );
   const result = await call({});
   return result.data;
@@ -48,7 +50,7 @@ interface SetStaffPhotoAccessResult {
 export async function setStaffPhotoAccess(
   kind: "email" | "phone",
   value: string,
-  allowed: boolean
+  allowed: boolean,
 ): Promise<SetStaffPhotoAccessResult> {
   const { functions } = getFirebase();
   const call = httpsCallable<
@@ -73,14 +75,15 @@ interface DecideStaffAccessResult {
  */
 export async function decideStaffAccess(
   identity: string,
-  role: StaffRole | null
+  role: StaffRole | null,
+  cameras: string[] = [],
 ): Promise<DecideStaffAccessResult> {
   const { functions } = getFirebase();
   const call = httpsCallable<
-    { identity: string; role: StaffRole | null },
+    { identity: string; role: StaffRole | null; cameras: string[] },
     DecideStaffAccessResult
   >(functions, "decideStaffAccess");
-  const result = await call({ identity, role });
+  const result = await call({ identity, role, cameras });
   return result.data;
 }
 

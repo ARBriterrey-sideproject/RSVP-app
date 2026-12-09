@@ -124,7 +124,8 @@ const shot = async (sha1: string) =>
 
 const couple = () => forgedToken(freshUid("couple"), { role: "couple" });
 const coordinator = () => forgedToken(freshUid("coord"), { role: "coordinator" });
-const photographerRole = () => forgedToken(freshUid("photog"), { role: "photographer" });
+const photographerRole = (cameras: string[] = ["photog1"]) =>
+  forgedToken(freshUid("photog"), { role: "photographer", cameras });
 
 interface Decided {
   approved: number;
@@ -334,9 +335,17 @@ describe("decideOfficialShots", { timeout: 60_000 }, () => {
     const b = randomSha1();
     await ingest({ sha1: a, photographer, taken_at: "2026-12-30T11:00:00" });
     await ingest({ sha1: b, photographer, taken_at: "2026-12-30T11:05:00" });
-    const res = await decide({ approve: [a] }, photographerRole());
+    const res = await decide({ approve: [a] }, photographerRole([photographer]));
     expect(res.result?.approved).toBe(1);
     expect(await shot(a)).toMatchObject({ status: "approved", decidedBy: "reviewer" });
+    // A photographer cannot decide another camera's shot, or any shot without a claim.
+    const c = randomSha1();
+    await ingest({ sha1: c, photographer, taken_at: "2026-12-30T11:09:00" });
+    const other = await decide({ approve: [c] }, photographerRole([slug()]));
+    expect(other.result?.approved).toBe(0);
+    const none = await decide({ approve: [c] }, photographerRole([]));
+    expect(none.result?.approved).toBe(0);
+    expect((await shot(c))!.status).not.toBe("approved");
     const res2 = await decide({ keep: [b] }, coordinator());
     expect(res2.result?.kept).toBe(1);
   });
@@ -537,7 +546,7 @@ describe("culled on the laptop — metadata only, and Rescue", { timeout: 60_000
     await ingestCulled({ sha1: culled, photographer, taken_at: "2026-12-30T12:10:01", sharpness: 60 });
     await decide({ approve: [a] });
 
-    const res = await decide({ rescue: [culled] }, photographerRole());
+    const res = await decide({ rescue: [culled] }, photographerRole([photographer]));
     expect(res.result?.changed).toEqual([{ sha1: culled, from: "culled", to: "culled" }]);
     expect((await shot(culled))!.previewWanted).toBe(true);
     // A second Rescue is a no-op.
@@ -674,6 +683,25 @@ describe("relay — /original into the gallery", { timeout: 90_000 }, () => {
     expect(wanted.some((w) => w.sha1 === sha1)).toBe(false);
     expect((await relay(`/original?sha1=${sha1}`, { body: original })).status).toBe(409);
     expect((await shot(sha1))!.status).toBe("proxy");
+  });
+
+  it("an original already in flight when its shot is un-approved stays official but hidden", async () => {
+    const { photographer, original, sha1, photoId } = await approvedShot("2026-12-30T19:30:00");
+    await decide({ reopen: [sha1] });
+    expect((await shot(sha1))!.status).toBe("proxy");
+
+    // The bytes land after the un-approve, as a slow upload would.
+    const { getStorage } = await import("firebase-admin/storage");
+    const { adminApp } = await import("./env");
+    process.env.FIREBASE_STORAGE_EMULATOR_HOST ??= `127.0.0.1:${process.env.STORAGE_EMULATOR_PORT ?? 9199}`;
+    await getStorage(adminApp())
+      .bucket(`${PROJECT_ID}.appspot.com`)
+      .file(`gallery/official-${photographer}/${photoId}`)
+      .save(original, { contentType: "image/jpeg", resumable: false });
+
+    const photo = await settledGallery(photoId);
+    expect(photo).toMatchObject({ source: "official", photographer, visible: false });
+    expect(photo.status).not.toBe("rejected");
   });
 
   it("leaves an original outside every event unapproved, for a manual event pick", async () => {

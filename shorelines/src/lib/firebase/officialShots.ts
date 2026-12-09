@@ -25,19 +25,16 @@ import {
   type QueryDocumentSnapshot,
   type Timestamp,
 } from "firebase/firestore";
+import { getIdTokenResult } from "firebase/auth";
 import { httpsCallable } from "firebase/functions";
 import { getFirebase } from "./client";
 
 /** Mirrors ShotStatus in functions/src/cameraRelay.ts. */
 export type ShotStatus =
-  | "proxy"
-  | "culled"
-  | "kept_in_burst"
-  | "approved"
-  | "uploaded"
-  | "binned";
+  "proxy" | "culled" | "kept_in_burst" | "approved" | "uploaded" | "binned";
 export type Suggestion = "best" | "alternate" | "similar" | "reject";
-export type DecideAction = "approve" | "keep" | "bin" | "restore" | "reopen" | "rescue";
+export type DecideAction =
+  "approve" | "keep" | "bin" | "restore" | "reopen" | "rescue";
 
 export interface OfficialShot {
   sha1: string;
@@ -72,7 +69,9 @@ function dateOf(value: unknown): Date | null {
 function shotFromDoc(snap: QueryDocumentSnapshot<DocumentData>): OfficialShot {
   const d = snap.data();
   const suggested: Suggestion =
-    d.suggested === "best" || d.suggested === "alternate" || d.suggested === "reject"
+    d.suggested === "best" ||
+    d.suggested === "alternate" ||
+    d.suggested === "reject"
       ? d.suggested
       : "similar";
   return {
@@ -86,13 +85,57 @@ function shotFromDoc(snap: QueryDocumentSnapshot<DocumentData>): OfficialShot {
     groupId: String(d.groupId ?? snap.id),
     cullScore: typeof d.cullScore === "number" ? d.cullScore : 0,
     suggested,
-    rejectReason: d.rejectReason === "soft" || d.rejectReason === "exposure" ? d.rejectReason : null,
+    rejectReason:
+      d.rejectReason === "soft" || d.rejectReason === "exposure"
+        ? d.rejectReason
+        : null,
     previewWanted: d.previewWanted === true,
     status: d.status,
-    decidedBy: d.decidedBy === "auto" || d.decidedBy === "reviewer" ? d.decidedBy : null,
+    decidedBy:
+      d.decidedBy === "auto" || d.decidedBy === "reviewer" ? d.decidedBy : null,
     reviewedAt: dateOf(d.reviewedAt),
     binnedAt: dateOf(d.binnedAt),
   };
+}
+
+/**
+ * The cameras this account is limited to, or null when it sees every camera.
+ * A photographer is scoped by the `cameras` claim an admin set on its access
+ * row (none assigned means none visible); coordinator and up are not scoped.
+ * The rules enforce the same thing, so this only shapes the queries to match.
+ */
+export async function myCameras(): Promise<string[] | null> {
+  const user = getFirebase().auth.currentUser;
+  if (!user) return [];
+  const { claims } = await getIdTokenResult(user);
+  if (claims.role !== "photographer") return null;
+  return Array.isArray(claims.cameras)
+    ? claims.cameras.filter((c): c is string => typeof c === "string")
+    : [];
+}
+
+/** Run a subscription once the scope is known; the returned stop works at once. */
+function scoped(
+  start: (cameras: string[] | null) => () => void,
+  onError: (error: Error) => void,
+): () => void {
+  let stop: (() => void) | null = null;
+  let cancelled = false;
+  myCameras().then(
+    (cameras) => {
+      if (!cancelled) stop = start(cameras);
+    },
+    (cause: Error) => onError(cause),
+  );
+  return () => {
+    cancelled = true;
+    stop?.();
+  };
+}
+
+/** The photographer filter a scoped account's queries carry; none when unscoped. */
+function cameraFilter(cameras: string[] | null) {
+  return cameras ? [where("photographer", "in", cameras)] : [];
 }
 
 /**
@@ -108,32 +151,68 @@ const RECENT_WINDOW = 500;
 export function subscribeView(
   view: ReviewView,
   onData: (shots: OfficialShot[], truncated: boolean) => void,
-  onError: (error: Error) => void
+  onError: (error: Error) => void,
 ): () => void {
-  const { db } = getFirebase();
-  const shots = collection(db, "officialShots");
-  const q = {
-    // Oldest first: the queue, and what was set aside, in shooting order.
-    review: () => query(shots, where("status", "==", "proxy"), orderBy("takenAt", "asc"), limit(REVIEW_WINDOW)),
-    notPicked: () =>
-      query(shots, where("status", "==", "kept_in_burst"), orderBy("takenAt", "asc"), limit(REVIEW_WINDOW)),
-    culled: () => query(shots, where("status", "==", "culled"), orderBy("takenAt", "asc"), limit(REVIEW_WINDOW)),
-    // Newest decision first: what an undo is most likely to be after.
-    approved: () =>
-      query(
-        shots,
-        where("status", "in", ["approved", "uploaded"]),
-        orderBy("reviewedAt", "desc"),
-        limit(RECENT_WINDOW)
-      ),
-    bin: () => query(shots, where("status", "==", "binned"), orderBy("binnedAt", "desc"), limit(RECENT_WINDOW)),
-  }[view]();
-  const cap = view === "approved" || view === "bin" ? RECENT_WINDOW : REVIEW_WINDOW;
-  return onSnapshot(
-    q,
-    (snap) => onData(snap.docs.map(shotFromDoc), snap.size >= cap),
-    onError
-  );
+  return scoped((cameras) => {
+    if (cameras && cameras.length === 0) {
+      onData([], false);
+      return () => {};
+    }
+    const { db } = getFirebase();
+    const shots = collection(db, "officialShots");
+    const scope = cameraFilter(cameras);
+    const q = {
+      // Oldest first: the queue, and what was set aside, in shooting order.
+      review: () =>
+        query(
+          shots,
+          ...scope,
+          where("status", "==", "proxy"),
+          orderBy("takenAt", "asc"),
+          limit(REVIEW_WINDOW),
+        ),
+      notPicked: () =>
+        query(
+          shots,
+          ...scope,
+          where("status", "==", "kept_in_burst"),
+          orderBy("takenAt", "asc"),
+          limit(REVIEW_WINDOW),
+        ),
+      culled: () =>
+        query(
+          shots,
+          ...scope,
+          where("status", "==", "culled"),
+          orderBy("takenAt", "asc"),
+          limit(REVIEW_WINDOW),
+        ),
+      // Newest decision first: what an undo is most likely to be after.
+      approved: () =>
+        query(
+          shots,
+          ...scope,
+          where("status", "in", ["approved", "uploaded"]),
+          orderBy("reviewedAt", "desc"),
+          limit(RECENT_WINDOW),
+        ),
+      bin: () =>
+        query(
+          shots,
+          ...scope,
+          where("status", "==", "binned"),
+          orderBy("binnedAt", "desc"),
+          limit(RECENT_WINDOW),
+        ),
+    }[view]();
+    const cap =
+      view === "approved" || view === "bin" ? RECENT_WINDOW : REVIEW_WINDOW;
+    return onSnapshot(
+      q,
+      (snap) => onData(snap.docs.map(shotFromDoc), snap.size >= cap),
+      onError,
+    );
+  }, onError);
 }
 
 /**
@@ -144,27 +223,41 @@ export function subscribeView(
 export function subscribeBursts(
   groupIds: string[],
   onData: (shots: OfficialShot[]) => void,
-  onError: (error: Error) => void
+  onError: (error: Error) => void,
 ): () => void {
   if (groupIds.length === 0) {
     onData([]);
     return () => {};
   }
-  const { db } = getFirebase();
-  const chunks: string[][] = [];
-  for (let i = 0; i < groupIds.length; i += 30) chunks.push(groupIds.slice(i, i + 30));
-  const parts = new Map<number, OfficialShot[]>();
-  const stops = chunks.map((ids, index) =>
-    onSnapshot(
-      query(collection(db, "officialShots"), where("groupId", "in", ids)),
-      (snap) => {
-        parts.set(index, snap.docs.map(shotFromDoc));
-        if (parts.size === chunks.length) onData([...parts.values()].flat());
-      },
-      onError
-    )
-  );
-  return () => stops.forEach((stop) => stop());
+  return scoped((cameras) => {
+    if (cameras && cameras.length === 0) {
+      onData([]);
+      return () => {};
+    }
+    const { db } = getFirebase();
+    // Two `in` filters multiply (30 combinations at most), so a scoped
+    // account's pages shrink by the number of cameras it holds.
+    const page = cameras ? Math.max(1, Math.floor(30 / cameras.length)) : 30;
+    const chunks: string[][] = [];
+    for (let i = 0; i < groupIds.length; i += page)
+      chunks.push(groupIds.slice(i, i + page));
+    const parts = new Map<number, OfficialShot[]>();
+    const stops = chunks.map((ids, index) =>
+      onSnapshot(
+        query(
+          collection(db, "officialShots"),
+          ...cameraFilter(cameras),
+          where("groupId", "in", ids),
+        ),
+        (snap) => {
+          parts.set(index, snap.docs.map(shotFromDoc));
+          if (parts.size === chunks.length) onData([...parts.values()].flat());
+        },
+        onError,
+      ),
+    );
+    return () => stops.forEach((stop) => stop());
+  }, onError);
 }
 
 export interface ReviewCounts {
@@ -184,21 +277,36 @@ export interface ReviewCounts {
 
 export async function fetchReviewCounts(): Promise<ReviewCounts> {
   const { db } = getFirebase();
-  const count = async (status: ShotStatus) =>
-    (
+  const cameras = await myCameras();
+  const count = async (status: ShotStatus) => {
+    if (cameras && cameras.length === 0) return 0;
+    return (
       await getCountFromServer(
-        query(collection(db, "officialShots"), where("status", "==", status))
+        query(
+          collection(db, "officialShots"),
+          ...cameraFilter(cameras),
+          where("status", "==", status),
+        ),
       )
     ).data().count;
-  const [waiting, approved, uploaded, notPicked, culled, binned] = await Promise.all([
-    count("proxy"),
-    count("approved"),
-    count("uploaded"),
-    count("kept_in_burst"),
-    count("culled"),
-    count("binned"),
-  ]);
-  return { waiting, approved: approved + uploaded, relayQueue: approved, notPicked, culled, binned };
+  };
+  const [waiting, approved, uploaded, notPicked, culled, binned] =
+    await Promise.all([
+      count("proxy"),
+      count("approved"),
+      count("uploaded"),
+      count("kept_in_burst"),
+      count("culled"),
+      count("binned"),
+    ]);
+  return {
+    waiting,
+    approved: approved + uploaded,
+    relayQueue: approved,
+    notPicked,
+    culled,
+    binned,
+  };
 }
 
 /** At most this many ids per call, across every list; matches the callable. */
@@ -217,11 +325,16 @@ export interface DecideResult {
   changed: { sha1: string; from: ShotStatus; to: ShotStatus }[];
 }
 
-export async function decideOfficialShots(lists: DecideLists): Promise<DecideResult> {
+export async function decideOfficialShots(
+  lists: DecideLists,
+): Promise<DecideResult> {
   const { functions } = getFirebase();
-  const call = httpsCallable<DecideLists, DecideResult>(functions, "decideOfficialShots");
-  const entries = (Object.entries(lists) as [DecideAction, string[]][]).flatMap(([action, ids]) =>
-    ids.map((sha1) => [action, sha1] as const)
+  const call = httpsCallable<DecideLists, DecideResult>(
+    functions,
+    "decideOfficialShots",
+  );
+  const entries = (Object.entries(lists) as [DecideAction, string[]][]).flatMap(
+    ([action, ids]) => ids.map((sha1) => [action, sha1] as const),
   );
   const totals: DecideResult = {
     approved: 0,
@@ -258,7 +371,8 @@ export async function decideOfficialShots(lists: DecideLists): Promise<DecideRes
  */
 export function inverseOf(changed: DecideResult["changed"]): DecideLists {
   const lists: DecideLists = {};
-  const add = (action: DecideAction, sha1: string) => (lists[action] ??= []).push(sha1);
+  const add = (action: DecideAction, sha1: string) =>
+    (lists[action] ??= []).push(sha1);
   for (const { sha1, from, to } of changed) {
     if (from === to) continue;
     if (to === "binned") add("restore", sha1);
@@ -290,7 +404,7 @@ const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export function subscribeRelaySettings(
   onData: (settings: RelaySettings) => void,
-  onError: (error: Error) => void
+  onError: (error: Error) => void,
 ): () => void {
   const { db } = getFirebase();
   return onSnapshot(
@@ -301,24 +415,30 @@ export function subscribeRelaySettings(
         // Unset means the default, and the default is on.
         autoApprove: d.autoApprove !== false,
         afterMinutes:
-          typeof d.afterMinutes === "number" ? d.afterMinutes : RELAY_DEFAULTS.afterMinutes,
+          typeof d.afterMinutes === "number"
+            ? d.afterMinutes
+            : RELAY_DEFAULTS.afterMinutes,
         nightStart:
           typeof d.nightStart === "string" && HHMM.test(d.nightStart)
             ? d.nightStart
             : RELAY_DEFAULTS.nightStart,
         nightEnd:
-          typeof d.nightEnd === "string" && HHMM.test(d.nightEnd) ? d.nightEnd : RELAY_DEFAULTS.nightEnd,
+          typeof d.nightEnd === "string" && HHMM.test(d.nightEnd)
+            ? d.nightEnd
+            : RELAY_DEFAULTS.nightEnd,
       });
     },
-    onError
+    onError,
   );
 }
 
-export async function updateRelaySettings(update: Partial<RelaySettings>): Promise<void> {
+export async function updateRelaySettings(
+  update: Partial<RelaySettings>,
+): Promise<void> {
   const { functions } = getFirebase();
   await httpsCallable<Partial<RelaySettings>, { ok: boolean }>(
     functions,
-    "updateRelaySettings"
+    "updateRelaySettings",
   )(update);
 }
 
@@ -331,29 +451,60 @@ export interface OfficialPhotographer {
 
 export function subscribePhotographers(
   onData: (photographers: OfficialPhotographer[]) => void,
-  onError: (error: Error) => void
+  onError: (error: Error) => void,
 ): () => void {
-  const { db } = getFirebase();
-  return onSnapshot(
-    collection(db, "officialPhotographers"),
-    (snap) =>
-      onData(
-        snap.docs
-          .map((d) => ({
-            slug: d.id,
-            displayName: typeof d.get("displayName") === "string" ? d.get("displayName") : d.id,
-            shots: typeof d.get("shots") === "number" ? d.get("shots") : 0,
-          }))
-          .sort((a, b) => a.slug.localeCompare(b.slug))
+  return scoped((cameras) => {
+    const { db } = getFirebase();
+    if (cameras && cameras.length === 0) {
+      onData([]);
+      return () => {};
+    }
+    // A scoped account can't list the collection (the rules can't prove an
+    // unfiltered list stays inside its claim), so it reads each camera's doc.
+    const toRow = (d: { id: string; get: (f: string) => unknown }) => ({
+      slug: d.id,
+      displayName:
+        typeof d.get("displayName") === "string"
+          ? (d.get("displayName") as string)
+          : d.id,
+      shots:
+        typeof d.get("shots") === "number" ? (d.get("shots") as number) : 0,
+    });
+    if (!cameras) {
+      return onSnapshot(
+        collection(db, "officialPhotographers"),
+        (snap) =>
+          onData(
+            snap.docs.map(toRow).sort((a, b) => a.slug.localeCompare(b.slug)),
+          ),
+        onError,
+      );
+    }
+    const rows = new Map<string, OfficialPhotographer>();
+    const stops = cameras.map((slug) =>
+      onSnapshot(
+        doc(db, "officialPhotographers", slug),
+        (d) => {
+          if (d.exists()) rows.set(slug, toRow(d));
+          else rows.delete(slug);
+          onData(
+            [...rows.values()].sort((a, b) => a.slug.localeCompare(b.slug)),
+          );
+        },
+        onError,
       ),
-    onError
-  );
+    );
+    return () => stops.forEach((stop) => stop());
+  }, onError);
 }
 
-export async function updateOfficialPhotographer(slug: string, displayName: string): Promise<void> {
+export async function updateOfficialPhotographer(
+  slug: string,
+  displayName: string,
+): Promise<void> {
   const { functions } = getFirebase();
   await httpsCallable<{ slug: string; displayName: string }, { ok: boolean }>(
     functions,
-    "updateOfficialPhotographer"
+    "updateOfficialPhotographer",
   )({ slug, displayName });
 }

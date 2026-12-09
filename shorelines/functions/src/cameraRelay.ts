@@ -68,6 +68,7 @@ import {
   RANK,
   REGION,
   assert,
+  camerasOf,
   db,
   rankOf,
   rotateDownloadToken,
@@ -719,6 +720,11 @@ export interface Decider {
   /** The reviewer's uid, or "auto" for the night auto-approve. */
   uid: string;
   by: "reviewer" | "auto";
+  /**
+   * A scoped photographer's cameras. Shots from any other camera are skipped,
+   * not decided. Absent for couple/admin and the auto-approve.
+   */
+  cameras?: readonly string[];
 }
 
 export type DecideLists = Partial<Record<DecideAction, readonly string[]>>;
@@ -814,6 +820,10 @@ export async function decideShots(lists: DecideLists, decider: Decider): Promise
         const { action, sha1 } = chunk[index];
         const from = snap.get("status") as ShotStatus;
         if (!snap.exists || !ACTION_FROM[action].includes(from)) {
+          local.skipped += 1;
+          return;
+        }
+        if (decider.cameras && !decider.cameras.includes(snap.get("photographer"))) {
           local.skipped += 1;
           return;
         }
@@ -998,7 +1008,14 @@ export const decideOfficialShots = onCall(
     assert(all.length > 0, "Nothing to decide.");
     assert(all.length <= MAX_DECIDE, `At most ${MAX_DECIDE} shots per call.`);
     assert(new Set(all).size === all.length, "A shot can be in one list only.");
-    const result = await decideShots(lists, { uid: request.auth!.uid, by: "reviewer" });
+    // A photographer decides their own cameras' shots only; coordinator and
+    // up decide any. The rules scope the reads the same way.
+    const scoped = rankOf(request.auth?.token.role) === RANK.photographer;
+    const result = await decideShots(lists, {
+      uid: request.auth!.uid,
+      by: "reviewer",
+      ...(scoped ? { cameras: camerasOf(request.auth?.token as Record<string, unknown>) } : {}),
+    });
     logger.info("official shots decided", {
       uid: request.auth?.uid,
       ...result,
@@ -1188,7 +1205,7 @@ export const autoApproveOfficialShots = onSchedule(
 export async function officialUploadFor(
   ownerUid: string,
   photoId: string
-): Promise<{ photographer: string; sha1: string } | null> {
+): Promise<{ photographer: string; sha1: string; retracted: boolean } | null> {
   if (!ownerUid.startsWith(OFFICIAL_OWNER_PREFIX)) return null;
   const photographer = ownerUid.slice(OFFICIAL_OWNER_PREFIX.length);
   if (!PHOTOGRAPHER_SLUG.test(photographer)) return null;
@@ -1196,8 +1213,10 @@ export async function officialUploadFor(
   const shot = snap.docs[0];
   if (!shot) return null;
   if (shot.get("photographer") !== photographer) return null;
-  // "approved" or "uploaded" only: a shot un-approved while its original was
-  // in flight is not trusted as official, and its photo waits hidden.
-  if (!["approved", "uploaded"].includes(shot.get("status"))) return null;
-  return { photographer, sha1: shot.id };
+  // A shot un-approved while its original was in flight is still the
+  // photographer's own frame: it keeps its official label and credit, but is
+  // `retracted`, so the gallery holds it hidden for staff instead of
+  // publishing it.
+  const retracted = !["approved", "uploaded"].includes(shot.get("status"));
+  return { photographer, sha1: shot.id, retracted };
 }

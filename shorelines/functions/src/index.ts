@@ -22,6 +22,10 @@ import {
   type StaffRole,
   assert,
   db,
+  CAMERA_SLUG,
+  MAX_CAMERAS_PER_ACCOUNT,
+  camerasOf,
+  claimsFor,
   effectiveHiddenIds,
   hasPhotoAccess,
   parseHttpsUrl,
@@ -172,6 +176,8 @@ const MAX_PENDING_STAFF_REQUESTS = 50;
 interface StaffAccessRecord {
   status: StaffAccessStatus;
   role: StaffRole | null;
+  /** A photographer's cameras; empty for everyone else. */
+  cameras: string[];
 }
 
 /**
@@ -192,7 +198,20 @@ async function readStaffAccess(
     role: (STAFF_ROLES as readonly string[]).includes(role as string)
       ? (role as StaffRole)
       : null,
+    cameras: normaliseCameras(snap.get("cameras")),
   };
+}
+
+/** A stored camera list, cleaned: valid slugs only, deduped, capped. */
+function normaliseCameras(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const ok = raw.filter((c): c is string => typeof c === "string" && CAMERA_SLUG.test(c));
+  return [...new Set(ok)].slice(0, MAX_CAMERAS_PER_ACCOUNT);
+}
+
+/** Same cameras, order-insensitive. */
+function sameCameras(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && [...a].sort().join(",") === [...b].sort().join(",");
 }
 
 /** Whether this identity is pinned by a deploy-time roster entry. */
@@ -1027,9 +1046,12 @@ export const syncRole = onCall(
         ? rankOf(assigned) >= RANK.couple ||
           (rankOf(assigned) >= RANK.coordinator && (await hasPhotoAccess(identity)))
         : false;
-      if (assigned === current) return { role: assigned, changed: false, photoAccess, access };
+      const cameras = assigned === "photographer" ? record?.cameras ?? [] : [];
+      if (assigned === current && sameCameras(cameras, camerasOf(auth.token as Record<string, unknown>))) {
+        return { role: assigned, changed: false, photoAccess, access };
+      }
 
-      await getAuth().setCustomUserClaims(auth.uid, assigned ? { role: assigned } : {});
+      await getAuth().setCustomUserClaims(auth.uid, claimsFor(assigned, cameras));
 
       logger.info("staff role updated (phone)", {
         uid: auth.uid,
@@ -1066,11 +1088,14 @@ export const syncRole = onCall(
           (rankOf(assigned) >= RANK.coordinator && (await hasPhotoAccess(identity)))
       : false;
 
-    if (assigned === current) return { role: assigned, changed: false, photoAccess, access };
+    const cameras = assigned === "photographer" ? record?.cameras ?? [] : [];
+    if (assigned === current && sameCameras(cameras, camerasOf(auth.token as Record<string, unknown>))) {
+      return { role: assigned, changed: false, photoAccess, access };
+    }
 
     // Replacing the whole claim object, not merging: dropping off the roster
     // has to actually remove the role, not leave a stale one behind.
-    await getAuth().setCustomUserClaims(auth.uid, assigned ? { role: assigned } : {});
+    await getAuth().setCustomUserClaims(auth.uid, claimsFor(assigned, cameras));
 
     logger.info("staff role updated", {
       uid: auth.uid,
@@ -1130,6 +1155,7 @@ export const getStaffRoster = onCall(
         role: (STAFF_ROLES as readonly string[]).includes(doc.get("role"))
           ? (doc.get("role") as StaffRole)
           : null,
+        cameras: normaliseCameras(doc.get("cameras")),
         displayName: doc.get("displayName") ?? null,
         requestedAt: isoOrNull(doc.get("requestedAt")),
         decidedAt: isoOrNull(doc.get("decidedAt")),
@@ -1264,9 +1290,10 @@ export const decideStaffAccess = onCall(
       );
     }
 
-    const { identity, role } = (request.data ?? {}) as {
+    const { identity, role, cameras: rawCameras } = (request.data ?? {}) as {
       identity?: unknown;
       role?: unknown;
+      cameras?: unknown;
     };
     assert(
       typeof identity === "string" && /^(email|phone):.+$/.test(identity),
@@ -1278,6 +1305,15 @@ export const decideStaffAccess = onCall(
       "role must be a staff role or null"
     );
     const decided = (role as StaffRole | null) ?? null;
+    // Cameras only mean something for a photographer; anyone else stores none.
+    assert(
+      rawCameras === undefined ||
+        (Array.isArray(rawCameras) &&
+          rawCameras.length <= MAX_CAMERAS_PER_ACCOUNT &&
+          rawCameras.every((c) => typeof c === "string" && CAMERA_SLUG.test(c))),
+      "cameras must be a short list of camera folder names"
+    );
+    const cameras = decided === "photographer" ? normaliseCameras(rawCameras) : [];
 
     const callerIdentity = rosterIdentity(request.auth);
     if (identity === callerIdentity) {
@@ -1302,6 +1338,7 @@ export const decideStaffAccess = onCall(
     await ref.update({
       status: decided ? "approved" : "denied",
       role: decided,
+      cameras,
       decidedAt: FieldValue.serverTimestamp(),
       decidedBy: request.auth?.uid ?? null,
       decidedByIdentity: callerIdentity,
@@ -1319,7 +1356,7 @@ export const decideStaffAccess = onCall(
           : await getAuth().getUserByPhoneNumber(value);
       const verified = identity.startsWith("phone:") || user.emailVerified;
       if (verified || !decided) {
-        await getAuth().setCustomUserClaims(user.uid, decided ? { role: decided } : {});
+        await getAuth().setCustomUserClaims(user.uid, claimsFor(decided, cameras));
         applied = true;
       }
     } catch (error) {
@@ -1335,7 +1372,7 @@ export const decideStaffAccess = onCall(
       applied,
     });
 
-    return { ok: true, identity, role: decided, applied };
+    return { ok: true, identity, role: decided, cameras, applied };
   }
 );
 
@@ -2340,7 +2377,7 @@ export const processGalleryPhoto = onObjectFinalized(
     // (no event, a duplicate, no preview) it waits in the Gallery panel like a
     // guest's photo.
     const autoEvent =
-      official && derived && !twin
+      official && !official.retracted && derived && !twin
         ? eventAt(capture.capturedAt, liveWindows(live, EVENT_START_TIMES))
         : null;
 

@@ -55,6 +55,16 @@ service cloud.firestore {
     function isReviewer() { return roleRank() >= 1; }
 
     /**
+     * A photographer sees only their own cameras: the `cameras` custom claim,
+     * set by syncRole from the staffAccess row an admin filled in. Coordinator
+     * and up see every camera. No claim means no cameras (fail closed).
+     */
+    function ownsCamera(camera) {
+      return roleRank() >= 2 ||
+        (roleRank() == 1 && camera in request.auth.token.get('cameras', []));
+    }
+
+    /**
      * Guest-facing staff: coordinator and up. Deliberately NOT the photographer
      * role, which must never see replies, contacts, chat or private events.
      */
@@ -242,7 +252,7 @@ service cloud.firestore {
     // `decideOfficialShots` or the scheduled auto-approve, so a client can
     // never mark its own shot approved.
     match /officialShots/{sha1} {
-      allow get, list: if isReviewer();
+      allow get, list: if isReviewer() && ownsCamera(resource.data.photographer);
       allow write: if false;
     }
 
@@ -250,7 +260,7 @@ service cloud.firestore {
     // shooting for the review screen's filter, and carries the `displayName`
     // the gallery credits ("by …"). Named by `updateOfficialPhotographer`.
     match /officialPhotographers/{photographer} {
-      allow get, list: if isReviewer();
+      allow get, list: if isReviewer() && ownsCamera(photographer);
       allow write: if false;
     }
 

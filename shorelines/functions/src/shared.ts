@@ -107,6 +107,27 @@ export function rankOf(role: unknown): number {
     : 0;
 }
 
+/** A camera's folder name; the same shape `PHOTOGRAPHER_SLUG` checks at ingest. */
+export const CAMERA_SLUG = /^[a-z0-9-]{1,32}$/;
+export const MAX_CAMERAS_PER_ACCOUNT = 10;
+
+/**
+ * The cameras a photographer account may review, from its `cameras` claim.
+ * Only the photographer rank is scoped: coordinator and up see every camera.
+ * A photographer with no cameras assigned sees none (fail closed).
+ */
+export function camerasOf(token: Record<string, unknown> | undefined): string[] {
+  const raw = token?.cameras;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((c): c is string => typeof c === "string" && CAMERA_SLUG.test(c));
+}
+
+/** The custom-claims object for a role: `cameras` rides along for photographers only. */
+export function claimsFor(role: StaffRole | null, cameras: readonly string[] | null | undefined) {
+  if (!role) return {};
+  return role === "photographer" && cameras?.length ? { role, cameras: [...cameras] } : { role };
+}
+
 /**
  * The photographer role is the venue laptop's reviewer and nothing else. Guest
  * features (RSVP, chat, polls, songs, gallery hearts/credits/downloads, face

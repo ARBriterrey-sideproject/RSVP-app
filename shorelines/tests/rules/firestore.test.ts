@@ -532,12 +532,51 @@ describe("officialShots, officialPhotographers, config/relay — photographer re
     // reviewOfficialShots sits at the photographer rank (1); ranks nest, so a
     // coordinator holds it too.
     for (const role of ["photographer", "coordinator", "couple", "admin"]) {
-      const db = testEnv.authenticatedContext(`${role}-1`, { role }).firestore();
-      await assertSucceeds(getDocs(query(collection(db, "officialShots"), where("status", "==", "proxy"))));
+      // A photographer reads only its own cameras; the others read all.
+      const claims = role === "photographer" ? { role, cameras: ["photog1"] } : { role };
+      const db = testEnv.authenticatedContext(`${role}-1`, claims).firestore();
+      const shots = collection(db, "officialShots");
+      await assertSucceeds(
+        getDocs(
+          role === "photographer"
+            ? query(shots, where("photographer", "in", ["photog1"]), where("status", "==", "proxy"))
+            : query(shots, where("status", "==", "proxy"))
+        )
+      );
       await assertSucceeds(getDoc(doc(db, "officialShots", "a".repeat(40))));
-      await assertSucceeds(getDocs(collection(db, "officialPhotographers")));
+      await assertSucceeds(getDoc(doc(db, "officialPhotographers", "photog1")));
       await assertSucceeds(getDoc(doc(db, "config", "relay")));
     }
+  });
+
+  it("scopes a photographer to the cameras on its claim — other cameras and an empty claim read nothing", async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "officialShots", "b".repeat(40)), {
+        sha1: "b".repeat(40),
+        photographer: "photog2",
+        status: "proxy",
+      });
+      await setDoc(doc(db, "officialPhotographers", "photog2"), { shots: 1 });
+    });
+    const mine = testEnv
+      .authenticatedContext("p-1", { role: "photographer", cameras: ["photog1"] })
+      .firestore();
+    await assertSucceeds(getDoc(doc(mine, "officialShots", "a".repeat(40))));
+    await assertFails(getDoc(doc(mine, "officialShots", "b".repeat(40))));
+    await assertFails(getDoc(doc(mine, "officialPhotographers", "photog2")));
+    // An unfiltered list can't be proven to stay inside the claim.
+    await assertFails(getDocs(collection(mine, "officialShots")));
+    await assertFails(getDocs(collection(mine, "officialPhotographers")));
+    // Asking for a camera it doesn't hold is refused outright.
+    await assertFails(
+      getDocs(query(collection(mine, "officialShots"), where("photographer", "in", ["photog1", "photog2"])))
+    );
+    // Not assigned any camera: sees nothing at all.
+    const none = testEnv.authenticatedContext("p-2", { role: "photographer" }).firestore();
+    await assertFails(getDoc(doc(none, "officialShots", "a".repeat(40))));
+    await assertFails(
+      getDocs(query(collection(none, "officialShots"), where("photographer", "in", ["photog1"])))
+    );
   });
 
   it("refuses a guest, an unknown role and a signed-out visitor", async () => {
