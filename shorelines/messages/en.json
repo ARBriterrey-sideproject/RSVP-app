@@ -181,7 +181,8 @@
     "trainTo": "Train to {station}",
     "flyInto": "Fly into {code} ({city})",
     "travelNote": "Tell us how you’re arriving when you RSVP, so we know when to expect you.",
-    "photoPlaceholder": "Photo — couple on the shore"
+    "photoPlaceholder": "Photo — couple on the shore",
+    "watchLive": "Can’t be there in person? Watch the ceremony live"
   },
   "rsvp": {
     "title": "RSVP",
@@ -340,5 +341,25 @@
     "openInMaps": "Open in Google Maps",
     "askHost": "Travelling separately, or need your own seat counted? Ask {name} to add you to the reply.",
     "askWhoeverShared": "Travelling separately, or need your own seat counted? Ask whoever shared this to add you to the reply."
+  },
+  "live": {
+    "eyebrow": "Live",
+    "title": "Watch the ceremony",
+    "iframeTitle": "Live stream of the wedding ceremony",
+    "notSetUp": {
+      "title": "Not set up yet",
+      "body": "The livestream link isn’t ready. Check back closer to the day."
+    },
+    "countdown": {
+      "title": "The ceremony hasn’t started yet",
+      "days": "{d, plural, =1 {1 day} other {# days}}, {h}h",
+      "hours": "{h}h {m}m",
+      "body": "The stream will appear here when the ceremony begins."
+    },
+    "card": {
+      "title": "Watch the ceremony",
+      "body": "Follow the wedding live from wherever you are.",
+      "cta": "Watch"
+    }
   }
 }

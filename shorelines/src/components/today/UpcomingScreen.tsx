@@ -84,15 +84,19 @@ export function UpcomingScreen({
   tier,
   config,
   initialNow,
+  hasStream = false,
 }: {
   tier: Tier;
   config: WeddingConfig;
   /** Dev-only `?asOf=` anchor, same as TodayScreen's — lets the countdown be checked at a date. */
   initialNow?: Date;
+  /** The couple have set a ceremony stream. */
+  hasStream?: boolean;
 }) {
   const t = useTranslations("upcoming");
   const tToday = useTranslations("today");
   const tWedding = useTranslations("wedding");
+  const tLive = useTranslations("live");
   const locale = useLocale();
 
   // Day granularity only — no ticking interval, unlike TodayScreen. A snapshot
@@ -241,6 +245,27 @@ export function UpcomingScreen({
                 {tToday("getDirections")}
               </a>
             </div>
+          </section>
+        )}
+
+        {hasStream && (
+          <section className="px-6 pt-5.5">
+            <Link
+              href={`/live?tier=${tierCode(effectiveTier)}`}
+              className="flex items-center justify-between gap-3 rounded-card border border-driftwood/[0.08] bg-foam px-5 py-4.5"
+            >
+              <div>
+                <p className="font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-faint">
+                  {tLive("card.title")}
+                </p>
+                <p className="mt-1.5 font-sans text-[13px] leading-[1.5] text-driftwood-soft">
+                  {tLive("card.body")}
+                </p>
+              </div>
+              <span className="flex-none font-sans text-[11.5px] font-medium text-coral-ink">
+                {tLive("card.cta")}
+              </span>
+            </Link>
           </section>
         )}
 

@@ -317,6 +317,7 @@ export function TodayScreen({
   config,
   initialNow,
   songRequestsOverride,
+  hasStream = false,
 }: {
   tier: Tier;
   /** Live config — literal plus the couple's runtime overrides — from the server wrapper. */
@@ -329,8 +330,11 @@ export function TodayScreen({
   initialNow?: Date;
   /** Lifts the 1-hour song-request cutoff entirely — read from `config/live` in `page.tsx`. */
   songRequestsOverride?: boolean;
+  /** The couple have set a ceremony stream. */
+  hasStream?: boolean;
 }) {
   const t = useTranslations("today");
+  const tLive = useTranslations("live");
   const tWedding = useTranslations("wedding");
   const locale = useLocale();
   const timeZone = config.dates.timeZone;
@@ -721,6 +725,27 @@ export function TodayScreen({
               <p className="mt-3 font-sans text-[11.5px] font-medium text-coral-ink">
                 {t("polls.cta")}
               </p>
+            </Link>
+          </section>
+        )}
+
+        {hasStream && (
+          <section className="px-6 pt-5.5">
+            <Link
+              href={`/live?tier=${tierCode(effectiveTier)}`}
+              className="flex items-center justify-between gap-3 rounded-card border border-driftwood/[0.08] bg-foam px-5 py-4.5"
+            >
+              <div>
+                <p className="font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-faint">
+                  {tLive("card.title")}
+                </p>
+                <p className="mt-1.5 font-sans text-[13px] leading-[1.5] text-driftwood-soft">
+                  {tLive("card.body")}
+                </p>
+              </div>
+              <span className="flex-none font-sans text-[11.5px] font-medium text-coral-ink">
+                {tLive("card.cta")}
+              </span>
             </Link>
           </section>
         )}
