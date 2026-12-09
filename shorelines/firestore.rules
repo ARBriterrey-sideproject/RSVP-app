@@ -272,6 +272,13 @@ service cloud.firestore {
       allow list, write: if false;
     }
 
+    // Photo count / size limits. Same shape as config/relay: written only by
+    // `updatePhotoLimits` (couple); staff read it to show the current values.
+    match /config/photoLimits {
+      allow get: if isReviewer();
+      allow list, write: if false;
+    }
+
     // ---- The single wedding gallery (docs/Single_Gallery_Plan.md) ----------
     // One doc per uploaded photo, written only by processGalleryPhoto and
     // moderateGalleryPhoto. It carries token URLs for the display and thumbnail

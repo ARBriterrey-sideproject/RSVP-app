@@ -94,6 +94,19 @@ const MAX_PROXY_EDGE = 2048;
 const REVIEW_THUMB_EDGE = 360;
 /** A 61 MP JPEG at camera quality is ~25–30 MB. Under Cloud Run's 32 MiB body cap. */
 export const MAX_OFFICIAL_ORIGINAL_BYTES = 30 * 1024 * 1024;
+const MB = 1024 * 1024;
+/**
+ * Editable photo limits live in config/photoLimits. The ceilings are not
+ * editable: storage.rules cap a guest upload at 25 MB (rules can't read
+ * config) and the relay's HTTP body can't exceed ~32 MB.
+ */
+export const PHOTO_LIMITS_DEFAULTS = { maxPerUploader: 500, maxOriginalMb: 25, maxOfficialMb: 30 };
+export const PHOTO_LIMITS_CEILING = { maxPerUploader: 5000, maxOriginalMb: 25, maxOfficialMb: 30 };
+export interface PhotoLimits {
+  maxPerUploader: number;
+  maxOriginalMb: number;
+  maxOfficialMb: number;
+}
 /** One decide call; the review screen sends a page at a time. */
 const MAX_DECIDE = 500;
 const WANTED_PAGE = 200;
@@ -595,8 +608,9 @@ async function original(req: Request, res: Response): Promise<void> {
   if (!SHA1.test(sha1)) throw new BadRequest("sha1 must be 40 hex characters");
   const bytes: Buffer | undefined = req.rawBody;
   if (!bytes || bytes.length === 0) throw new BadRequest("the body must be the JPEG itself");
-  if (bytes.length > MAX_OFFICIAL_ORIGINAL_BYTES) {
-    res.status(413).json({ error: "originals are limited to 30 MB" });
+  const { maxOfficialMb } = await readPhotoLimits();
+  if (bytes.length > maxOfficialMb * MB) {
+    res.status(413).json({ error: `originals are limited to ${maxOfficialMb} MB` });
     return;
   }
   if (!(bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff)) {
@@ -1107,6 +1121,67 @@ export function relaySettingsFrom(data: DocumentData): AutoApproveSettings {
 export async function readRelaySettings(): Promise<AutoApproveSettings> {
   return relaySettingsFrom((await db.collection("config").doc("relay").get()).data() ?? {});
 }
+
+/** An unset or out-of-range field means the default. */
+export function photoLimitsFrom(data: DocumentData): PhotoLimits {
+  const pick = (v: unknown, max: number, dflt: number): number =>
+    typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= max ? v : dflt;
+  return {
+    maxPerUploader: pick(
+      data.maxPerUploader,
+      PHOTO_LIMITS_CEILING.maxPerUploader,
+      PHOTO_LIMITS_DEFAULTS.maxPerUploader
+    ),
+    maxOriginalMb: pick(
+      data.maxOriginalMb,
+      PHOTO_LIMITS_CEILING.maxOriginalMb,
+      PHOTO_LIMITS_DEFAULTS.maxOriginalMb
+    ),
+    maxOfficialMb: pick(
+      data.maxOfficialMb,
+      PHOTO_LIMITS_CEILING.maxOfficialMb,
+      PHOTO_LIMITS_DEFAULTS.maxOfficialMb
+    ),
+  };
+}
+
+export async function readPhotoLimits(): Promise<PhotoLimits> {
+  return photoLimitsFrom((await db.collection("config").doc("photoLimits").get()).data() ?? {});
+}
+
+/**
+ * How many photos one guest may add and how big a file may be. A lower limit
+ * only affects uploads from then on; nothing already in the gallery is
+ * removed. Couple rank, written only here.
+ */
+export const updatePhotoLimits = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    assertCouple(request.auth?.token.role);
+    const data = (request.data ?? {}) as Record<string, unknown>;
+    const fields = ["maxPerUploader", "maxOriginalMb", "maxOfficialMb"] as const;
+    assert(fields.some((f) => data[f] !== undefined), "Nothing to change.");
+    const patch: Record<string, number> = {};
+    for (const f of fields) {
+      const v = data[f];
+      if (v === undefined) continue;
+      const max = PHOTO_LIMITS_CEILING[f];
+      assert(
+        typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= max,
+        `${f} must be a whole number from 1 to ${max}`
+      );
+      patch[f] = v as number;
+    }
+    await db
+      .collection("config")
+      .doc("photoLimits")
+      .set(
+        { ...patch, updatedAt: FieldValue.serverTimestamp(), updatedBy: request.auth!.uid },
+        { merge: true }
+      );
+    return { ok: true };
+  }
+);
 
 /**
  * Names a photographer for the gallery's photo credit ("by …"). The SFTP

@@ -546,6 +546,7 @@ describe("officialShots, officialPhotographers, config/relay — photographer re
       await assertSucceeds(getDoc(doc(db, "officialShots", "a".repeat(40))));
       await assertSucceeds(getDoc(doc(db, "officialPhotographers", "photog1")));
       await assertSucceeds(getDoc(doc(db, "config", "relay")));
+      await assertSucceeds(getDoc(doc(db, "config", "photoLimits")));
     }
   });
 
@@ -590,6 +591,7 @@ describe("officialShots, officialPhotographers, config/relay — photographer re
       await assertFails(getDocs(collection(db, "officialShots")));
       await assertFails(getDocs(collection(db, "officialPhotographers")));
       await assertFails(getDoc(doc(db, "config", "relay")));
+      await assertFails(getDoc(doc(db, "config", "photoLimits")));
     }
   });
 
@@ -600,6 +602,7 @@ describe("officialShots, officialPhotographers, config/relay — photographer re
     await assertFails(deleteDoc(doc(admin, "officialShots", "a".repeat(40))));
     await assertFails(setDoc(doc(admin, "officialPhotographers", "x"), { shots: 1 }));
     await assertFails(setDoc(doc(admin, "config", "relay"), { autoApprove: true }));
+    await assertFails(setDoc(doc(admin, "config", "photoLimits"), { maxPerUploader: 1 }));
     const photographer = testEnv
       .authenticatedContext("photog-1", { role: "photographer" })
       .firestore();

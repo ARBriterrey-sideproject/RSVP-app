@@ -7,7 +7,7 @@ import { onObjectFinalized } from "firebase-functions/v2/storage";
 import { logger } from "firebase-functions/v2";
 import { parse as parseExif } from "exifr";
 import sharp from "sharp";
-import { MAX_OFFICIAL_ORIGINAL_BYTES, officialUploadFor } from "./cameraRelay";
+import { officialUploadFor, readPhotoLimits } from "./cameraRelay";
 import { creditFor } from "./galleryCredits";
 import { CAPTURE_TAGS, captureFromExif } from "./galleryExif";
 import { eventAt, liveWindows } from "./gallerySort";
@@ -2177,11 +2177,8 @@ const GALLERY_TRIGGER_REGION = REGION;
  */
 const DEFAULT_PHOTO_UPLOADS_CLOSE_AT = "2027-01-15T23:59:59+05:30";
 
-/** Open access means a free uid per anonymous session; this caps each one. */
-const MAX_GALLERY_PHOTOS_PER_UPLOADER = 500;
-
-/** Matches storage.rules. 48 MP iPhone JPEGs come close to the old 15 MB. */
-const MAX_GALLERY_ORIGINAL_BYTES = 25 * 1024 * 1024;
+// Per-uploader count and file sizes are editable: see readPhotoLimits
+// (config/photoLimits). The guest size can't exceed storage.rules' 25 MB.
 
 const GALLERY_ORIGINAL = /^gallery\/([^/]+)\/([A-Za-z0-9_-]{8,64})$/;
 
@@ -2277,7 +2274,8 @@ export const processGalleryPhoto = onObjectFinalized(
     // The close date and per-uploader cap are for open guest uploads; an
     // official shot was approved by a person and may arrive days later.
     if (!official && Number.isFinite(closeAt) && Date.now() > closeAt) return reject("closed");
-    const maxBytes = official ? MAX_OFFICIAL_ORIGINAL_BYTES : MAX_GALLERY_ORIGINAL_BYTES;
+    const limits = await readPhotoLimits();
+    const maxBytes = (official ? limits.maxOfficialMb : limits.maxOriginalMb) * 1024 * 1024;
     if (Number(object.size) > maxBytes) return reject("too-large");
 
     if (!official) {
@@ -2288,7 +2286,7 @@ export const processGalleryPhoto = onObjectFinalized(
         .get();
       // `existing` (a crashed earlier run) is already counted in `prior`.
       const others = prior.data().count - (existing.exists ? 1 : 0);
-      if (others >= MAX_GALLERY_PHOTOS_PER_UPLOADER) return reject("limit");
+      if (others >= limits.maxPerUploader) return reject("limit");
     }
 
     await ref.set({ ...base, status: "processing", visible: false, slideshow: false });

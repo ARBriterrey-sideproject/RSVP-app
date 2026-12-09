@@ -746,6 +746,36 @@ describe("relay — /original into the gallery", { timeout: 90_000 }, () => {
   });
 });
 
+describe("updatePhotoLimits", () => {
+  it("is couple-only, validates against the hard ceilings, and stores the change", async () => {
+    for (const token of [coordinator(), photographerRole()]) {
+      const refused = await callFunction("updatePhotoLimits", { maxPerUploader: 10 }, token);
+      expect(refused.error?.status).toBe("PERMISSION_DENIED");
+    }
+    for (const data of [
+      {},
+      { maxPerUploader: 0 },
+      { maxPerUploader: 5001 },
+      { maxOriginalMb: 26 },
+      { maxOfficialMb: 31 },
+      { maxOriginalMb: 12.5 },
+      { maxPerUploader: "9" },
+    ]) {
+      const bad = await callFunction("updatePhotoLimits", data, couple());
+      expect(bad.error?.status, JSON.stringify(data)).toBe("INVALID_ARGUMENT");
+    }
+    const ok = await callFunction(
+      "updatePhotoLimits",
+      { maxPerUploader: 40, maxOriginalMb: 10, maxOfficialMb: 20 },
+      couple()
+    );
+    expect(ok.status).toBe(200);
+    const doc = (await adminDb().collection("config").doc("photoLimits").get()).data()!;
+    expect(doc).toMatchObject({ maxPerUploader: 40, maxOriginalMb: 10, maxOfficialMb: 20 });
+    await adminDb().collection("config").doc("photoLimits").delete();
+  });
+});
+
 describe("updateRelaySettings and photographers' names", () => {
   it("refuses a coordinator and a photographer, lets the couple set the night window, and validates", async () => {
     for (const token of [coordinator(), photographerRole()]) {

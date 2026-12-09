@@ -36,6 +36,7 @@ import { eventAt, groupIntoSections, placeOf, UNCATEGORIZED } from "@/lib/galler
 import { joinInstant, splitInstant } from "@/lib/wedding/instant";
 import { Field, PanelNote, SaveBar } from "./panelKit";
 import { GalleryDownloadSettings } from "./GalleryDownloadSettings";
+import { GalleryLimitsSettings } from "./GalleryLimitsSettings";
 import { GalleryKeepSettings } from "./GalleryKeepSettings";
 
 type StateFilter = "all" | "review" | "visible" | "hidden" | "slideshow" | "attention";
@@ -208,6 +209,7 @@ export function GalleryPanel({
       {canManage ? <GallerySettings config={config} overlay={overlay} /> : null}
       {canManage ? <GalleryDownloadSettings overlay={overlay} /> : null}
       {canManage ? <GalleryKeepSettings config={config} /> : null}
+      {canManage ? <GalleryLimitsSettings /> : null}
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 font-sans text-[13px]">
         <a
