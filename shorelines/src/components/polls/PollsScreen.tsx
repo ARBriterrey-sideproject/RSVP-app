@@ -23,6 +23,8 @@ import {
   type Poll,
   type PollVote,
 } from "@/lib/firebase/polls";
+import { useGuestRsvp } from "@/components/today/useGuestRsvp";
+import { isRemoteGuest } from "@/lib/guest/remote";
 import { tierCode, type Tier } from "@/content/wedding";
 
 // Module-level, not component state, so React Strict Mode's double-invoke
@@ -142,6 +144,8 @@ export function PollsScreen({ tier }: { tier: Tier }) {
   const t = useTranslations("polls");
   const [uid, setUid] = useState<string | null>(null);
   const [polls, setPolls] = useState<Poll[]>([]);
+  const { loaded, perEventAttendance } = useGuestRsvp();
+  const remote = isRemoteGuest({ loaded, perEventAttendance });
 
   useEffect(() => {
     const { auth } = getFirebase();
@@ -178,13 +182,19 @@ export function PollsScreen({ tier }: { tier: Tier }) {
       </header>
 
       <div className="flex-1 overflow-y-auto px-6 pb-8">
-        {polls.length === 0 ? (
+        {remote ? (
+          <p className="pt-8 text-center font-sans text-sm text-driftwood-faint">
+            {t("remoteNote")}
+          </p>
+        ) : null}
+
+        {!remote && polls.length === 0 ? (
           <p className="pt-8 text-center font-sans text-sm text-driftwood-faint">
             {t("empty")}
           </p>
         ) : null}
 
-        {openPolls.length > 0 && (
+        {!remote && openPolls.length > 0 && (
           <div className="flex flex-col gap-3">
             {openPolls.map((poll) => (
               <PollCard key={poll.id} poll={poll} uid={uid} />
@@ -192,7 +202,7 @@ export function PollsScreen({ tier }: { tier: Tier }) {
           </div>
         )}
 
-        {closedPolls.length > 0 && (
+        {!remote && closedPolls.length > 0 && (
           <div className="mt-6 flex flex-col gap-3">
             <p className="font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-faint">
               {t("closedSection")}

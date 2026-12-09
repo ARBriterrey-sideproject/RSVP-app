@@ -45,6 +45,7 @@
     "sendFailed": "That didn’t send. Try again."
   },
   "polls": {
+    "remoteNote": "Polls are for guests at the wedding. Thank you for celebrating with us from afar.",
     "back": "Back",
     "title": "Polls",
     "empty": "No polls yet — check back soon.",

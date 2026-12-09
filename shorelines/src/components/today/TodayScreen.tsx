@@ -23,6 +23,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { onSnapshot } from "firebase/firestore";
 import { getFirebase } from "@/lib/firebase/client";
 import { useGuestRsvp } from "@/components/today/useGuestRsvp";
+import { isRemoteGuest } from "@/lib/guest/remote";
 import {
   pollFromDoc,
   pollsQuery,
@@ -355,6 +356,7 @@ export function TodayScreen({
   // and per-event replies can only come from the guest's own Firestore
   // document, never the link they arrived on. Shared with UpcomingScreen.
   const { storedTier, guestName, perEventAttendance, loaded } = useGuestRsvp();
+  const remote = isRemoteGuest({ loaded, perEventAttendance });
   const effectiveTier = storedTier ?? tier;
 
   const eligible = useMemo(
@@ -708,7 +710,7 @@ export function TodayScreen({
           </section>
         )}
 
-        {openPolls.length > 0 && (
+        {!remote && openPolls.length > 0 && (
           <section className="px-6 pt-5.5">
             <Link
               href={`/polls?tier=${tierCode(effectiveTier)}`}
