@@ -53,6 +53,9 @@ export function LivestreamPanel({
 
   return (
     <div className="mt-4 flex flex-col gap-4">
+      <p className="font-sans text-[13px] leading-snug text-driftwood-soft">
+        Setting this up for the first time? See the Stream-day guide under Help.
+      </p>
       {!canManage ? (
         <p className="font-sans text-[13px] leading-snug text-driftwood-soft">
           Only the couple can change the stream or the chat switch.

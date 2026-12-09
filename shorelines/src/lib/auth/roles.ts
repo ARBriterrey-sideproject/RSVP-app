@@ -73,6 +73,9 @@ const CAPABILITIES = {
    */
   manageStaff: RANK.admin,
 
+  /** The in-dashboard guides (stream-day checklist). Read-only text, UI-only. */
+  viewHelp: RANK.coordinator,
+
   /** Flag/delete group chat messages, and read+answer concierge threads. */
   moderateChat: RANK.coordinator,
   /** The song-request queue — read-only for logistics. */

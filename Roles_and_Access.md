@@ -56,6 +56,7 @@ Defined in `CAPABILITIES` in [roles.ts](shorelines/src/lib/auth/roles.ts). UI as
 | `deleteResponse` | couple | ❌ | ✅ | ✅ | *(within Replies)* |
 | `manageStaff` | admin | ❌ | ❌ | ✅ | Staff access |
 | `moderateChat` | coordinator | ✅ | ✅ | ✅ | Live chat |
+| `viewHelp` | coordinator | ✅ | ✅ | ✅ | Stream-day guide (Help group; read-only text, UI-only, no rules or callable behind it) |
 | `viewSongRequests` | coordinator | ✅ | ✅ | ✅ | Song requests |
 | `managePolls` | couple | ❌ | ✅ | ✅ | Polls |
 | `overrideSongDeadline` | admin | ❌ | ❌ | ✅ | *(within Song requests)* |
