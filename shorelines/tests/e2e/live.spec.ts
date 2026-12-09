@@ -61,6 +61,9 @@ test.describe("/live", () => {
         { timeout: 90_000, intervals: [2_000, 5_000] }
       )
       .toBe(1);
+    // During the ceremony the tab bar carries Chat, so a remote guest can
+    // watch and chat without going back to Today.
+    await expect(page.locator('a[href^="/chat"]').first()).toBeAttached();
   });
 
   test("before the ceremony, shows a countdown and no iframe", async ({

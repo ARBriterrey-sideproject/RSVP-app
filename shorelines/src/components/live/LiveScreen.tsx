@@ -35,6 +35,7 @@ export function LiveScreen({
   endsAt,
   tier,
   initialNow,
+  live = false,
 }: {
   videoId: string | null;
   startsAt: string;
@@ -42,6 +43,8 @@ export function LiveScreen({
   tier?: Tier;
   /** Dev-only `?asOf=` anchor; time keeps flowing from it. */
   initialNow?: Date;
+  /** Inside the wedding window: the tab bar then carries Chat and Photos. */
+  live?: boolean;
 }) {
   const t = useTranslations("live");
 
@@ -107,7 +110,7 @@ export function LiveScreen({
   }
 
   return (
-    <AppShell tab="today" tier={tier} live={false}>
+    <AppShell tab="today" tier={tier} live={live}>
       <div className="flex-1 overflow-y-auto px-6 pb-24 pt-[max(48px,env(safe-area-inset-top))]">
         <p className="font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-faint">
           {t("eyebrow")}
