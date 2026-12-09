@@ -36,6 +36,7 @@ import {
   db,
   galleryVisibleToGuests,
   rankOf,
+  rejectPhotographer,
   saveDerivedCopy,
   storageTokenUrl,
 } from "./shared";
@@ -119,6 +120,7 @@ export const getGalleryDownload = onCall(
     if (!uid) {
       throw new HttpsError("unauthenticated", "Sign in to download photos.");
     }
+    rejectPhotographer(request.auth);
 
     const { photoId } = (request.data ?? {}) as { photoId?: unknown };
     assert(

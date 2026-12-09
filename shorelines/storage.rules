@@ -3,8 +3,17 @@ rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
 
-    function isSignedIn() {
+    // An account of any kind, anonymous included.
+    function hasAccount() {
       return request.auth != null;
+    }
+
+    // Guest-facing sign-in. The photographer role is the venue laptop's
+    // reviewer only, so it is NOT a guest here: polls, chat, memories, the
+    // gallery and every other guest path refuse it. Mirrors rejectPhotographer
+    // in functions/src/shared.ts. roleRank() uses hasAccount(), not this.
+    function isSignedIn() {
+      return hasAccount() && request.auth.token.get('role', '') != 'photographer';
     }
 
     /*
@@ -14,7 +23,7 @@ service firebase.storage {
      * Storage is open to the photographer role: previews are token URLs.
      */
     function roleRank() {
-      return isSignedIn()
+      return hasAccount()
         ? {'admin': 4, 'couple': 3, 'coordinator': 2, 'photographer': 1}
             .get(request.auth.token.get('role', ''), 0)
         : 0;

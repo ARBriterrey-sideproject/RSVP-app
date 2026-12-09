@@ -135,7 +135,9 @@ export function GalleryPanel({
   const approvable = useMemo(
     () =>
       filtered.filter(
-        (photo) => awaitingReview(photo) && sectionOf.get(photo.id) !== UNCATEGORIZED
+        (photo) => awaitingReview(photo) &&
+        photo.duplicateOf === null &&
+        sectionOf.get(photo.id) !== UNCATEGORIZED
       ),
     [filtered, sectionOf]
   );
@@ -579,8 +581,14 @@ function PhotoCard({
                 <>
                   <button
                     type="button"
-                    disabled={busy !== null || !hasEvent}
-                    title={hasEvent ? undefined : "Pick the event first"}
+                    disabled={busy !== null || !hasEvent || photo.duplicateOf !== null}
+                    title={
+                      photo.duplicateOf !== null
+                        ? "Marked as a duplicate: hide it instead"
+                        : hasEvent
+                          ? undefined
+                          : "Pick the event first"
+                    }
                     onClick={() => void run("approve", pick || undefined)}
                     className={actionClass}
                   >

@@ -626,6 +626,18 @@ describe("the photographer role sees the review and nothing staff-only", () => {
     );
   });
 
+  it("is not a guest either: no votes, chat, memories or gallery reads", async () => {
+    const db = photographer();
+    await assertFails(
+      setDoc(doc(db, "memories", "m9"), { ownerUid: "photog-1", text: "hi" })
+    );
+    await assertFails(
+      setDoc(doc(db, "chats", "group", "messages", "x"), { authorUid: "photog-1", text: "hi" })
+    );
+    await assertFails(setDoc(doc(db, "pollVotes", "p1_photog-1"), { ownerUid: "photog-1" }));
+    await assertFails(getDocs(collection(db, "galleryPhotos")));
+  });
+
   it("can't write polls or the overlay", async () => {
     const db = photographer();
     await assertFails(setDoc(doc(db, "polls", "p1"), { question: "?" }));

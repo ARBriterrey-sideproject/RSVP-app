@@ -228,6 +228,18 @@ describe("moderateGalleryPhoto", { timeout: 60_000 }, () => {
     expect((await fetch(doc.displayUrl)).status).not.toBe(200);
   });
 
+  it("won't approve a photo marked as a duplicate", async () => {
+    const { id } = await readyPhoto("#4a2a60");
+    await adminDb().collection("galleryPhotos").doc(id).update({ duplicateOf: "some-original" });
+    const refused = await callFunction(
+      "moderateGalleryPhoto",
+      { photoId: id, action: "approve", eventId: "sangeet" },
+      couple()
+    );
+    expect(refused.error?.status).toBe("INVALID_ARGUMENT");
+    expect((await adminDb().collection("galleryPhotos").doc(id).get()).get("visible")).toBe(false);
+  });
+
   it("stars only a shown photo", async () => {
     const { id } = await readyPhoto("#505000");
     await callFunction("moderateGalleryPhoto", { photoId: id, action: "hide" }, couple());
@@ -443,6 +455,8 @@ describe("face search", { timeout: 90_000 }, () => {
     const id = photoId();
     await upload(owner, id, await jpeg(null, { width: 320, height: 240 }, color));
     await settled(id);
+    // Same-coloured fixtures are flagged as duplicates, and a duplicate can't be approved.
+    await adminDb().collection("galleryPhotos").doc(id).update({ duplicateOf: null });
     const res = await callFunction("moderateGalleryPhoto", { photoId: id, action: "approve", eventId }, couple());
     expect(res.status).toBe(200);
     return { id, owner, doc: await faceSettled(id) };

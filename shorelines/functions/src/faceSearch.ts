@@ -45,6 +45,7 @@ import {
   effectiveHiddenIds,
   galleryVisibleToGuests,
   rankOf,
+  rejectPhotographer,
   rotateDownloadToken,
 } from "./shared";
 
@@ -301,6 +302,7 @@ function requireIdentifiedGuest(auth: { uid: string; token: Record<string, unkno
   if (!auth) {
     throw new HttpsError("unauthenticated", "Sign in first.");
   }
+  rejectPhotographer(auth);
   const provider = (auth.token.firebase as { sign_in_provider?: string } | undefined)
     ?.sign_in_provider;
   if (provider === "anonymous") {

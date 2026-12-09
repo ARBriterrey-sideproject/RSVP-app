@@ -845,3 +845,17 @@ describe("night auto-approve", { timeout: 60_000 }, () => {
     await adminDb().collection("config").doc("relay").delete();
   });
 });
+
+describe("a photographer account is not a guest", { timeout: 30_000 }, () => {
+  it("is refused by the guest-facing callables", async () => {
+    for (const [name, data] of [
+      ["submitRsvp", { tier: "full", party: [], perEventAttendance: {} }],
+      ["castVote", { pollId: "p", optionId: "a" }],
+      ["submitSongRequest", { eventId: "sangeet", title: "x" }],
+      ["getMyPrivateEvents", {}],
+    ] as const) {
+      const res = await callFunction(name, data, photographerRole());
+      expect(res.error?.status, name).toBe("PERMISSION_DENIED");
+    }
+  });
+});

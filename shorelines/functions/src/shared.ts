@@ -108,6 +108,21 @@ export function rankOf(role: unknown): number {
 }
 
 /**
+ * The photographer role is the venue laptop's reviewer and nothing else. Guest
+ * features (RSVP, chat, polls, songs, gallery hearts/credits/downloads, face
+ * search) refuse it, so a photographer account can't take part as a guest.
+ * Mirrors isSignedIn() in both .rules files.
+ */
+export function rejectPhotographer(auth: { token?: Record<string, unknown> } | undefined): void {
+  if (rankOf(auth?.token?.role) === RANK.photographer) {
+    throw new HttpsError(
+      "permission-denied",
+      "Photographer accounts can't use guest features."
+    );
+  }
+}
+
+/**
  * One identity string per person, whichever way they sign in:
  * `email:<lowercased>` or `phone:<e164>`. Both rosters above, the approval
  * collection below, and `staffPhotoAccess` all key off this same space, so a

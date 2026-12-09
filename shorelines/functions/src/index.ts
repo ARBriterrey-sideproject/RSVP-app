@@ -27,6 +27,7 @@ import {
   parseHttpsUrl,
   parseInstant,
   rankOf,
+  rejectPhotographer,
   rosterIdentity,
   rotateDownloadToken,
   saveDerivedCopy,
@@ -460,6 +461,7 @@ export const submitRsvp = onCall(
         "Sign in before submitting an RSVP."
       );
     }
+    rejectPhotographer(request.auth);
 
     const payload = (request.data ?? {}) as SubmitRsvpPayload;
 
@@ -859,6 +861,7 @@ export const getMyPrivateEvents = onCall(
     if (!uid) {
       throw new HttpsError("unauthenticated", "Sign in first.");
     }
+    rejectPhotographer(request.auth);
 
     const guest = await db.collection("rsvps").doc(uid).get();
     const ids = guest.get("invitedPrivateEventIds");
@@ -1442,6 +1445,7 @@ export const sendChatMessage = onCall(
     if (!uid) {
       throw new HttpsError("unauthenticated", "Sign in before sending a message.");
     }
+    rejectPhotographer(request.auth);
 
     const rank = rankOf(request.auth?.token.role);
     const isStaffCaller = rank >= RANK.coordinator;
@@ -1563,6 +1567,7 @@ export const castVote = onCall(
     if (!uid) {
       throw new HttpsError("unauthenticated", "Sign in before voting.");
     }
+    rejectPhotographer(request.auth);
 
     const { pollId, optionId } = (request.data ?? {}) as {
       pollId?: unknown;
@@ -1617,6 +1622,7 @@ export const submitSongRequest = onCall(
     if (!uid) {
       throw new HttpsError("unauthenticated", "Sign in before requesting a song.");
     }
+    rejectPhotographer(request.auth);
 
     const { eventId, title, artist, note } = (request.data ?? {}) as {
       eventId?: unknown;
@@ -2441,6 +2447,10 @@ export const moderateGalleryPhoto = onCall(
         // Uncategorized. So approval needs one: the event staff name now,
         // one named earlier, or the one the camera's own time places it in.
         assert(photo.status === "ready", "Only a processed photo can be approved.");
+        assert(
+          !photo.duplicateOf,
+          "That photo is marked as a duplicate. Hide it, or clear the duplicate mark first."
+        );
         const live = (await db.collection("config").doc("live").get()).data() ?? {};
         const captured =
           photo.capturedAt instanceof Timestamp ? photo.capturedAt.toDate() : null;

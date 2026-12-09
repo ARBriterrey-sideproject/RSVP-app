@@ -20,7 +20,7 @@
 
 import { FieldValue } from "firebase-admin/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
-import { ENFORCE_APP_CHECK, REGION, assert, db } from "./shared";
+import { ENFORCE_APP_CHECK, REGION, assert, db, rejectPhotographer } from "./shared";
 
 export const MAX_CREDIT_LENGTH = 40;
 const OFFICIAL_PREFIX = "official-";
@@ -66,6 +66,7 @@ export const setGalleryCredit = onCall(
   async (request) => {
     const uid = request.auth?.uid;
     if (!uid) throw new HttpsError("unauthenticated", "Sign in first.");
+    rejectPhotographer(request.auth);
     const { name } = (request.data ?? {}) as { name?: unknown };
     assert(typeof name === "string", "name is required");
     const credit = (name as string).trim() === "" ? null : cleanCredit(name);
