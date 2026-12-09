@@ -14,7 +14,6 @@ import {
   type Tier,
   type WeddingConfig,
   type WeddingEvent,
-  type DressColour,
 } from "@/content/wedding";
 import { DEFAULT_LOCALE, LOCALE_TAGS, isLocale } from "@/i18n/locales";
 import {
@@ -25,6 +24,7 @@ import {
 } from "@/i18n/weddingCopy";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { InviteCta } from "@/components/invite/InviteCta";
+import { DressColours } from "@/components/DressColours";
 import { Palm, SingleWave } from "@/components/motifs";
 import { ScallopEdge } from "@/components/rsvp/ui";
 
@@ -307,17 +307,6 @@ async function DayCard({ event, tag }: { event: WeddingEvent; tag: string }) {
   const t = await getTranslations("wedding");
   const tl = await getTranslations("landing");
   const copy = eventCopy(t, event);
-  const palette = event.dressPalette ?? [];
-
-  const dressRow = (
-    <>
-      <DressSwatch palette={palette} accent={event.accent} />
-      <p className="min-w-0 flex-1 font-sans text-sm leading-snug text-driftwood-soft">
-        {copy.dressCode}
-      </p>
-    </>
-  );
-
   return (
     <div className="rounded-card bg-card px-4 py-4">
       <p className="font-display text-[28px] leading-none text-driftwood">
@@ -332,105 +321,16 @@ async function DayCard({ event, tag }: { event: WeddingEvent; tag: string }) {
           {copy.highlightLabel} · {formatEventTime(event.highlight.at, tag)}
         </p>
       )}
-      {palette.length === 0 ? (
-        <div className="mt-3 flex items-center gap-3">{dressRow}</div>
-      ) : (
-        // Native <details>: the colours open with no client JS, so the landing
-        // keeps its two islands. The whole dress row is the tap target.
-        <details className="group mt-3">
-          <summary className="flex cursor-pointer list-none items-center gap-3 [&::-webkit-details-marker]:hidden">
-            {dressRow}
-            <span className="flex flex-none items-center gap-1 font-sans text-xs font-medium text-deeptide">
-              <span className="group-open:hidden">{tl("seeColours")}</span>
-              <span className="hidden group-open:inline">
-                {tl("hideColours")}
-              </span>
-              <svg
-                aria-hidden
-                viewBox="0 0 12 12"
-                className="size-3 transition-transform group-open:rotate-180"
-              >
-                <path
-                  d="M2.5 4.5 6 8l3.5-3.5"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </span>
-          </summary>
-          <ul className="animate-fade-in mt-3 grid grid-cols-2 gap-x-3 gap-y-2 border-t border-hairline/50 pt-3">
-            {palette.map((c) => (
-              <li key={c.hex} className="flex items-center gap-2">
-                <span
-                  aria-hidden
-                  className="size-5 flex-none rounded-full shadow-[inset_0_0_0_1px_rgba(51,48,43,0.12)]"
-                  style={{ background: c.hex }}
-                />
-                <span className="font-sans text-sm leading-snug text-driftwood">
-                  {colourName(t, c.name)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
+      <DressColours
+        className="mt-3"
+        palette={event.dressPalette}
+        accent={event.accent}
+        dressCode={copy.dressCode}
+        colourLabel={(name) => colourName(t, name)}
+        seeLabel={tl("seeColours")}
+        hideLabel={tl("hideColours")}
+      />
     </div>
-  );
-}
-
-/**
- * The dress code as colour: a pill whose colours slowly drift into one
- * another, like light moving over fabric.
- *
- * Pure CSS, so it costs the page no client JS: a static gradient of the whole
- * palette underneath, and three soft blobs on top — each one palette colour —
- * wandering on the `animate-swatch` keyframes at different offsets. With
- * reduced motion the blobs hold still and the gradient alone carries it.
- *
- * Decorative (`aria-hidden`): the dress code text beside it says the same
- * thing in words. An event with no `dressPalette` falls back to its accent.
- */
-function DressSwatch({
-  palette,
-  accent,
-}: {
-  palette: DressColour[];
-  accent: WeddingEvent["accent"];
-}) {
-  const colours =
-    palette.length > 0 ? palette.map((c) => c.hex) : [`var(--color-${accent})`];
-  const base =
-    colours.length > 1
-      ? `linear-gradient(110deg, ${colours.join(", ")})`
-      : colours[0];
-  // Three blobs, spread across the palette so a five-colour code doesn't
-  // just animate its first three.
-  const blobs = [0, 1, 2].map(
-    (i) => colours[Math.round((i * (colours.length - 1)) / 2)]
-  );
-
-  return (
-    <span
-      aria-hidden
-      className="relative h-7 w-[72px] flex-none overflow-hidden rounded-full shadow-[inset_0_0_0_1px_rgba(51,48,43,0.08)]"
-      style={{ background: base }}
-    >
-      {blobs.map((colour, i) => (
-        <span
-          key={i}
-          className="animate-swatch absolute -top-1 size-9 rounded-full blur-[5px]"
-          style={{
-            left: `${i * 32 - 8}%`,
-            background: `radial-gradient(circle, ${colour} 0%, transparent 70%)`,
-            animationDelay: `${i * -3.2}s`,
-            animationDuration: `${9 + i * 2}s`,
-          }}
-        />
-      ))}
-    </span>
   );
 }
 
