@@ -51,6 +51,7 @@ Defined in `CAPABILITIES` in [roles.ts](shorelines/src/lib/auth/roles.ts). UI as
 | `viewMemories` | couple | ❌ | ✅ | ✅ | Messages to you |
 | `managePrivateEvents` | couple | ❌ | ✅ | ✅ | Private events |
 | `editSchedule` | couple | ❌ | ✅ | ✅ | Schedule |
+| `manageStream` | couple | ❌ | ✅ | ✅ | Livestream |
 | `flagResponse` | couple | ❌ | ✅ | ✅ | *(within Replies)* |
 | `deleteResponse` | couple | ❌ | ✅ | ✅ | *(within Replies)* |
 | `manageStaff` | admin | ❌ | ❌ | ✅ | Staff access |

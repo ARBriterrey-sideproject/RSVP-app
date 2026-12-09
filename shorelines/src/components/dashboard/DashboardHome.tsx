@@ -7,6 +7,7 @@ import { hiddenEventIds } from "@/content/overlay";
 import { ROLE_COPY, type Capability } from "@/lib/auth/roles";
 import { EmergencyContactsPanel } from "./EmergencyContactsPanel";
 import { InviteLinksPanel } from "./InviteLinksPanel";
+import { LivestreamPanel } from "./LivestreamPanel";
 import { LiveChatPanel } from "./LiveChatPanel";
 import { MemoriesPanel } from "./MemoriesPanel";
 import { PhotoAlbumsPanel } from "./PhotoAlbumsPanel";
@@ -105,6 +106,18 @@ const PANELS = [
     render: () => <MemoriesPanel />,
   },
   {
+    capability: "manageStream",
+    title: "Livestream",
+    description: "The ceremony's YouTube link for remote guests, and the chat switch.",
+    group: "Live & engagement",
+    render: ({ overlay }) => (
+      <LivestreamPanel
+        videoId={overlay?.stream?.videoId ?? null}
+        chatOpen={overlay?.chatOpen}
+      />
+    ),
+  },
+  {
     capability: "moderateChat",
     title: "Live chat",
     description: "The group room, plus every guest's private thread with you.",
@@ -171,6 +184,7 @@ const PANEL_ICON_PATHS: Record<(typeof PANELS)[number]["capability"], string> = 
     "M4 5h16v14H4V5Zm0 0 8 7 8-7",
   moderateChat:
     "M4 4h16v11H8l-4 4V4Z",
+  manageStream: "M4 6h16v12H4V6Zm6 3 5 3-5 3V9Z",
   managePolls: "M5 20V10m6 10V4m6 16v-7",
   viewSongRequests:
     "M9 18V6l11-2v12M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm11-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
