@@ -380,7 +380,11 @@
       "withdrawConfirm": "आपको न आने वाला दर्ज कर दिया जाएगा। योजना बदले तो कभी भी फिर से RSVP कर सकते हैं।",
       "withdrawConfirmButton": "पुष्टि करें",
       "withdrawCancel": "रद्द करें",
-      "withdrawing": "वापस ली जा रही है…"
+      "withdrawing": "वापस ली जा रही है…",
+      "blessingCta": "आशीर्वाद भेजें",
+      "blessingHint": "{partnerA} और {partnerB} के लिए कुछ शब्द, आप जहाँ भी हों।",
+      "keepPosted": "मुझे सूचित रखें",
+      "keepPostedHint": "शादी के बाद मुझे अपडेट और तस्वीरें भेजें।"
     },
     "share": {
       "title": "अपने परिवार के साथ साझा करें",

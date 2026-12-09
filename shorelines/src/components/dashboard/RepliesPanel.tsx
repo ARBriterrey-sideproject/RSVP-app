@@ -31,6 +31,8 @@ export function RepliesPanel({ events }: { events: WeddingEvent[] }) {
   const [confirmDeleteUid, setConfirmDeleteUid] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
   const [copiedUid, setCopiedUid] = useState<string | null>(null);
+  const [onlyWantsUpdates, setOnlyWantsUpdates] = useState(false);
+  const [numbersCopied, setNumbersCopied] = useState(false);
 
   const canFlag = allows("flagResponse");
   const canDelete = allows("deleteResponse");
@@ -38,6 +40,8 @@ export function RepliesPanel({ events }: { events: WeddingEvent[] }) {
   // whoever holds it edit that family's reply, so it's contact-detail-grade,
   // not something every coordinator should see just for headcounts.
   const canViewRecovery = allows("viewContactDetails");
+  // Phone numbers are contact details, so the copy action shares the gate.
+  const canViewContact = canViewRecovery;
 
   useEffect(() => {
     void (async () => {
@@ -62,11 +66,32 @@ export function RepliesPanel({ events }: { events: WeddingEvent[] }) {
   const filtered = useMemo(() => {
     if (!records) return [];
     const needle = filter.trim().toLowerCase();
-    if (!needle) return records;
-    return records.filter((record) =>
-      leadName(record).toLowerCase().includes(needle)
+    return records.filter(
+      (record) =>
+        (!onlyWantsUpdates || record.wantsUpdates) &&
+        (!needle || leadName(record).toLowerCase().includes(needle))
     );
-  }, [records, filter]);
+  }, [records, filter, onlyWantsUpdates]);
+
+  const wantsUpdatesCount = useMemo(
+    () => (records ?? []).filter((record) => record.wantsUpdates).length,
+    [records]
+  );
+
+  // The number to ring: the verified one, or the typed contact on an older reply.
+  async function copyUpdateNumbers() {
+    const numbers = filtered
+      .filter((record) => record.wantsUpdates)
+      .map((record) => record.verifiedPhone ?? record.submittedByPhone)
+      .filter((n): n is string => Boolean(n));
+    try {
+      await navigator.clipboard.writeText(numbers.join("\n"));
+      setNumbersCopied(true);
+      setTimeout(() => setNumbersCopied(false), 2000);
+    } catch {
+      // Clipboard is blocked outside a secure context; nothing to fall back to here.
+    }
+  }
 
   async function toggleFlag(record: RsvpRecord) {
     setBusyUid(record.ownerUid);
@@ -168,6 +193,26 @@ export function RepliesPanel({ events }: { events: WeddingEvent[] }) {
         />
       </div>
 
+      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 font-sans text-[12px] text-driftwood-soft">
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={onlyWantsUpdates}
+            onChange={(event) => setOnlyWantsUpdates(event.target.checked)}
+          />
+          Wants updates only ({wantsUpdatesCount})
+        </label>
+        {canViewContact && wantsUpdatesCount > 0 ? (
+          <button
+            type="button"
+            onClick={() => void copyUpdateNumbers()}
+            className="underline underline-offset-4"
+          >
+            {numbersCopied ? "Numbers copied" : "Copy numbers of those who want updates"}
+          </button>
+        ) : null}
+      </div>
+
       <div className="mt-3 flex flex-col gap-2">
         {filtered.length === 0 ? (
           <p className="rounded-card border border-dashed border-hairline-dashed px-3.5 py-4 font-sans text-[13px] text-driftwood-faint">
@@ -189,6 +234,11 @@ export function RepliesPanel({ events }: { events: WeddingEvent[] }) {
                   {record.flagged ? (
                     <span className="ml-2 rounded-pill bg-coral/15 px-2 py-0.5 font-sans text-[10px] font-medium text-coral-ink">
                       Flagged
+                    </span>
+                  ) : null}
+                  {record.wantsUpdates ? (
+                    <span className="ml-2 rounded-pill bg-shallows/40 px-2 py-0.5 font-sans text-[10px] font-medium text-deeptide">
+                      Wants updates
                     </span>
                   ) : null}
                 </p>

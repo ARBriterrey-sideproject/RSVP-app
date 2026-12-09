@@ -33,6 +33,8 @@ export interface RsvpRecord {
   verifiedPhone: string | null;
   shareCode: string;
   recoveryCode: string;
+  /** Declined guests who ticked "Keep me posted". Always false for an attending reply. */
+  wantsUpdates: boolean;
   flagged: boolean;
   /** Which private events this guest has been named for. Written only by setPrivateEventInvite. */
   invitedPrivateEventIds: string[];
@@ -75,6 +77,7 @@ export async function listRsvps(): Promise<RsvpRecord[]> {
         typeof data.verifiedPhone === "string" ? data.verifiedPhone : null,
       shareCode: typeof data.shareCode === "string" ? data.shareCode : "",
       recoveryCode: typeof data.recoveryCode === "string" ? data.recoveryCode : "",
+      wantsUpdates: data.wantsUpdates === true,
       flagged: data.flagged === true,
       invitedPrivateEventIds: Array.isArray(data.invitedPrivateEventIds)
         ? data.invitedPrivateEventIds.filter(

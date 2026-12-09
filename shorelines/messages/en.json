@@ -297,7 +297,11 @@
       "withdrawConfirm": "You'll be marked as not attending. You can RSVP again any time if plans change.",
       "withdrawConfirmButton": "Confirm",
       "withdrawCancel": "Cancel",
-      "withdrawing": "Withdrawing…"
+      "withdrawing": "Withdrawing…",
+      "blessingCta": "Send a blessing",
+      "blessingHint": "A few words for {partnerA} and {partnerB}, wherever you are.",
+      "keepPosted": "Keep me posted",
+      "keepPostedHint": "Send me updates and photos after the wedding."
     },
     "share": {
       "title": "Share with your family",

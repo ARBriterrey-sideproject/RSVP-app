@@ -132,6 +132,25 @@ test.describe("RSVP golden path", () => {
     // nothing to forward onto "not attending".
     await expect(page.getByText("Your way back in")).toBeVisible();
     await expect(page.getByText("Share with your family")).not.toBeAttached();
+
+    // Declining isn't a dead end: a blessing goes to /memories, and the guest
+    // can opt in to hearing how the day went.
+    await expect(page.getByRole("link", { name: "Send a blessing" })).toHaveAttribute(
+      "href",
+      /\/memories/
+    );
+    await expect(page.locator("body")).not.toContainText("{date}");
+
+    const keepPosted = page.getByLabel("Keep me posted");
+    await expect(keepPosted).not.toBeChecked();
+    await keepPosted.check();
+    await expect(keepPosted).toBeChecked();
+    // The tick is saved through the same submit path, so it survives a reload.
+    await page.waitForTimeout(1500);
+    await page.reload();
+    await expect(page.getByLabel("Keep me posted")).toBeChecked({
+      timeout: 15_000,
+    });
   });
 });
 

@@ -302,6 +302,7 @@ interface SubmitRsvpPayload {
   notes?: unknown;
   travel?: unknown;
   phone?: unknown;
+  wantsUpdates?: unknown;
 }
 
 function assert(condition: boolean, message: string): asserts condition {
@@ -601,6 +602,13 @@ export const submitRsvp = onCall(
         (existing.get("recoveryCode") as string | undefined) ??
         newRecoveryCode();
 
+      // "Keep me posted" belongs to the decline screen. Judged on the stored
+      // attendance (hidden ceremonies included), so a reply that is attending
+      // anything can never carry it, whatever the client claims. Never
+      // mirrored into the public invite.
+      const attendingAnything = Object.values(attendance).some(Boolean);
+      const wantsUpdates = !attendingAnything && payload.wantsUpdates === true;
+
       const base = {
         tier,
         language,
@@ -616,6 +624,7 @@ export const submitRsvp = onCall(
         // one. Distinct from submittedByPhone, which the guest may change to
         // whoever should actually be rung.
         verifiedPhone: request.auth?.token.phone_number ?? null,
+        wantsUpdates,
         shareCode,
         recoveryCode,
         updatedAt: FieldValue.serverTimestamp(),

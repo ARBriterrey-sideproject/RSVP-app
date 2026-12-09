@@ -169,6 +169,48 @@ describe("submitRsvp", () => {
   });
 });
 
+describe("submitRsvp wantsUpdates", () => {
+  const party = [{ name: "Asha", ageGroup: "adult", dietary: "vegetarian" }];
+
+  async function submitAndRead(
+    attendance: Record<string, boolean>,
+    extra: Record<string, unknown>
+  ) {
+    const uid = freshUid("guest");
+    const res = await callFunction(
+      "submitRsvp",
+      { tier: "full", party, perEventAttendance: attendance, ...extra },
+      forgedToken(uid)
+    );
+    const { shareCode } = res.result as { shareCode: string };
+    const rsvp = (await adminDb().collection("rsvps").doc(uid).get()).data()!;
+    const invite = (await adminDb().collection("invites").doc(shareCode).get()).data()!;
+    await cleanupUid(uid);
+    await adminDb().collection("invites").doc(shareCode).delete().catch(() => {});
+    return { rsvp, invite };
+  }
+
+  it("stores true for a declined reply that asks for updates", async () => {
+    const { rsvp } = await submitAndRead({ wedding: false }, { wantsUpdates: true });
+    expect(rsvp.wantsUpdates).toBe(true);
+  });
+
+  it("stores false for an attending reply even if the client claims true", async () => {
+    const { rsvp } = await submitAndRead({ wedding: true }, { wantsUpdates: true });
+    expect(rsvp.wantsUpdates).toBe(false);
+  });
+
+  it("defaults to false when omitted", async () => {
+    const { rsvp } = await submitAndRead({ wedding: false }, {});
+    expect(rsvp.wantsUpdates).toBe(false);
+  });
+
+  it("never mirrors wantsUpdates into the public invite", async () => {
+    const { invite } = await submitAndRead({ wedding: false }, { wantsUpdates: true });
+    expect(invite).not.toHaveProperty("wantsUpdates");
+  });
+});
+
 describe("recoverRsvp", () => {
   it("exchanges a valid recovery code for a custom token minted for the right uid", async () => {
     const uid = freshUid("guest");

@@ -383,7 +383,11 @@
       "withdrawConfirm": "ଆପଣ ଆସୁନାହାନ୍ତି ବୋଲି ଦର୍ଜ ହେବ। ଯୋଜନା ବଦଳିଲେ ଯେକୌଣସି ସମୟରେ ପୁଣି RSVP କରିପାରିବେ।",
       "withdrawConfirmButton": "ନିଶ୍ଚିତ କରନ୍ତୁ",
       "withdrawCancel": "ବାତିଲ୍ କରନ୍ତୁ",
-      "withdrawing": "ପ୍ରତ୍ୟାହାର ହେଉଛି…"
+      "withdrawing": "ପ୍ରତ୍ୟାହାର ହେଉଛି…",
+      "blessingCta": "ଆଶୀର୍ବାଦ ପଠାନ୍ତୁ",
+      "blessingHint": "{partnerA} ଓ {partnerB}ଙ୍କ ପାଇଁ କିଛି ଶବ୍ଦ, ଆପଣ ଯେଉଁଠି ଥାଆନ୍ତୁ।",
+      "keepPosted": "ମୋତେ ଜଣାଉଥାନ୍ତୁ",
+      "keepPostedHint": "ବିବାହ ପରେ ମୋତେ ଅପଡେଟ୍ ଓ ଫଟୋ ପଠାନ୍ତୁ।"
     },
     "share": {
       "title": "ପରିବାର ସହିତ ସେୟାର କରନ୍ତୁ",
