@@ -163,9 +163,20 @@ function decodeOverlay(raw: unknown): WeddingOverlay | null {
         ? raw.songRequestsOverride
         : undefined,
     hiddenEventIds: asKnownEventIds(raw.hiddenEventIds),
+    stream: asStream(raw.stream),
+    chatOpen: typeof raw.chatOpen === "boolean" ? raw.chatOpen : true,
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : undefined,
     updatedBy: typeof raw.updatedBy === "string" ? raw.updatedBy : undefined,
   };
+}
+
+function asStream(value: unknown): WeddingOverlay["stream"] {
+  if (!isPlainObject(value)) return null;
+  const { videoId } = value;
+  if (typeof videoId !== "string" || !/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
+    return null;
+  }
+  return { videoId, event: "wedding" };
 }
 
 /** Only ids that name a compiled event; anything else can't hide anything. */

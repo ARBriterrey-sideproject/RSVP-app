@@ -908,3 +908,88 @@ describe("updateWeddingLive", () => {
     expect(doc.get("events.haldi.startsAt")).toBe("2026-12-28T10:00:00+05:30");
   });
 });
+
+describe("updateWeddingLive stream/chatOpen", () => {
+  const VIDEO_ID = "dQw4w9WgXcQ";
+  const liveDoc = () => adminDb().collection("config").doc("live");
+
+  afterEach(async () => {
+    await liveDoc().delete().catch(() => {});
+  });
+
+  it("lets the couple set the stream, stamped with the wedding event", async () => {
+    const res = await callFunction(
+      "updateWeddingLive",
+      { stream: { videoId: VIDEO_ID } },
+      forgedToken(freshUid("staff"), { role: "couple" })
+    );
+    expect(res.status).toBe(200);
+    const doc = await liveDoc().get();
+    expect(doc.get("stream.videoId")).toBe(VIDEO_ID);
+    expect(doc.get("stream.event")).toBe("wedding");
+  });
+
+  it("refuses a coordinator setting the stream", async () => {
+    const res = await callFunction(
+      "updateWeddingLive",
+      { stream: { videoId: VIDEO_ID } },
+      forgedToken(freshUid("staff"), { role: "coordinator" })
+    );
+    expect(res.status).toBe(403);
+  });
+
+  it("rejects a malformed video id", async () => {
+    const token = forgedToken(freshUid("staff"), { role: "couple" });
+    for (const videoId of ["short", "has space!!!"]) {
+      const res = await callFunction("updateWeddingLive", { stream: { videoId } }, token);
+      expect(res.status).toBe(400);
+    }
+  });
+
+  it("clears the stream with null, removing the field", async () => {
+    const token = forgedToken(freshUid("staff"), { role: "couple" });
+    await callFunction("updateWeddingLive", { stream: { videoId: VIDEO_ID } }, token);
+    const res = await callFunction("updateWeddingLive", { stream: null }, token);
+    expect(res.status).toBe(200);
+    const doc = await liveDoc().get();
+    expect(doc.exists).toBe(true);
+    expect(doc.data()).not.toHaveProperty("stream");
+  });
+
+  it("lets the couple set chatOpen but refuses a coordinator", async () => {
+    const ok = await callFunction(
+      "updateWeddingLive",
+      { chatOpen: false },
+      forgedToken(freshUid("staff"), { role: "couple" })
+    );
+    expect(ok.status).toBe(200);
+    expect((await liveDoc().get()).get("chatOpen")).toBe(false);
+
+    const denied = await callFunction(
+      "updateWeddingLive",
+      { chatOpen: true },
+      forgedToken(freshUid("staff"), { role: "coordinator" })
+    );
+    expect(denied.status).toBe(403);
+  });
+
+  it("rejects a non-boolean chatOpen", async () => {
+    const res = await callFunction(
+      "updateWeddingLive",
+      { chatOpen: "no" },
+      forgedToken(freshUid("staff"), { role: "couple" })
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it("getWeddingLive returns stream and chatOpen (the whitelist)", async () => {
+    await liveDoc().set({ stream: { videoId: VIDEO_ID, event: "wedding" }, chatOpen: false });
+    const res = await fetch(
+      `http://127.0.0.1:5001/demo-shorelines/asia-south1/getWeddingLive`
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.stream).toEqual({ videoId: VIDEO_ID, event: "wedding" });
+    expect(body.chatOpen).toBe(false);
+  });
+});

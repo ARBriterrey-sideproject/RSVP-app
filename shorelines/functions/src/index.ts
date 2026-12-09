@@ -1931,22 +1931,42 @@ export const updateWeddingLive = onCall(
       emergencyContacts,
       songRequestsOverride,
       hiddenEventIds,
+      stream,
+      chatOpen,
     } = (request.data ?? {}) as {
       events?: unknown;
       schedule?: unknown;
       emergencyContacts?: unknown;
       songRequestsOverride?: unknown;
       hiddenEventIds?: unknown;
+      stream?: unknown;
+      chatOpen?: unknown;
     };
 
     const touchesTimes = events !== undefined || schedule !== undefined;
     const touchesContacts = emergencyContacts !== undefined;
     const touchesSongOverride = songRequestsOverride !== undefined;
     const touchesHidden = hiddenEventIds !== undefined;
+    const touchesStream = stream !== undefined;
+    const touchesChatOpen = chatOpen !== undefined;
     assert(
-      touchesTimes || touchesContacts || touchesSongOverride || touchesHidden,
+      touchesTimes ||
+        touchesContacts ||
+        touchesSongOverride ||
+        touchesHidden ||
+        touchesStream ||
+        touchesChatOpen,
       "Nothing to update."
     );
+
+    // Stream and chat gating: couple (2), like the schedule. Keep in sync
+    // with CAPABILITIES in src/lib/auth/roles.ts.
+    if ((touchesStream || touchesChatOpen) && rank < RANK.couple) {
+      throw new HttpsError(
+        "permission-denied",
+        "Only the couple can change the live stream or chat."
+      );
+    }
 
     // editSchedule = couple (2). Keep in sync with CAPABILITIES in
     // src/lib/auth/roles.ts.
@@ -2124,6 +2144,31 @@ export const updateWeddingLive = onCall(
       update.hiddenEventIds = [...new Set(ids as string[])];
     }
 
+    /*
+     * The ceremony's live stream. `null` removes the field outright
+     * (FieldValue.delete) rather than storing a null, so "no stream" is the
+     * absence of the key. The event is fixed to the wedding: remote guests
+     * watch the ceremony, nothing else.
+     */
+    if (touchesStream) {
+      if (stream === null) {
+        update.stream = FieldValue.delete();
+      } else {
+        assertPlainObject(stream, "stream");
+        const videoId = (stream as Record<string, unknown>).videoId;
+        assert(
+          typeof videoId === "string" && /^[A-Za-z0-9_-]{11}$/.test(videoId),
+          "stream.videoId must be an 11-character YouTube video id"
+        );
+        update.stream = { videoId, event: "wedding" };
+      }
+    }
+
+    if (touchesChatOpen) {
+      assert(typeof chatOpen === "boolean", "chatOpen must be a boolean");
+      update.chatOpen = chatOpen;
+    }
+
     await db.collection("config").doc("live").set(update, { merge: true });
 
     logger.info("wedding live config updated", {
@@ -2191,6 +2236,8 @@ export const getWeddingLive = onRequest(
         emergencyContacts: data.emergencyContacts,
         songRequestsOverride: data.songRequestsOverride,
         hiddenEventIds: data.hiddenEventIds,
+        stream: data.stream,
+        chatOpen: data.chatOpen,
         updatedAt: data.updatedAt,
         updatedBy: data.updatedBy,
       });
