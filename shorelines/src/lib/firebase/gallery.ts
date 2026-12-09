@@ -19,6 +19,8 @@
 import { ref, uploadBytesResumable, type UploadTaskSnapshot } from "firebase/storage";
 import {
   collection,
+  doc,
+  getDoc,
   onSnapshot,
   query,
   where,
@@ -61,6 +63,8 @@ export interface GalleryPhoto {
   faceCount: number | null;
   /** A guest took it down with "Hide this photo of me". */
   hiddenByGuest: boolean;
+  /** "by …" — the sharer's chosen name, or the photographer's. */
+  credit: string | null;
   thumbUrl: string | null;
   displayUrl: string | null;
   width: number | null;
@@ -110,6 +114,7 @@ function photoFromDoc(doc: QueryDocumentSnapshot<DocumentData>): GalleryPhoto {
     faceStatus: (FACE_STATUSES as readonly string[]).includes(d.faceStatus) ? d.faceStatus : null,
     faceCount: typeof d.faceCount === "number" ? d.faceCount : null,
     hiddenByGuest: typeof d.hiddenByGuest === "string",
+    credit: asString(d.credit),
     thumbUrl: asString(d.thumbUrl),
     displayUrl: asString(d.displayUrl),
     width: typeof d.width === "number" ? d.width : null,
@@ -254,3 +259,29 @@ export async function getGalleryOriginalUrl(photoId: string): Promise<string> {
   )({ photoId });
   return result.data.url;
 }
+
+/**
+ * The name shown under this guest's photos ("by …"), or null if they haven't
+ * chosen one. Readable only by the guest themself (firestore.rules).
+ */
+export async function getGalleryCredit(uid: string): Promise<string | null> {
+  const { db } = getFirebase();
+  const snap = await getDoc(doc(db, "galleryCredits", uid));
+  const name = snap.exists() ? snap.get("name") : null;
+  return typeof name === "string" && name ? name : null;
+}
+
+/**
+ * Sets the name (or clears it, with ""), and rewrites it on every photo the
+ * guest has already shared. Server-side: galleryCredits.ts.
+ */
+export async function setGalleryCredit(name: string): Promise<string | null> {
+  const { functions } = getFirebase();
+  const result = await httpsCallable<{ name: string }, { name: string | null }>(
+    functions,
+    "setGalleryCredit"
+  )({ name });
+  return result.data.name;
+}
+
+export const MAX_CREDIT_LENGTH = 40;

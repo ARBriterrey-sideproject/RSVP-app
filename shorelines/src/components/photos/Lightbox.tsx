@@ -22,7 +22,9 @@ import { DownloadControls, HeartButton, type DownloadPolicy } from "./PhotoActio
 const viewed = new Set<string>();
 
 /** What the viewer needs of a photo; the gallery's docs and search results both fit. */
-export type LightboxPhoto = Pick<GalleryPhoto, "id" | "displayUrl" | "thumbUrl" | "width" | "height">;
+export type LightboxPhoto = Pick<GalleryPhoto, "id" | "displayUrl" | "thumbUrl" | "width" | "height"> & {
+  credit?: string | null;
+};
 
 export function Lightbox<P extends LightboxPhoto>({
   photos,
@@ -158,6 +160,12 @@ export function Lightbox<P extends LightboxPhoto>({
           </button>
         ) : null}
       </div>
+
+      {photo.credit ? (
+        <p className="flex-none px-4 pt-2 text-center font-sans text-[12.5px] text-foam/75">
+          {t("credit", { name: photo.credit })}
+        </p>
+      ) : null}
 
       {extra ? (
         <div className="flex flex-none justify-center px-4 pt-3">{extra(photo)}</div>

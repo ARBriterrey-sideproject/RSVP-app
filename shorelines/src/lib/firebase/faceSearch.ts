@@ -21,6 +21,7 @@ export interface FoundPhoto {
   height: number | null;
   capturedAt: string | null;
   eventId: string;
+  credit: string | null;
 }
 
 export interface FaceSearchResult {

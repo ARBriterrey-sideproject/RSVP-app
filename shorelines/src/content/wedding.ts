@@ -427,17 +427,40 @@ export function arePhotoUploadsOpen(
   return now >= opensAt && now <= closesAt;
 }
 
-/** The couple's switch in the dashboard; off until they flip it. */
-export function isGalleryOpen(config: WeddingConfig = weddingConfig): boolean {
-  return config.photos?.galleryOpen === true;
+/** The last day the gallery stays online, YYYY-MM-DD (India time), if set. */
+export function galleryKeepUntil(config: WeddingConfig = weddingConfig): string | null {
+  return config.photos?.keepUntil ?? null;
+}
+
+/** Past the end of the keep-until day, India time. */
+export function isGalleryExpired(
+  config: WeddingConfig = weddingConfig,
+  now: Date = new Date()
+): boolean {
+  const day = galleryKeepUntil(config);
+  return day !== null && now.getTime() > Date.parse(`${day}T23:59:59+05:30`);
+}
+
+/**
+ * The couple's switch in the dashboard, off until they flip it — and only
+ * until the keep-until date. functions/src/shared.ts applies the same rule.
+ */
+export function isGalleryOpen(
+  config: WeddingConfig = weddingConfig,
+  now: Date = new Date()
+): boolean {
+  return config.photos?.galleryOpen === true && !isGalleryExpired(config, now);
 }
 
 /**
  * "Find my photos": offered only while the gallery is open and the couple's
  * face-search switch is on. The server checks both again on every search.
  */
-export function isFaceSearchOpen(config: WeddingConfig = weddingConfig): boolean {
-  return isGalleryOpen(config) && config.photos?.faceSearchEnabled === true;
+export function isFaceSearchOpen(
+  config: WeddingConfig = weddingConfig,
+  now: Date = new Date()
+): boolean {
+  return isGalleryOpen(config, now) && config.photos?.faceSearchEnabled === true;
 }
 
 /**
@@ -461,7 +484,7 @@ export function isPhotosTabOpen(
   config: WeddingConfig = weddingConfig,
   now: Date = new Date()
 ): boolean {
-  return arePhotoUploadsOpen(config, now) || isGalleryOpen(config);
+  return arePhotoUploadsOpen(config, now) || isGalleryOpen(config, now);
 }
 
 /* -------------------------------------------------------------------------

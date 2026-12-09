@@ -24,7 +24,7 @@ export default async function PhotosPage({ searchParams }: PageProps<"/photos">)
 
   const live = isWeddingLive(config, now);
   const uploadsOpen = arePhotoUploadsOpen(config, now);
-  const galleryOpen = isGalleryOpen(config);
+  const galleryOpen = isGalleryOpen(config, now);
 
   if (!uploadsOpen && !galleryOpen) {
     return <EventModeLocked tier={tier} activeTab="photos" />;
@@ -36,7 +36,7 @@ export default async function PhotosPage({ searchParams }: PageProps<"/photos">)
       config={config}
       uploadsOpen={uploadsOpen}
       galleryOpen={galleryOpen}
-      faceSearchOpen={isFaceSearchOpen(config)}
+      faceSearchOpen={isFaceSearchOpen(config, now)}
       // During the weekend itself guests are mostly here to share; after it,
       // to look.
       initialView={live ? "share" : "gallery"}

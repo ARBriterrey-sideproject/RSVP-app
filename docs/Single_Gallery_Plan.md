@@ -189,7 +189,7 @@ This replaces `PhotoAlbumsPanel` and the per-event `albumSettings` switches.
 - **Which photos it plays** depends on decision D1.
 
 ### Export for the couple
-- **A local script**, `scripts/export-gallery.ts`, run by an admin. It is not a button: zipping gigabytes inside a Cloud Function would hit time and memory limits.
+- **A local script**, `shorelines/functions/scripts/export-gallery.mjs` (see §13), run by an admin. It is not a button: zipping gigabytes inside a Cloud Function would hit time and memory limits.
 - **Output:**
   - a folder of originals per section, named by capture time, e.g. `Sangeet/2026-12-29_19-42-10_ab12.jpg`
   - a CSV with every photo's capture time, its source, its upload time and its section
@@ -258,6 +258,8 @@ If there are real ones, a one-off script copies each into `gallery/`. The trigge
 | **D4** | Who can hide, delete, star and open the gallery? | **Couple rank and above.** Today's `manageAlbums` is admin-only, but hiding a bad photo at 10 pm can't wait for whoever has the laptop. Coordinators with a grant stay view-only. |
 | **D5** | Margin around each event | **30 minutes**, as a constant. Make it runtime-editable only if the couple ask. |
 | **D6** | Show the uploader's name on photos? | **No.** Most uploaders are anonymous sessions, and the gallery is about the photos. "Mine" covers the guest's own. |
+| **D6 (revised 9 Dec)** | — | **Yes: "by <name>".** A guest is asked once, prefilled from their reply, and can leave it blank. Official shots carry the photographer's display name. Staff see a most-loved photographers list; guests don't. |
+| **D7 (9 Dec)** | How long are photos kept? | **Three months (to 30 March 2027).** Longer is a paid extension, set by an admin on the Gallery panel. |
 
 ## 12. Cost, roughly
 
@@ -273,6 +275,17 @@ Treat these as estimates and check them against the Firebase pricing page before
 - **Hiding a photo re-creates its copies.** That is how the old link is killed. The Storage emulator appends download tokens on `setMetadata` instead of replacing them, so the old URL kept working. Verified: the old link returns 403 after a hide, and the new one returns 200.
 - **The client's default bucket is now `<project>.appspot.com`** unless `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET` is set. The trigger listens on the default bucket. Before this fix, uploads from the browser landed in a bucket the trigger never saw.
 - **Export file names use India time**, not UTC.
+- **Export for the couple** is `shorelines/functions/scripts/export-gallery.mjs`: a folder of full-size files per event, plus "Guest favourites" ordered by hearts (`--no-favourites` skips it, `--skip-hidden` leaves hidden photos out). It reads the manifest CSV downloaded from the Gallery panel, and can be re-run:
+  ```bash
+  GCLOUD_PROJECT=<project> node functions/scripts/export-gallery.mjs --manifest <csv> --out <dir> --bucket <bucket>
+  ```
+- **Photo credits (D6 revised).** `setGalleryCredit` stores the name in `galleryCredits/{uid}` and stamps `credit` on the guest's photos. The Lightbox shows it. The leaderboard on the Gallery activity panel counts hearts on visible photos and ignores a guest hearting their own. It is credit by self-declared name: nothing stops a guest typing someone else's.
+- **Retention (D7).** After `config/live.galleryKeepUntil` guests lose the gallery, Find me and full-size downloads, and the Firestore rule refuses the guest feed. **Nothing is deleted automatically.** Run the export first, then:
+  ```bash
+  GCLOUD_PROJECT=<project> node functions/scripts/purge-gallery.mjs --bucket <bucket>            # dry run
+  GCLOUD_PROJECT=<project> node functions/scripts/purge-gallery.mjs --bucket <bucket> --delete   # refuses before the keep date
+  ```
+  It removes the photos, their copies, the review previews, face and heart records, and credit names. It does not touch the Rekognition collection, the activity log or voice memories. Download links already handed out stop working only once the files are deleted. No payment is collected in the app.
 - **Approval-first (D1 revised).** Every upload starts with `visible: false`. Staff approve from the Gallery panel, which opens on a "Waiting for approval" filter and can approve every waiting photo that already has an event in one go. `approve` refuses a photo with no event, so an Uncategorized photo needs its event picked by hand (stored as `eventOverride`, which wins over the camera time) or it stays out. The uploader still sees their own photos under "Your photos", marked "Waiting for the couple" or "Not in the gallery".
 - **Step 7 is done: the per-event albums are retired.** `albumSettings`, `setAlbumVisibility`, `listEventPhotos`, `PhotoAlbumsPanel`, `src/lib/firebase/photos.ts` and the `photos/` Storage rule are gone. The live project's `photos/` folder was **not** checked first (§10). Anything stored there is still in the bucket, reachable from the Firebase console, but no longer from the app.
 - **`manageAlbums` (admin) became `manageGallery` (couple).** The Gallery panel replaced the old Photo albums panel.

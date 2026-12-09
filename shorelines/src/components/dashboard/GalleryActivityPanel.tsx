@@ -62,8 +62,8 @@ export function GalleryActivityPanel() {
     <div className="mt-3 flex flex-col gap-5">
       <PanelNote>
         Counts of what guests do in the gallery. Every &ldquo;guests&rdquo;
-        figure counts each person once, however often they did it. Nothing here
-        names a guest, and selfies are never recorded. Days are India time.
+        figure counts each person once, however often they did it. The only names
+        here are the photo credits people chose, and selfies are never recorded. Days are India time.
       </PanelNote>
 
       <div className="flex items-center gap-4 font-sans text-[13px]">
@@ -99,7 +99,7 @@ export function GalleryActivityPanel() {
 }
 
 function Activity({ data }: { data: GalleryAnalytics }) {
-  const { tiles, days, topFavourites, pipeline } = data;
+  const { tiles, days, topFavourites, leaderboard, pipeline } = data;
   const rate =
     tiles.faceSearchSuccessRate === null
       ? "–"
@@ -155,6 +155,29 @@ function Activity({ data }: { data: GalleryAnalytics }) {
 
       <section>
         <h3 className="font-sans text-[12px] font-medium uppercase tracking-[0.16em] text-driftwood-faint">
+          Most-loved photographers
+        </h3>
+        <p className="mt-1 font-sans text-[12px] leading-snug text-driftwood-soft">
+          Only staff see this; guests are never shown a ranking. Hearts on
+          photos in the gallery, not counting anyone hearting their own.
+        </p>
+        {leaderboard.length === 0 ? (
+          <Empty>No hearts on a named photo yet.</Empty>
+        ) : (
+          <Table
+            head={["Photographer", "Hearts", "From guests", "Photos"]}
+            rows={leaderboard.map((row, i) => [
+              `${i + 1}. ${row.name ?? "No name given"}${row.official ? " (official)" : ""}`,
+              row.hearts,
+              row.fans,
+              row.photos,
+            ])}
+          />
+        )}
+      </section>
+
+      <section>
+        <h3 className="font-sans text-[12px] font-medium uppercase tracking-[0.16em] text-driftwood-faint">
           Most favourited
         </h3>
         {topFavourites.length === 0 ? (
@@ -164,6 +187,7 @@ function Activity({ data }: { data: GalleryAnalytics }) {
             {topFavourites.map((photo) => (
               <li
                 key={photo.photoId}
+                title={photo.credit ? `by ${photo.credit}` : undefined}
                 className="relative aspect-square overflow-hidden rounded-[6px] bg-shell"
               >
                 {photo.thumbUrl ? (

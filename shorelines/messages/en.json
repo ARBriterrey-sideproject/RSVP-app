@@ -57,6 +57,7 @@
     "title": "Photos",
     "intro": "Share what you capture. Everything goes into one gallery for the whole wedding.",
     "introClosed": "Every photo guests shared, from the whole weekend.",
+    "keepUntil": "Photos stay here until {date}. Save your favourites before then.",
     "tabGallery": "Gallery",
     "tabShare": "Share yours",
     "tabFind": "Find me",
@@ -107,13 +108,28 @@
       "body": "The professional photos, all in one place.",
       "cta": "Open"
     },
+    "credit": {
+      "title": "Your name on your photos",
+      "intro": "Every photo you share shows your name underneath, so the couple know who to thank. Hearts count too: the couple will see whose photos are loved most.",
+      "label": "Name to show",
+      "preview": "Your photos will show “by {name}”.",
+      "save": "Save and share photos",
+      "saving": "Saving…",
+      "skip": "Share without a name",
+      "remove": "Remove my name",
+      "current": "Your photos show “by {name}”.",
+      "none": "Your photos show no name.",
+      "change": "Change",
+      "error": "That didn’t save. Please try again."
+    },
     "lightbox": {
       "label": "Photo",
       "position": "{index} of {total}",
       "close": "Close",
       "previous": "Previous",
       "next": "Next",
-      "openFull": "Open full size"
+      "openFull": "Open full size",
+      "credit": "by {name}"
     },
     "find": {
       "loading": "Loading…",

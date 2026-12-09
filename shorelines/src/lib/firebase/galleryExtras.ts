@@ -228,6 +228,17 @@ export interface GalleryAnalytics {
     hearts: number;
     thumbUrl: string | null;
     visible: boolean;
+    credit: string | null;
+  }[];
+  /** Most-loved photographers. Staff-only: guests are never shown it. */
+  leaderboard: {
+    /** Null for someone who shared without giving a name. */
+    name: string | null;
+    official: boolean;
+    hearts: number;
+    fans: number;
+    photos: number;
+    topThumbUrl: string | null;
   }[];
   pipeline: {
     total: number;

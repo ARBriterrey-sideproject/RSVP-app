@@ -14,16 +14,27 @@
  * there is one, never from the URL alone, exactly as the old screen did.
  */
 
-import { useEffect, useMemo, useState } from "react";
-import { useTranslations } from "next-intl";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useLocale, useTranslations } from "next-intl";
 import { onAuthStateChanged, signInAnonymously } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import { BOTTOM_TAB_BAR_HEIGHT } from "@/components/nav/BottomTabBar";
 import { AppShell } from "@/components/layout/AppShell";
 import { getFirebase } from "@/lib/firebase/client";
-import { subscribeGallery, type GalleryPhoto } from "@/lib/firebase/gallery";
+import {
+  getGalleryCredit,
+  subscribeGallery,
+  type GalleryPhoto,
+} from "@/lib/firebase/gallery";
+import { CreditPrompt } from "./CreditPrompt";
 import { logGalleryEventOnce } from "@/lib/firebase/galleryExtras";
-import { eventsForTier, galleryDownloads, isTier, type Tier } from "@/content/wedding";
+import {
+  eventsForTier,
+  galleryDownloads,
+  galleryKeepUntil,
+  isTier,
+  type Tier,
+} from "@/content/wedding";
 import type { WeddingConfig } from "@/content/schema";
 import { FindMe } from "./FindMe";
 import { GalleryView } from "./GalleryView";
@@ -64,6 +75,9 @@ export function PhotosScreen({
   const [uid, setUid] = useState<string | null>(null);
   const [storedTier, setStoredTier] = useState<Tier | null>(null);
   const effectiveTier = storedTier ?? tier;
+  // "by …" under their photos: undefined while loading.
+  const [credit, setCredit] = useState<string | null | undefined>(undefined);
+  const [rsvpName, setRsvpName] = useState<string | null>(null);
 
   useEffect(() => {
     const { auth } = getFirebase();
@@ -73,12 +87,17 @@ export function PhotosScreen({
     }
     return onAuthStateChanged(auth, async (user) => {
       setUid(user?.uid ?? null);
+      setCredit(undefined);
       if (!user) return;
-      const snap = await getDoc(doc(getFirebase().db, "rsvps", user.uid)).catch(
-        () => null
-      );
+      const [snap, name] = await Promise.all([
+        getDoc(doc(getFirebase().db, "rsvps", user.uid)).catch(() => null),
+        getGalleryCredit(user.uid).catch(() => null),
+      ]);
+      setCredit(name);
       const stored = snap?.exists() ? snap.data() : null;
       if (stored && isTier(stored.tier)) setStoredTier(stored.tier);
+      const first = Array.isArray(stored?.party) ? stored.party[0]?.name : null;
+      setRsvpName(typeof first === "string" && first.trim() ? first.trim() : null);
     });
   }, []);
 
@@ -121,6 +140,21 @@ export function PhotosScreen({
     logGalleryEventOnce("gallery_open", "gallery_open", fromQr ? { meta: { src: "qr" } } : {});
   }, [uid, galleryOpen, view, fromQr]);
 
+  const locale = useLocale();
+  const keepUntilLabel = useMemo(() => {
+    const day = galleryKeepUntil(config);
+    if (!day) return null;
+    const date = new Date(`${day}T12:00:00+05:30`);
+    return Number.isNaN(date.getTime())
+      ? null
+      : new Intl.DateTimeFormat(locale, {
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+          timeZone: "Asia/Kolkata",
+        }).format(date);
+  }, [config, locale]);
+
   const tierEvents = useMemo(
     () => eventsForTier(effectiveTier, config),
     [effectiveTier, config]
@@ -133,6 +167,11 @@ export function PhotosScreen({
         <p className="mt-1 font-sans text-[13px] leading-snug text-driftwood-soft">
           {uploadsOpen ? t("intro") : t("introClosed")}
         </p>
+        {galleryOpen && keepUntilLabel ? (
+          <p className="mt-1 font-sans text-[12px] leading-snug text-driftwood-faint">
+            {t("keepUntil", { date: keepUntilLabel })}
+          </p>
+        ) : null}
 
         {views.length > 1 ? (
           <div className="mt-4 inline-flex rounded-pill bg-shell p-1">
@@ -185,6 +224,17 @@ export function PhotosScreen({
             galleryOpen={galleryOpen}
             queue={queue}
             mine={mine}
+            creditPrompt={
+              uid && uploadsOpen ? (
+                <CreditPrompt
+                  key={uid}
+                  uid={uid}
+                  credit={credit}
+                  suggested={rsvpName}
+                  onSaved={setCredit}
+                />
+              ) : null
+            }
           />
         )}
       </div>
@@ -197,7 +247,9 @@ function SharePanel({
   galleryOpen,
   queue,
   mine,
+  creditPrompt,
 }: {
+  creditPrompt: ReactNode;
   uploadsOpen: boolean;
   galleryOpen: boolean;
   queue: ReturnType<typeof useUploadQueue>;
@@ -208,6 +260,7 @@ function SharePanel({
 
   return (
     <>
+      {creditPrompt}
       {uploadsOpen ? (
         <div className="rounded-card border border-driftwood/[0.08] bg-foam px-5 py-5">
           <label className="flex cursor-pointer flex-col items-center justify-center rounded-card border border-dashed border-hairline-dashed px-4 py-8 text-center">

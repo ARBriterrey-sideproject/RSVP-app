@@ -36,6 +36,7 @@ import { eventAt, groupIntoSections, placeOf, UNCATEGORIZED } from "@/lib/galler
 import { joinInstant, splitInstant } from "@/lib/wedding/instant";
 import { Field, PanelNote, SaveBar } from "./panelKit";
 import { GalleryDownloadSettings } from "./GalleryDownloadSettings";
+import { GalleryKeepSettings } from "./GalleryKeepSettings";
 
 type StateFilter = "all" | "review" | "visible" | "hidden" | "slideshow" | "attention";
 
@@ -204,6 +205,7 @@ export function GalleryPanel({
 
       {canManage ? <GallerySettings config={config} overlay={overlay} /> : null}
       {canManage ? <GalleryDownloadSettings overlay={overlay} /> : null}
+      {canManage ? <GalleryKeepSettings config={config} /> : null}
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 font-sans text-[13px]">
         <a
@@ -312,7 +314,8 @@ export function GalleryPanel({
                       : "No camera time") +
                     (placed !== UNCATEGORIZED
                       ? ` · ${eventName.get(placed)}${photo.eventOverride ? " (picked)" : ""}`
-                      : "")
+                      : "") +
+                    (photo.credit ? ` · by ${photo.credit}` : "")
                   }
                   hint={
                     uploadedDuring
@@ -834,6 +837,7 @@ function downloadManifest(
     "slideshow",
     "duplicateOf",
     "originalPath",
+    "credit",
   ];
   const rows = photos
     .filter((photo) => photo.status !== "rejected" && photo.originalPath)
@@ -862,6 +866,9 @@ function downloadManifest(
         String(photo.slideshow),
         photo.duplicateOf ?? "",
         photo.originalPath ?? "",
+        // A guest chooses this text, and spreadsheets run cells that start with
+        // =, +, - or @ as formulas.
+        (photo.credit ?? "").replace(/^[=+\-@]/, "'$&"),
       ];
     });
   const csv = [header, ...rows]

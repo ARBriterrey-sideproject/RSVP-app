@@ -51,6 +51,8 @@ export interface LiveConfigUpdate {
   downloadsEnabled?: boolean;
   /** Full-size gallery downloads. Couple rank. */
   originalDownloads?: boolean;
+  /** YYYY-MM-DD the gallery stays online until; `null` restores the compiled date. Admin rank. */
+  galleryKeepUntil?: string | null;
 }
 
 /**

@@ -86,7 +86,7 @@ Follow the setup doc §2. In short:
 
 ## 5. Retention runbook (after the event)
 
-On `retainUntil`:
+On `retainUntil` (face data goes earlier than the photos, which are kept to `config/live.galleryKeepUntil`):
 
 1. Turn the switch off.
 2. Run `node functions/scripts/rekognition-collection.mjs delete --yes`. This removes every face vector.

@@ -185,7 +185,11 @@ describe("getGalleryAnalytics", { timeout: 30_000 }, () => {
   });
 
   it("matches a scripted set of actions", async () => {
-    type Tiles = { tiles: Record<string, number | null>; topFavourites: { photoId: string; hearts: number }[] };
+    type Tiles = {
+      tiles: Record<string, number | null>;
+      topFavourites: { photoId: string; hearts: number; credit: string | null }[];
+      leaderboard: { name: string | null; hearts: number }[];
+    };
     const before = (await callFunction<Tiles>("getGalleryAnalytics", {}, couple())).result!;
 
     // 3 QR opens by 2 guests, 5 downloads by 2 guests, 2 searches (one empty),
@@ -204,7 +208,8 @@ describe("getGalleryAnalytics", { timeout: 30_000 }, () => {
     const searches = adminDb().collection("faceSearchLog");
     await searches.add({ uid: g1, matches: 3, threshold: 90, createdAt: Timestamp.now() });
     await searches.add({ uid: g2, matches: 0, threshold: 90, createdAt: Timestamp.now() });
-    const photo = await seedPhoto();
+    const credit = freshUid("Asha").slice(0, 40);
+    const photo = await seedPhoto({ ownerUid: freshUid("owner"), credit });
     for (const uid of [g1, g2, freshUid("g")]) {
       await adminDb()
         .collection("galleryFavourites")
@@ -220,7 +225,12 @@ describe("getGalleryAnalytics", { timeout: 30_000 }, () => {
     expect(delta("guestsDownloaded")).toBe(2);
     expect(delta("faceSearches")).toBe(2);
     expect(delta("favourites")).toBe(3);
-    expect(after.topFavourites.find((f) => f.photoId === photo)?.hearts).toBe(3);
+    expect(after.topFavourites.find((f) => f.photoId === photo)).toMatchObject({ hearts: 3, credit });
+    // The board is capped at ten, so an emulator holding busier contributors
+    // from other tests could push this one off it.
+    expect(after.leaderboard).toEqual(
+      expect.arrayContaining([expect.objectContaining({ name: credit, hearts: 3 })])
+    );
   });
 });
 

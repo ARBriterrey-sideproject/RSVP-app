@@ -47,6 +47,8 @@ Indexes (`firestore.indexes.json`): `photographer`+`takenAt` both directions
 `status`+`suggested`+`createdAt` (auto-approve), `status`+`takenAt` (the
 review screen).
 
+**Credit.** A published official shot reads "by <name>" in the gallery: `officialPhotographers/{slug}.displayName`, or the slug when no display name is set. Hearts on it count toward that name on the staff leaderboard.
+
 ## 3. Deviations from the spec, and why
 
 1. **Review state is not on `galleryPhotos`.** Guests can read an approved

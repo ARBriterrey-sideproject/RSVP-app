@@ -332,10 +332,20 @@ service cloud.firestore {
     }
     // ---- End gallery extras --------------------------------------------------
 
+    // Open to guests: the couple's switch is on and the keep date hasn't passed.
+    // The date is a YYYY-MM-DD string whose day ends at 23:59:59 IST, i.e.
+    // 18:30 UTC (66600 s). The default mirrors DEFAULT_GALLERY_KEEP_UNTIL in
+    // functions/src/shared.ts; change them together.
     function galleryOpen() {
       return exists(/databases/$(database)/documents/config/live)
-        && get(/databases/$(database)/documents/config/live)
-             .data.get('galleryOpen', false) == true;
+        && galleryOpenIn(get(/databases/$(database)/documents/config/live).data);
+    }
+
+    function galleryOpenIn(live) {
+      let day = live.get('galleryKeepUntil', '2027-03-30').split('-');
+      return live.get('galleryOpen', false) == true
+        && request.time < timestamp.date(int(day[0]), int(day[1]), int(day[2]))
+             + duration.value(66600, 's');
     }
 
     // The caller's staffPhotoAccess grant, keyed the way rosterIdentity() in
@@ -383,6 +393,15 @@ service cloud.firestore {
     // status from what `syncRole` returns, not by reading the row.
     match /staffAccess/{identity} {
       allow read, write: if false;
+    }
+
+    // ---- Photo credits ("by Andhan" under each photo) ----------------------
+    // functions/src/galleryCredits.ts is the only writer (it also rewrites the
+    // credit on the guest's photos). A guest may read their own, to prefill
+    // the name box; nobody lists them.
+    match /galleryCredits/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow list, write: if false;
     }
 
     // ---- Face search (docs/Face_Search_Build.md) ---------------------------

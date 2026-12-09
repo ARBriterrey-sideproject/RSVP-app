@@ -43,6 +43,7 @@ import {
   assert,
   db,
   effectiveHiddenIds,
+  galleryVisibleToGuests,
   rankOf,
   rotateDownloadToken,
 } from "./shared";
@@ -347,6 +348,7 @@ interface FoundPhoto {
   height: number | null;
   capturedAt: string | null;
   eventId: string;
+  credit: string | null;
 }
 
 /**
@@ -366,7 +368,7 @@ export const findMyPhotos = onCall(
     const uid = requireIdentifiedGuest(request.auth);
 
     const live = (await db.collection("config").doc("live").get()).data() ?? {};
-    if (live.galleryOpen !== true || live.faceSearchEnabled !== true) {
+    if (!galleryVisibleToGuests(live) || live.faceSearchEnabled !== true) {
       throw new HttpsError("failed-precondition", "Photo search is paused.", {
         reason: "paused",
       });
@@ -442,6 +444,7 @@ export const findMyPhotos = onCall(
         height: typeof photo.height === "number" ? photo.height : null,
         capturedAt: captured ? captured.toISOString() : null,
         eventId: placed,
+        credit: typeof photo.credit === "string" ? photo.credit : null,
         score,
       };
       (score >= MATCH_THRESHOLD ? confident : possible).push(found);

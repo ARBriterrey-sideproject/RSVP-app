@@ -554,7 +554,7 @@ describe("face search", { timeout: 90_000 }, () => {
     expect(exact.result!.possible.map((photo) => photo.id)).not.toContain(shown.id);
     // Never anything that identifies a face or a score.
     expect(Object.keys(exact.result!.confident[0]).sort()).toEqual(
-      ["capturedAt", "displayUrl", "eventId", "height", "id", "thumbUrl", "width"].sort()
+      ["capturedAt", "credit", "displayUrl", "eventId", "height", "id", "thumbUrl", "width"].sort()
     );
 
     // ~30 units off: below the confident threshold, above the floor.
@@ -632,5 +632,125 @@ describe("face search", { timeout: 90_000 }, () => {
     }
     expect((await adminDb().collection("galleryFaces").doc(id).get()).exists).toBe(false);
     expect((await adminDb().collection("_fakeFaceIndex").doc(newFaceId).get()).exists).toBe(false);
+  });
+});
+
+/* -------------------------------------------------------------------------
+ * "by <name>" (functions/src/galleryCredits.ts) and how long the photos are
+ * kept (config/live.galleryKeepUntil).
+ * ---------------------------------------------------------------------- */
+
+describe("photo credits", { timeout: 60_000 }, () => {
+  const photoDoc = async (id: string) =>
+    (await adminDb().collection("galleryPhotos").doc(id).get()).data()!;
+  const creditDoc = (uid: string) => adminDb().collection("galleryCredits").doc(uid).get();
+  const share = async (owner: string, color: string) => {
+    const id = photoId();
+    await upload(owner, id, await jpeg(null, { width: 320, height: 240 }, color));
+    return { id, doc: await settled(id) };
+  };
+
+  it("needs a signed-in guest and a short name", async () => {
+    expect((await callFunction("setGalleryCredit", { name: "Asha" })).error?.status).toBe(
+      "UNAUTHENTICATED"
+    );
+    const token = forgedToken(freshUid("guest"));
+    for (const data of [{}, { name: 7 }, { name: "x".repeat(41) }, { name: "​​" }]) {
+      const res = await callFunction("setGalleryCredit", data, token);
+      expect(res.error?.status, JSON.stringify(data)).toBe("INVALID_ARGUMENT");
+    }
+  });
+
+  it("cleans the name, rewrites photos already shared, stamps new ones, and clears", async () => {
+    const owner = freshUid("guest");
+    const token = forgedToken(owner);
+    const first = await share(owner, "#102030");
+    expect(first.doc.credit ?? null).toBeNull();
+
+    const res = await callFunction<{ name: string | null; photos: number }>(
+      "setGalleryCredit",
+      { name: "  Asha‮ \n  Rao  " },
+      token
+    );
+    expect(res.result).toEqual({ name: "Asha Rao", photos: 1 });
+    expect((await creditDoc(owner)).get("name")).toBe("Asha Rao");
+    expect((await photoDoc(first.id)).credit).toBe("Asha Rao");
+
+    const second = await share(owner, "#304050");
+    expect(second.doc.credit).toBe("Asha Rao");
+
+    const cleared = await callFunction("setGalleryCredit", { name: "   " }, token);
+    expect(cleared.result).toEqual({ name: null, photos: 2 });
+    expect((await creditDoc(owner)).exists).toBe(false);
+    expect((await photoDoc(first.id)).credit).toBeUndefined();
+    expect((await photoDoc(second.id)).credit).toBeUndefined();
+  });
+
+  it("renames only the caller's own photos", async () => {
+    const [mine, theirs] = [freshUid("guest"), freshUid("guest")];
+    await callFunction("setGalleryCredit", { name: "Theirs" }, forgedToken(theirs));
+    const other = await share(theirs, "#506070");
+    await callFunction("setGalleryCredit", { name: "Mine" }, forgedToken(mine));
+    expect((await photoDoc(other.id)).credit).toBe("Theirs");
+  });
+});
+
+describe("how long the gallery is kept", () => {
+  const liveRef = () => adminDb().collection("config").doc("live");
+  const admin = () => forgedToken(freshUid("admin"), { role: "admin" });
+
+  afterAll(async () => {
+    await liveRef().delete().catch(() => {});
+  });
+
+  it("only an admin moves the date, and only to a real one", async () => {
+    const data = { galleryKeepUntil: "2027-06-30" };
+    expect((await callFunction("updateWeddingLive", data, couple())).error?.status).toBe(
+      "PERMISSION_DENIED"
+    );
+    for (const bad of ["30 June 2027", "2027-13-01", 2027]) {
+      const res = await callFunction("updateWeddingLive", { galleryKeepUntil: bad }, admin());
+      expect(res.error?.status, String(bad)).toBe("INVALID_ARGUMENT");
+    }
+
+    expect((await callFunction("updateWeddingLive", data, admin())).error).toBeUndefined();
+    expect((await liveRef().get()).get("galleryKeepUntil")).toBe("2027-06-30");
+    const origin = `http://127.0.0.1:${process.env.FUNCTIONS_EMULATOR_PORT ?? 5001}`;
+    const body = await (await fetch(`${origin}/${PROJECT_ID}/asia-south1/getWeddingLive`)).json();
+    expect(body.galleryKeepUntil).toBe("2027-06-30");
+
+    await callFunction("updateWeddingLive", { galleryKeepUntil: null }, admin());
+    expect((await liveRef().get()).get("galleryKeepUntil")).toBeUndefined();
+  });
+
+  it("closes photo search and downloads to guests once the date has passed", async () => {
+    await liveRef().set({
+      galleryOpen: true,
+      faceSearchEnabled: true,
+      downloadsEnabled: true,
+      originalDownloads: true,
+      galleryKeepUntil: "2020-01-01",
+    });
+    const guest = forgedToken(freshUid("guest"), {
+      firebase: { sign_in_provider: "phone", identities: {} },
+    });
+    const search = await callFunction("findMyPhotos", { image: "aGVsbG8=" }, guest);
+    expect(search.error?.status).toBe("FAILED_PRECONDITION");
+    expect((search.error as { details?: { reason?: string } }).details?.reason).toBe("paused");
+
+    const id = photoId();
+    await adminDb().collection("galleryPhotos").doc(id).set({
+      ownerUid: freshUid("other"),
+      status: "ready",
+      visible: true,
+      originalPath: `test-originals/${id}`,
+    });
+    const download = await callFunction(
+      "getGalleryDownload",
+      { photoId: id },
+      forgedToken(freshUid("guest"))
+    );
+    expect(download.error?.status).toBe("NOT_FOUND");
+    await adminDb().collection("galleryPhotos").doc(id).delete();
   });
 });

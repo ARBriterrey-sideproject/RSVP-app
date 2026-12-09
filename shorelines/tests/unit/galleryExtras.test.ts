@@ -161,3 +161,52 @@ describe("the common QR", () => {
     expect(() => composeQrPoster("<svg/>", { heading: "", address: "" })).toThrow();
   });
 });
+
+describe("the most-loved photographers", () => {
+  const hearts = (photoId: string, ...uids: string[]) => uids.map((uid) => ({ uid, photoId }));
+  const board = (photos: PhotoRow[], favourites: { uid: string; photoId: string }[]) =>
+    summariseGalleryActivity({ events: [], searches: [], favourites, photos });
+
+  it("adds up hearts per person, leaving out their own and hidden photos", () => {
+    const summary = board(
+      [
+        photo("a1", { ownerUid: "asha", credit: "Asha" }),
+        photo("a2", { ownerUid: "asha" }),
+        photo("a3", { ownerUid: "asha", credit: "Asha", visible: false }),
+        photo("b1", { ownerUid: "official-ravi", credit: "Ravi Studio" }),
+        photo("c1", { ownerUid: "nameless" }),
+        photo("d1", { ownerUid: "unloved", credit: "Dev" }),
+      ],
+      [
+        ...hearts("a1", "asha", "x", "y"),
+        ...hearts("a2", "x", "z"),
+        ...hearts("a3", "x", "y", "z"),
+        ...hearts("b1", "x", "y"),
+        ...hearts("c1", "x"),
+        ...hearts("d1", "unloved"),
+      ]
+    );
+    expect(summary.leaderboard).toEqual([
+      // asha: x, y on a1 and x, z on a2. Their own heart and a3's don't count.
+      { name: "Asha", official: false, hearts: 4, fans: 3, photos: 2, topThumbUrl: "https://example.test/a1.jpg" },
+      { name: "Ravi Studio", official: true, hearts: 2, fans: 2, photos: 1, topThumbUrl: "https://example.test/b1.jpg" },
+      { name: null, official: false, hearts: 1, fans: 1, photos: 1, topThumbUrl: "https://example.test/c1.jpg" },
+    ]);
+    expect(summary.topFavourites.find((f) => f.photoId === "a1")?.credit).toBe("Asha");
+    expect(summary.topFavourites.find((f) => f.photoId === "c1")?.credit).toBeNull();
+  });
+
+  it("breaks a tie on hearts by more fans, then by fewer photos", () => {
+    const summary = board(
+      [
+        photo("n1", { ownerUid: "narrow", credit: "Narrow" }),
+        photo("n2", { ownerUid: "narrow", credit: "Narrow" }),
+        photo("w1", { ownerUid: "wide", credit: "Wide" }),
+        photo("w2", { ownerUid: "wide", credit: "Wide" }),
+        photo("o1", { ownerUid: "one", credit: "One" }),
+      ],
+      [...hearts("n1", "x"), ...hearts("n2", "x"), ...hearts("w1", "x", "y"), ...hearts("o1", "x", "y")]
+    );
+    expect(summary.leaderboard.map((row) => row.name)).toEqual(["One", "Wide", "Narrow"]);
+  });
+});

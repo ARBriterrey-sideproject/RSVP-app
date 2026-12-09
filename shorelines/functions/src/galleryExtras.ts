@@ -34,6 +34,7 @@ import {
   REGION,
   assert,
   db,
+  galleryVisibleToGuests,
   rankOf,
   saveDerivedCopy,
   storageTokenUrl,
@@ -80,7 +81,7 @@ export async function logGalleryEvent(
  */
 function downloadPolicy(live: FirebaseFirestore.DocumentData) {
   return {
-    galleryOpen: live.galleryOpen === true,
+    galleryOpen: galleryVisibleToGuests(live),
     downloadsEnabled: live.downloadsEnabled !== false,
     originalDownloads: live.originalDownloads === true,
   };
@@ -267,7 +268,7 @@ export const getGalleryAnalytics = onCall(
       db.collection("galleryFavourites").select("uid", "photoId").get(),
       db
         .collection("galleryPhotos")
-        .select("status", "visible", "moderatedAt", "faceStatus", "uploadedAt", "thumbUrl")
+        .select("status", "visible", "moderatedAt", "faceStatus", "uploadedAt", "thumbUrl", "ownerUid", "credit")
         .get(),
     ]);
 
@@ -300,6 +301,8 @@ export const getGalleryAnalytics = onCall(
           faceStatus: typeof doc.get("faceStatus") === "string" ? doc.get("faceStatus") : null,
           uploadedAt: millis(doc.get("uploadedAt")),
           thumbUrl: typeof doc.get("thumbUrl") === "string" ? doc.get("thumbUrl") : null,
+          ownerUid: String(doc.get("ownerUid") ?? ""),
+          credit: typeof doc.get("credit") === "string" ? doc.get("credit") : null,
         })
       ),
     });

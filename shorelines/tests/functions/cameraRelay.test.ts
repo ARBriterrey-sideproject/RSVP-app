@@ -398,6 +398,20 @@ describe("relay — /original into the gallery", { timeout: 90_000 }, () => {
     expect(wanted.some((item) => item.sha1 === sha1)).toBe(false);
   });
 
+  it("credits an official photo by the photographer's display name, else their folder", async () => {
+    const named = await approvedShot("2026-12-30T19:30:00");
+    await adminDb()
+      .collection("officialPhotographers")
+      .doc(named.photographer)
+      .set({ displayName: "  Ravi   Studio " }, { merge: true });
+    expect((await relay(`/original?sha1=${named.sha1}`, { body: named.original })).status).toBe(200);
+    expect((await settledGallery(named.photoId)).credit).toBe("Ravi Studio");
+
+    const unnamed = await approvedShot("2026-12-30T19:30:00");
+    expect((await relay(`/original?sha1=${unnamed.sha1}`, { body: unnamed.original })).status).toBe(200);
+    expect((await settledGallery(unnamed.photoId)).credit).toBe(unnamed.photographer);
+  });
+
   it("leaves an original outside every event unapproved, for a manual event pick", async () => {
     // 03:00 IST on the 29th: between events.
     const { original, sha1, photoId } = await approvedShot("2026-12-29T03:00:00");

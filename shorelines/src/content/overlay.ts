@@ -82,7 +82,8 @@ function mergePhotos(
     overlay.galleryOpen === undefined &&
     overlay.faceSearchEnabled === undefined &&
     overlay.downloadsEnabled === undefined &&
-    overlay.originalDownloads === undefined
+    overlay.originalDownloads === undefined &&
+    overlay.galleryKeepUntil === undefined
   ) {
     return base;
   }
@@ -96,6 +97,11 @@ function mergePhotos(
     // default is web-size downloads on, full size off.
     downloadsEnabled: overlay.downloadsEnabled !== false,
     originalDownloads: overlay.originalDownloads === true,
+    keepUntil:
+      typeof overlay.galleryKeepUntil === "string" &&
+      /^\d{4}-\d{2}-\d{2}$/.test(overlay.galleryKeepUntil)
+        ? overlay.galleryKeepUntil
+        : base?.keepUntil,
     photographerGalleryUrl:
       typeof overlay.photographerGalleryUrl === "string" &&
       overlay.photographerGalleryUrl.startsWith("https://")

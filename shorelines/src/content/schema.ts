@@ -269,6 +269,12 @@ export interface PhotosConfig {
   downloadsEnabled?: boolean;
   /** Runtime-only. Whether that button also offers a full-size copy. Absent means off. */
   originalDownloads?: boolean;
+  /**
+   * The last day (YYYY-MM-DD, India time) the gallery stays online. After it
+   * guests lose the gallery, search and downloads; the photos are deleted by
+   * a script run by hand. The overlay's `galleryKeepUntil` (admin) wins.
+   */
+  keepUntil?: string;
   /** The face-search consent's facts. Compiled, because guests agree to them. */
   faceSearch?: FaceSearchConfig;
 }
@@ -358,6 +364,8 @@ export interface WeddingOverlay {
   downloadsEnabled?: boolean;
   /** Full-size gallery downloads; absent means off. Couple rank. */
   originalDownloads?: boolean;
+  /** YYYY-MM-DD; how long the gallery stays online. Admin rank (an extension). */
+  galleryKeepUntil?: string;
   /** ISO 8601. Written server-side; shown in the dashboard as "last edited". */
   updatedAt?: string;
   /** The staff uid that last wrote this. Audit only, never rendered to guests. */

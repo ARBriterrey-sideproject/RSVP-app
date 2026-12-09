@@ -8,6 +8,7 @@ import { logger } from "firebase-functions/v2";
 import { parse as parseExif } from "exifr";
 import sharp from "sharp";
 import { MAX_OFFICIAL_ORIGINAL_BYTES, officialUploadFor } from "./cameraRelay";
+import { creditFor } from "./galleryCredits";
 import { CAPTURE_TAGS, captureFromExif } from "./galleryExif";
 import { eventAt, liveWindows } from "./gallerySort";
 import {
@@ -1718,6 +1719,7 @@ export const updateWeddingLive = onCall(
       faceSearchEnabled,
       downloadsEnabled,
       originalDownloads,
+      galleryKeepUntil,
     } = (request.data ?? {}) as {
       events?: unknown;
       schedule?: unknown;
@@ -1730,6 +1732,7 @@ export const updateWeddingLive = onCall(
       faceSearchEnabled?: unknown;
       downloadsEnabled?: unknown;
       originalDownloads?: unknown;
+      galleryKeepUntil?: unknown;
     };
 
     const touchesTimes = events !== undefined || schedule !== undefined;
@@ -1742,7 +1745,8 @@ export const updateWeddingLive = onCall(
       photographerGalleryUrl !== undefined ||
       faceSearchEnabled !== undefined ||
       downloadsEnabled !== undefined ||
-      originalDownloads !== undefined;
+      originalDownloads !== undefined ||
+      galleryKeepUntil !== undefined;
     assert(
       touchesTimes ||
         touchesContacts ||
@@ -1965,6 +1969,25 @@ export const updateWeddingLive = onCall(
       assert(typeof originalDownloads === "boolean", "originalDownloads must be a boolean");
       update.originalDownloads = originalDownloads;
     }
+    // How long the gallery stays online: a 3-month base, extended for a fee.
+    // Admin only — the couple can't extend their own hosting. `null` returns
+    // to the compiled date.
+    if (galleryKeepUntil !== undefined) {
+      if (rank < RANK.admin) {
+        throw new HttpsError("permission-denied", "Only an admin can change how long photos are kept.");
+      }
+      if (galleryKeepUntil === null) {
+        update.galleryKeepUntil = FieldValue.delete();
+      } else {
+        assert(
+          typeof galleryKeepUntil === "string" &&
+            /^\d{4}-\d{2}-\d{2}$/.test(galleryKeepUntil) &&
+            !Number.isNaN(Date.parse(`${galleryKeepUntil}T00:00:00+05:30`)),
+          "galleryKeepUntil must be a date, YYYY-MM-DD"
+        );
+        update.galleryKeepUntil = galleryKeepUntil;
+      }
+    }
     if (photoUploadsCloseAt !== undefined) {
       update.photoUploadsCloseAt =
         photoUploadsCloseAt === null
@@ -2051,6 +2074,7 @@ export const getWeddingLive = onRequest(
         faceSearchEnabled: data.faceSearchEnabled,
         downloadsEnabled: data.downloadsEnabled,
         originalDownloads: data.originalDownloads,
+        galleryKeepUntil: data.galleryKeepUntil,
         updatedAt: data.updatedAt,
         updatedBy: data.updatedBy,
       });
@@ -2153,6 +2177,7 @@ export const processGalleryPhoto = onObjectFinalized(
     // An official photographer's original, published by the relay after a
     // human approved its preview (cameraRelay.ts). Null for every guest.
     const official = await officialUploadFor(ownerUid, photoId);
+    const credit = await creditFor(ownerUid, official);
 
     const bucket = getStorage().bucket(object.bucket);
     const file = bucket.file(name);
@@ -2182,6 +2207,7 @@ export const processGalleryPhoto = onObjectFinalized(
       sourceGeneration: String(object.generation ?? ""),
       source: official ? "official" : "guest",
       ...(official ? { photographer: official.photographer } : {}),
+      ...(credit ? { credit } : {}),
     };
 
     const reject = async (reason: "closed" | "limit" | "too-large") => {
@@ -2517,3 +2543,5 @@ export * from "./faceSearch";
 export * from "./galleryExtras";
 
 export * from "./cameraRelay";
+
+export * from "./galleryCredits";

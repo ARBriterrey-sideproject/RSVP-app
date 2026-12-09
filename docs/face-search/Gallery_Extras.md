@@ -92,7 +92,8 @@ Couple rank (`viewGalleryAnalytics` in `roles.ts`, mirrored by the callable). Re
 
 - **Tiles:** guests via the QR, guests who opened the gallery, guests who downloaded, downloads (standard / full size), favourites (and from how many guests), face searches (and by how many guests), searches that found photos (matches > 0 over all searches — "found at least one", not "found the right ones").
 - **By day**, India time: uploads (from `galleryPhotos.uploadedAt`, so uploads from before logging existed still count), downloads, searches and their success rate.
-- **Most favourited:** top 20 with thumbnails; hidden ones dimmed and labelled.
+- **Most favourited:** top 20 with thumbnails and the credit name; hidden ones dimmed and labelled.
+- **Most-loved photographers:** top 10 by hearts on visible photos, a guest's hearts on their own photos left out. Guests never see this list.
 - **Photo pipeline:** total, by `status`, approved / waiting / hidden, and by `faceStatus` once the face-search module writes one.
 
 It reads the four collections whole, with field masks. At under a thousand guests that's a few thousand small documents per open: cheaper and simpler than keeping counters right. If it ever gets slow, pre-aggregate the per-day table first.
@@ -106,6 +107,7 @@ It reads the four collections whole, with field masks. At under a thousand guest
 | `galleryEvents` | 90 days after the event, then aggregate counts only |
 | `galleryFavourites` | 90 days after the event, or with a guest's data request |
 | `gallery-derived/{id}/full.jpg` | Deleted on hide and on delete; otherwise with the rest of the gallery |
+| The photos themselves and credit names | Until `config/live.galleryKeepUntil` (default 30 March 2027), then `functions/scripts/purge-gallery.mjs`; see Single_Gallery_Plan §13 |
 | `faceSearchLog` | The face-search module's (§7.3: 90 days, counts only) |
 
 `functions/scripts/purge-gallery-activity.mjs` does it. Dry run by default:
@@ -139,10 +141,10 @@ Suggested date: 90 days after 30 Dec 2026 is **30 March 2027**. Nothing schedule
 
 ## 8. Open questions for the couple
 
-1. **Download policy.** Shipped defaults are the setup doc's suggestion: standard-size downloads **on**, full size **off**, and a kill switch for all downloads. Do they want full size offered, and from when (e.g. only after the weekend)? Either switch can be flipped from the Gallery panel at any time.
+1. **Download policy.** *Answered 9 Dec: full size mostly after the event.* Standard-size downloads ship **on** and full size **off**; turn full size on from the Gallery panel after the weekend.
 2. **Screenshots.** The switches control what the app offers. They can't stop a guest screenshotting a photo they can see. The dashboard card says so; worth saying to them in person too.
-3. **Full size means "full resolution, without location".** If they actually want guests to have the untouched camera files, GPS and all, that is a different decision and should be theirs.
-4. **Retention date.** 90 days after the event (30 March 2027) for activity and favourites, unless they want earlier.
+3. **Full size means "full resolution, without location".** *Answered 9 Dec: camera details aren't needed.*
+4. **Retention date.** *Answered 9 Dec: 90 days for the activity log is right.*
 
 ## 9. Translations to review
 

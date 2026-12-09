@@ -45,6 +45,33 @@ export const EVENT_IDS = [
  */
 export const DEFAULT_HIDDEN_EVENT_IDS: readonly string[] = ["mehendi"];
 
+/**
+ * The last day the gallery stays online (the couple's 3-month base after the
+ * wedding; an admin moves it when an extension is bought). Mirrors
+ * `photos.keepUntil` in src/content/wedding.config.ts. After it, guests lose
+ * the gallery, search and downloads; the photos themselves are deleted by
+ * functions/scripts/purge-gallery.mjs, run by hand — never automatically.
+ */
+export const DEFAULT_GALLERY_KEEP_UNTIL = "2027-03-30";
+
+/** `config/live`'s keep-until date when valid, else the compiled default. */
+export function galleryKeepUntil(live: Record<string, unknown>): string {
+  const saved = live.galleryKeepUntil;
+  return typeof saved === "string" && /^\d{4}-\d{2}-\d{2}$/.test(saved)
+    ? saved
+    : DEFAULT_GALLERY_KEEP_UNTIL;
+}
+
+/** Past the end of the keep-until day, India time. */
+export function galleryExpired(live: Record<string, unknown>, now = Date.now()): boolean {
+  return now > Date.parse(`${galleryKeepUntil(live)}T23:59:59+05:30`);
+}
+
+/** What guests are shown: the couple's switch, and only until the keep-until date. */
+export function galleryVisibleToGuests(live: Record<string, unknown>): boolean {
+  return live.galleryOpen === true && !galleryExpired(live);
+}
+
 /** The overlay's saved list when there is one, else the compiled default. */
 export function effectiveHiddenIds(saved: unknown): readonly unknown[] {
   return Array.isArray(saved) ? saved : DEFAULT_HIDDEN_EVENT_IDS;

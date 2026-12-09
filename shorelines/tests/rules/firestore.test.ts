@@ -445,6 +445,20 @@ describe("galleryPhotos/{photoId} — the single wedding gallery", () => {
     await assertFails(getDocs(collection(guest, "galleryPhotos")));
   });
 
+  it("closes the guest feed once the keep date has passed, and an extension reopens it", async () => {
+    const guest = testEnv.authenticatedContext("guest-3").firestore();
+    await seed(async (db) => {
+      await setDoc(doc(db, "config", "live"), { galleryOpen: true, galleryKeepUntil: "2020-01-31" });
+    });
+    await assertFails(guestFeed(guest));
+    await assertFails(getDoc(doc(guest, "galleryPhotos", "shown")));
+
+    await seed(async (db) => {
+      await setDoc(doc(db, "config", "live"), { galleryOpen: true, galleryKeepUntil: "2099-01-31" });
+    });
+    await assertSucceeds(guestFeed(guest));
+  });
+
   it("refuses a signed-out visitor even when the gallery is open", async () => {
     await seed(async (db) => {
       await setDoc(doc(db, "config", "live"), { galleryOpen: true });
@@ -719,5 +733,31 @@ describe("galleryFavourites/{uid_photoId} — a guest's hearts", () => {
         photoId: "hidden-0001",
       })
     );
+  });
+});
+
+describe("galleryCredits/{uid} — the name on a guest's photos", () => {
+  beforeEach(async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "galleryCredits/guest-a"), { name: "Asha" });
+    });
+  });
+
+  it("lets a guest read their own, and nobody else's", async () => {
+    const own = testEnv.authenticatedContext("guest-a").firestore();
+    await assertSucceeds(getDoc(doc(own, "galleryCredits/guest-a")));
+    const other = testEnv.authenticatedContext("guest-b").firestore();
+    await assertFails(getDoc(doc(other, "galleryCredits/guest-a")));
+    const signedOut = testEnv.unauthenticatedContext().firestore();
+    await assertFails(getDoc(doc(signedOut, "galleryCredits/guest-a")));
+  });
+
+  it("refuses listing and every direct write, admin included", async () => {
+    const own = testEnv.authenticatedContext("guest-a").firestore();
+    await assertFails(getDocs(collection(own, "galleryCredits")));
+    await assertFails(setDoc(doc(own, "galleryCredits/guest-a"), { name: "Someone else" }));
+    await assertFails(deleteDoc(doc(own, "galleryCredits/guest-a")));
+    const admin = testEnv.authenticatedContext("boss", { role: "admin" }).firestore();
+    await assertFails(setDoc(doc(admin, "galleryCredits/guest-a"), { name: "x" }));
   });
 });

@@ -75,6 +75,8 @@ A coordinator therefore sees **6 of the 13** panels; the couple see 12; an admin
 
 **`overrideSongDeadline` — admin only, not couple.** The song-request cutoff exists to stop requests arriving after a DJ can act on them; lifting it for an event is an on-the-night operational call, not something that needs to be reachable from a phone with a shaky connection at 11pm — admin already covers whoever is running the laptop at the venue.
 
+**The photo keep date — admin only.** `config/live.galleryKeepUntil` decides when the gallery closes to guests (default 30 March 2027, three months after the wedding). Keeping photos longer is a paid extension, so it is set on the Gallery panel by an admin, not by the couple. `updateWeddingLive` enforces this.
+
 **`manageGallery` — couple, not admin-only.** It replaced the admin-only `manageAlbums` when the per-event albums became one gallery (see [docs/Single_Gallery_Plan.md](docs/Single_Gallery_Plan.md)). Opening the gallery to guests, hiding a photo and choosing slideshow photos are the couple's calls about their own wedding, and hiding has to be reachable from a phone at 11pm.
 
 ### Photo access is not just rank-gated
@@ -205,9 +207,10 @@ If `syncRole` fails for any reason *other* than `failed-precondition`, the provi
 | | `update/delete` | `isCouple()` | |
 | `chats/{roomId}/messages/{id}` | `read` | `group`: `isSignedIn() \|\| isStaff()`. `dm_{uid}`: `isStaff() \|\| (isSignedIn() && roomId == "dm_" + auth.uid)` | One open room for everyone attending, plus one concierge thread per guest. No guest-to-guest DMs |
 | | `write` | `false` | Only `sendChatMessage` / `moderateChatMessage`; a guest may address `group` or their own `dm_` room only, enforced server-side, plus a 3-second per-guest send cooldown (`chatCooldowns/{uid}`) that staff are exempt from |
-| `galleryPhotos/{photoId}` | `read` | the uploader (`ownerUid == auth.uid`); `isCouple()`; staff with a `staffPhotoAccess` grant; any staff for an approved, ready, starred photo (the slideshow); any signed-in user for an approved (`visible`), ready photo while `config/live.galleryOpen == true` | Written only by `processGalleryPhoto` / `moderateGalleryPhoto` |
+| `galleryPhotos/{photoId}` | `read` | the uploader (`ownerUid == auth.uid`); `isCouple()`; staff with a `staffPhotoAccess` grant; any staff for an approved, ready, starred photo (the slideshow); any signed-in user for an approved (`visible`), ready photo while `config/live.galleryOpen == true` and `galleryKeepUntil` has not passed (end of day, IST) | Written only by `processGalleryPhoto`, `moderateGalleryPhoto` and `setGalleryCredit` |
 | `officialShots/{sha1}`, `officialPhotographers/{slug}`, `config/relay` | `read` | `isCouple()` (`manageGallery`). No client writes, admin included — written only by `relay`, `decideOfficialShots`, `updateRelaySettings` and the scheduled auto-approve. See [docs/face-search/Camera_Relay.md](docs/face-search/Camera_Relay.md) |
 | | `write` | `false` | |
+| `galleryCredits/{uid}` | `get` | the guest whose uid it is. No list, no client writes, admin included | The guest's "by …" name; written only by `setGalleryCredit` |
 | `galleryEvents/{id}` | `create` | any signed-in user, for their own uid, a known `kind`, `createdAt == request.time`, fixed keys, `meta` limited to `src` and `size: 'web'`. No client read, update or delete, admin included | Read by `getGalleryAnalytics` only |
 | `galleryFavourites/{uid}_{photoId}` | `get/list/create/delete` | the guest whose uid is in the id; create only on a visible, ready photo. No update | Deleted with the photo by `onGalleryPhotoDeleted` |
 | `staffPhotoAccess/{identity}` | `read`, `write` | `false` | Only `setStaffPhotoAccess` (admin) reads/writes this — same as `config/live`, nobody gets a client path, admin included |
@@ -251,9 +254,11 @@ The per-event albums that came before (`photos/{eventId}/…`, `albumSettings`, 
 | `castVote` | any signed-in user | Rejects a second vote on the same poll (`already-exists`) via the compound doc id, and any vote once `polls/{id}.status` isn't `"open"` |
 | `submitSongRequest` | any signed-in user attending that event | Rejects a request inside the 1-hour cutoff before the event's real (overlay-adjusted) start time, unless `config/live.songRequestsOverride` is set |
 | `processGalleryPhoto` | Storage trigger on `gallery/` | Not callable. Refuses uploads after `photoUploadsCloseAt`, over 25 MB or over 500 per uploader. Reads EXIF capture time and camera, flags duplicates by sha256, writes metadata-free 2048 px and 480 px copies |
+| `setGalleryCredit` | any signed-in user, anonymous included | Saves the caller's own credit name (40 characters at most; blank clears it) and restamps `credit` on the caller's photos |
+| `updateWeddingLive` (`galleryKeepUntil`) | rank ≥ `admin` | The photo keep date, `YYYY-MM-DD`; `null` returns to the default |
 | `moderateGalleryPhoto` | rank ≥ `couple` | `approve` / `hide` / `star` / `unstar` / `delete`. Every upload starts unapproved. `approve` refuses a photo with no event (its camera time places it in none and no `eventId` was named), so guests never see an Uncategorized photo. Hiding rotates the copies' download tokens, so a link already handed out stops working |
 | `getGalleryOriginal` | rank ≥ `couple`, or a coordinator with a live `staffPhotoAccess` grant | Returns a download URL for the full-resolution original |
-| `getGalleryDownload` | any signed-in user, anonymous included | A full-size, metadata-free copy of one approved, ready photo while the gallery is open and `config/live` has `downloadsEnabled` and `originalDownloads` on. Logs the download. See [docs/face-search/Gallery_Extras.md](docs/face-search/Gallery_Extras.md) |
+| `getGalleryDownload` | any signed-in user, anonymous included | A full-size, metadata-free copy of one approved, ready photo while the gallery is open (switched on and inside the keep date) and `config/live` has `downloadsEnabled` and `originalDownloads` on. Logs the download. See [docs/face-search/Gallery_Extras.md](docs/face-search/Gallery_Extras.md) |
 | `getGalleryAnalytics` | rank ≥ `couple` | Counts for the Gallery activity panel, read with the Admin SDK from `galleryEvents`, `faceSearchLog`, `galleryFavourites` and `galleryPhotos` |
 | `relay` | bearer `RELAY_TOKEN` (HTTP, not callable) | The on-site camera relay's API: `/ingest` a preview, `/wanted`, `/original`. No user account involved |
 | `decideOfficialShots` | rank ≥ `couple` | Approve / reject official shots still waiting for review (spec says admin; couple per decision D4) |

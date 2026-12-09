@@ -45,6 +45,10 @@ export interface PhotoRow {
   faceStatus: string | null;
   uploadedAt: number | null;
   thumbUrl: string | null;
+  /** Who shared it: a guest uid, or `official-<slug>` for a photographer. */
+  ownerUid?: string;
+  /** "by …" — galleryCredits.ts. */
+  credit?: string | null;
 }
 
 export interface GalleryActivity {
@@ -75,6 +79,24 @@ export interface GalleryActivity {
     hearts: number;
     thumbUrl: string | null;
     visible: boolean;
+    credit: string | null;
+  }[];
+  /**
+   * The couple's hidden leaderboard: whose shared photos got the most hearts.
+   * Only hearts on photos guests can see count, and never a guest's hearts on
+   * their own photos. Guests are never shown this.
+   */
+  leaderboard: {
+    /** The credit, or null for someone who shared without a name. */
+    name: string | null;
+    official: boolean;
+    hearts: number;
+    /** Distinct guests who hearted at least one of their photos. */
+    fans: number;
+    /** Their photos in the gallery. */
+    photos: number;
+    /** Their most-hearted photo. */
+    topThumbUrl: string | null;
   }[];
   pipeline: {
     total: number;
@@ -95,6 +117,7 @@ export function indiaDay(ms: number): string {
 }
 
 export const TOP_FAVOURITES = 20;
+export const LEADERBOARD_SIZE = 10;
 
 export function summariseGalleryActivity(input: {
   events: ActivityEventRow[];
@@ -153,8 +176,55 @@ export function summariseGalleryActivity(input: {
         hearts: count,
         thumbUrl: photo?.thumbUrl ?? null,
         visible: photo?.visible === true,
+        credit: photo?.credit ?? null,
       };
     });
+
+  const byContributor = new Map<
+    string,
+    { name: string | null; official: boolean; hearts: number; fans: Set<string>; photos: number; top: { hearts: number; thumbUrl: string | null } }
+  >();
+  for (const photo of photos) {
+    if (!photo.visible || !photo.ownerUid) continue;
+    let row = byContributor.get(photo.ownerUid);
+    if (!row) {
+      row = {
+        name: photo.credit ?? null,
+        official: photo.ownerUid.startsWith("official-"),
+        hearts: 0,
+        fans: new Set(),
+        photos: 0,
+        top: { hearts: -1, thumbUrl: null },
+      };
+      byContributor.set(photo.ownerUid, row);
+    }
+    row.photos += 1;
+    if (!row.name && photo.credit) row.name = photo.credit;
+  }
+  const heartsOnPhoto = new Map<string, number>();
+  for (const fav of favourites) {
+    const photo = photoById.get(fav.photoId);
+    if (!photo?.visible || !photo.ownerUid || fav.uid === photo.ownerUid) continue;
+    const row = byContributor.get(photo.ownerUid);
+    if (!row) continue;
+    row.hearts += 1;
+    row.fans.add(fav.uid);
+    const count = (heartsOnPhoto.get(photo.id) ?? 0) + 1;
+    heartsOnPhoto.set(photo.id, count);
+    if (count > row.top.hearts) row.top = { hearts: count, thumbUrl: photo.thumbUrl };
+  }
+  const leaderboard = [...byContributor.values()]
+    .filter((row) => row.hearts > 0)
+    .sort((a, b) => b.hearts - a.hearts || b.fans.size - a.fans.size || a.photos - b.photos)
+    .slice(0, LEADERBOARD_SIZE)
+    .map((row) => ({
+      name: row.name,
+      official: row.official,
+      hearts: row.hearts,
+      fans: row.fans.size,
+      photos: row.photos,
+      topThumbUrl: row.top.thumbUrl,
+    }));
 
   const status: Record<string, number> = {};
   const faceStatus: Record<string, number> = {};
@@ -191,6 +261,7 @@ export function summariseGalleryActivity(input: {
     },
     days: [...days.values()].sort((a, b) => a.day.localeCompare(b.day)),
     topFavourites,
+    leaderboard,
     pipeline: {
       total: photos.length,
       status,
