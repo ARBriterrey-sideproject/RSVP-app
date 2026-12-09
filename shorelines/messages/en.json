@@ -340,7 +340,8 @@
       "title": "Keep it on your home screen",
       "body": "Add this to your home screen so the schedule and your reply are one tap away, even offline.",
       "iosBody": "Tap the Share icon in Safari, then \"Add to Home Screen\".",
-      "cta": "Add to home screen"
+      "cta": "Add to home screen",
+      "dismiss": "Dismiss"
     }
   },
   "shared": {
