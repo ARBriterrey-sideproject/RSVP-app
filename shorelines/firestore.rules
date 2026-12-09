@@ -189,6 +189,14 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Who reported a group message. Kept off the message doc, which every guest
+    // reads, so a reported guest can't see who reported them. Written only by
+    // reportChatMessage (Admin SDK); staff may read, nobody writes.
+    match /chatReports/{messageId} {
+      allow read: if isStaff();
+      allow write: if false;
+    }
+
     // The dashboard reads every room at once (`allChatMessagesQuery`, a
     // collectionGroup query over "messages" — the matching COLLECTION_GROUP
     // index is already in firestore.indexes.json). A collection-group query is

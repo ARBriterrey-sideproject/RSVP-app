@@ -47,7 +47,7 @@ async function seedGuestMessage(text: string): Promise<string> {
       createdAt: FieldValue.serverTimestamp(),
       flagged: false,
       hidden: false,
-      reportedBy: [],
+      reportCount: 0,
     });
   return ref.id;
 }
@@ -140,7 +140,7 @@ test.describe("/chat", () => {
     await expect(otherRow.getByText("Reported")).toBeVisible({ timeout: 15_000 });
 
     const reported = await db().doc(`chats/group/messages/${otherId}`).get();
-    expect((reported.get("reportedBy") as string[]).length).toBe(1);
+    expect(reported.get("reportCount")).toBe(1);
 
     // A coordinator hides it from the dashboard; the guest's open page drops it.
     await db().doc(`chats/group/messages/${otherId}`).update({ hidden: true });

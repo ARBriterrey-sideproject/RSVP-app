@@ -1057,7 +1057,7 @@ describe("sendChatMessage / moderateChatMessage — filter, verify, hide, kill s
     await liveDoc().delete().catch(() => {});
   });
 
-  it("writes a group message with hidden: false and an empty reportedBy", async () => {
+  it("writes a group message with hidden: false and reportCount 0, no reporter uids", async () => {
     const res = await callFunction<{ id: string }>(
       "sendChatMessage",
       { roomId: "group", text: "So happy for you both!" },
@@ -1066,7 +1066,8 @@ describe("sendChatMessage / moderateChatMessage — filter, verify, hide, kill s
     expect(res.status).toBe(200);
     const doc = await groupMessages().doc(res.result!.id).get();
     expect(doc.get("hidden")).toBe(false);
-    expect(doc.get("reportedBy")).toEqual([]);
+    expect(doc.get("reportCount")).toBe(0);
+    expect(doc.get("reportedBy")).toBeUndefined();
   });
 
   it("refuses an anonymous guest in the group room with verify_required", async () => {
@@ -1101,15 +1102,26 @@ describe("sendChatMessage / moderateChatMessage — filter, verify, hide, kill s
     expect(res.error?.message).toBe("profanity");
   });
 
-  it("rejects a profane display name in the group room with profanity", async () => {
+  it("falls back to Guest when the display name trips the filter", async () => {
+    const res = await callFunction<{ id: string }>(
+      "sendChatMessage",
+      { roomId: "group", text: "hello", name: "Sule" },
+      verifiedGuest(freshUid("guest"))
+    );
+    expect(res.status).toBe(200);
+    const doc = await groupMessages().doc(res.result!.id).get();
+    expect(doc.get("name")).toBe("Guest");
+    expect(doc.get("text")).toBe("hello");
+  });
+
+  it("checks length before profanity", async () => {
     const res = await callFunction(
       "sendChatMessage",
-      { roomId: "group", text: "hello", name: "Fuck you" },
+      { roomId: "group", text: "x".repeat(501) },
       verifiedGuest(freshUid("guest"))
     );
     expect(res.status).toBe(400);
-    expect(res.error?.status).toBe("INVALID_ARGUMENT");
-    expect(res.error?.message).toBe("profanity");
+    expect(res.error?.message).not.toBe("profanity");
   });
 
   it("exempts the concierge thread from the filter", async () => {
@@ -1231,7 +1243,10 @@ describe("reportChatMessage — guest reports hide a message at two", () => {
     expect(res.status).toBe(200);
     const doc = await groupMessages().doc(id).get();
     expect(doc.get("hidden")).toBe(false);
-    expect(doc.get("reportedBy")).toEqual([reporter]);
+    expect(doc.get("reportCount")).toBe(1);
+    expect(doc.get("reportedBy")).toBeUndefined();
+    const rep = await adminDb().collection("chatReports").doc(id).get();
+    expect(rep.get("uids")).toEqual([reporter]);
   });
 
   it("hides the message once a second distinct guest reports it", async () => {
@@ -1240,7 +1255,9 @@ describe("reportChatMessage — guest reports hide a message at two", () => {
     await callFunction("reportChatMessage", { roomId: "group", messageId: id }, verified(freshUid("rep")));
     const doc = await groupMessages().doc(id).get();
     expect(doc.get("hidden")).toBe(true);
-    expect(doc.get("reportedBy")).toHaveLength(2);
+    expect(doc.get("reportCount")).toBe(2);
+    const rep = await adminDb().collection("chatReports").doc(id).get();
+    expect(rep.get("uids")).toHaveLength(2);
   });
 
   it("counts the same reporter once", async () => {
@@ -1250,8 +1267,24 @@ describe("reportChatMessage — guest reports hide a message at two", () => {
     const again = await callFunction("reportChatMessage", { roomId: "group", messageId: id }, token);
     expect(again.status).toBe(200);
     const doc = await groupMessages().doc(id).get();
-    expect(doc.get("reportedBy")).toHaveLength(1);
+    expect(doc.get("reportCount")).toBe(1);
     expect(doc.get("hidden")).toBe(false);
+  });
+
+  it("refuses a report on a staff message", async () => {
+    const sent = await callFunction<{ id: string }>(
+      "sendChatMessage",
+      { roomId: "group", text: "Shuttle leaves in 10", name: "Coordinator" },
+      COORDINATOR()
+    );
+    expect(sent.status).toBe(200);
+    const res = await callFunction(
+      "reportChatMessage",
+      { roomId: "group", messageId: sent.result!.id },
+      verified(freshUid("rep"))
+    );
+    expect(res.status).toBe(400);
+    expect(res.error?.status).toBe("INVALID_ARGUMENT");
   });
 
   it("refuses an anonymous caller with verify_required", async () => {

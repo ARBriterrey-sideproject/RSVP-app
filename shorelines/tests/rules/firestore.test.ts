@@ -395,6 +395,17 @@ describe("chats/{roomId}/messages — the group room and the concierge threads",
     );
   });
 
+  it("keeps reporter uids staff-only: chatReports denies guests and all writes", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "chatReports", "m1"), { uids: ["guest-2"] });
+    });
+    const guestDb = testEnv.authenticatedContext("guest-1").firestore();
+    await assertFails(getDoc(doc(guestDb, "chatReports", "m1")));
+    const staffDb = testEnv.authenticatedContext("staff-1", { role: "coordinator" }).firestore();
+    await assertSucceeds(getDoc(doc(staffDb, "chatReports", "m1")));
+    await assertFails(setDoc(doc(staffDb, "chatReports", "m1"), { uids: [] }));
+  });
+
   it("never accepts a client write — sendChatMessage is the only path", async () => {
     const adminDb = testEnv
       .authenticatedContext("admin-1", { role: "admin" })

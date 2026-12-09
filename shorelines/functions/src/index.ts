@@ -1666,20 +1666,20 @@ export const sendChatMessage = onCall(
       throw new HttpsError("permission-denied", "verify_required");
     }
 
-    // The display name is shown beside every message, so it is filtered too.
-    if (
-      isGroupRoom &&
-      !isStaffCaller &&
-      ((typeof text === "string" && isProfane(text)) ||
-        (typeof name === "string" && isProfane(name)))
-    ) {
+    // Length first: the profanity regexes must never run over unbounded text.
+    const cleanText = cleanString(text, MAX_CHAT_LEN, "text");
+    if (isGroupRoom && !isStaffCaller && isProfane(cleanText)) {
       throw new HttpsError("invalid-argument", "profanity");
     }
-
-    const cleanText = cleanString(text, MAX_CHAT_LEN, "text");
-    const displayName = isStaffCaller
+    // The display name is shown beside every message, but it came from the
+    // guest's own RSVP, long before chat existed — a surname that trips the
+    // filter must not lock them out. Fall back to "Guest" instead of refusing.
+    let displayName = isStaffCaller
       ? cleanString(name, MAX_NAME_LEN, "name")
       : optionalString(name, MAX_NAME_LEN, "name") ?? "Guest";
+    if (isGroupRoom && !isStaffCaller && isProfane(displayName)) {
+      displayName = "Guest";
+    }
 
     if (!isStaffCaller) {
       const cooldownRef = db.collection("chatCooldowns").doc(uid);
@@ -1711,7 +1711,7 @@ export const sendChatMessage = onCall(
         // and the rules refuse them any message without it — so every message
         // is born with the field, never left to default.
         hidden: false,
-        reportedBy: [],
+        reportCount: 0,
       });
 
     return { ok: true, id: ref.id };
@@ -1813,12 +1813,22 @@ export const reportChatMessage = onCall(
         throw new HttpsError("not-found", "That message doesn't exist.");
       }
       assert(snap.get("ownerUid") !== uid, "You can't report your own message.");
+      // Only guests' messages can be reported: two numbers must not be able to
+      // hide a coordinator's or the couple's message.
+      assert(
+        snap.get("authorRole") === "guest",
+        "Only guest messages can be reported."
+      );
 
-      const reportedBy = (snap.get("reportedBy") as string[] | undefined) ?? [];
-      if (reportedBy.includes(uid)) return;
-      const count = reportedBy.length + 1;
+      // Reporter uids live in a staff-only doc, never on the message guests read.
+      const reportRef = db.collection("chatReports").doc(messageId);
+      const reportSnap = await tx.get(reportRef);
+      const uids = (reportSnap.get("uids") as string[] | undefined) ?? [];
+      if (uids.includes(uid)) return;
+      const count = uids.length + 1;
+      tx.set(reportRef, { roomId, uids: FieldValue.arrayUnion(uid) }, { merge: true });
       tx.update(ref, {
-        reportedBy: FieldValue.arrayUnion(uid),
+        reportCount: count,
         ...(count >= 2 ? { hidden: true } : {}),
       });
     });

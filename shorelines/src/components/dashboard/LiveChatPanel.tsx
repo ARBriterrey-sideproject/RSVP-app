@@ -262,7 +262,7 @@ function MessageRow({
   onModerate: (action: ChatModerationAction) => void;
 }) {
   const hidden = isGroup && message.hidden === true;
-  const reports = isGroup ? (message.reportedBy?.length ?? 0) : 0;
+  const reports = isGroup ? (message.reportCount ?? 0) : 0;
   return (
     <div
       data-testid="staff-chat-message"
@@ -316,14 +316,16 @@ function MessageRow({
               {hidden ? "Unhide" : "Hide"}
             </button>
           ) : null}
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => onModerate(message.flagged ? "unflag" : "flag")}
-            className="font-sans text-[11.5px] text-driftwood-soft underline underline-offset-4 disabled:opacity-40"
-          >
-            {message.flagged ? "Unflag" : "Flag"}
-          </button>
+          {!isGroup ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onModerate(message.flagged ? "unflag" : "flag")}
+              className="font-sans text-[11.5px] text-driftwood-soft underline underline-offset-4 disabled:opacity-40"
+            >
+              {message.flagged ? "Unflag" : "Flag"}
+            </button>
+          ) : null}
           <button
             type="button"
             disabled={busy}

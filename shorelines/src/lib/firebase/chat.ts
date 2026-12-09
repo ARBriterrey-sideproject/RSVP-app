@@ -25,8 +25,8 @@ export interface ChatMessage {
    * see it. Older docs may lack the field; the rules then refuse it to guests.
    */
   hidden?: boolean;
-  /** Uids of guests who reported this message. Staff-only concern. */
-  reportedBy?: string[];
+  /** How many distinct guests reported it. Reporter uids live in a staff-only doc. */
+  reportCount?: number;
 }
 
 /**
