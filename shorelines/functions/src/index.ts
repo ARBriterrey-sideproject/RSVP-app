@@ -5,6 +5,7 @@ import { FieldValue, Timestamp, getFirestore } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions/v2";
+import { isProfane } from "./profanity";
 
 initializeApp();
 const db = getFirestore();
@@ -1587,6 +1588,21 @@ const MAX_ARTIST_LEN = 120;
 const SONG_REQUEST_CUTOFF_MS = 60 * 60 * 1000;
 const ALBUM_VISIBILITIES = ["shared", "private"] as const;
 
+/**
+ * Whether the caller proved a phone number — what the RSVP gate requires and
+ * what posting to the group room now requires too. An anonymous session never
+ * carries `phone_number`; a recovery-link sign-in (a custom token minted for
+ * the guest's phone-derived uid) does, since the claim comes off the user
+ * record, not the sign-in method.
+ */
+function isPhoneVerified(token: { [key: string]: unknown } | undefined): boolean {
+  if (!token) return false;
+  const provider = (token.firebase as { sign_in_provider?: unknown } | undefined)
+    ?.sign_in_provider;
+  if (provider === "anonymous") return false;
+  return typeof token.phone_number === "string" && token.phone_number.length > 0;
+}
+
 function isValidRoomId(roomId: string): boolean {
   return roomId === "group" || /^dm_[A-Za-z0-9]+$/.test(roomId);
 }
@@ -1630,6 +1646,30 @@ export const sendChatMessage = onCall(
       );
     }
 
+    const isGroupRoom = roomId === "group";
+
+    // The kill switch. Only the group room closes — a concierge thread is how
+    // a guest reaches staff, and that matters most when something has gone
+    // wrong. Absent means open: only an explicit `false` closes the room.
+    if (isGroupRoom && !isStaffCaller) {
+      const live = await db.collection("config").doc("live").get();
+      if (live.get("chatOpen") === false) {
+        throw new HttpsError("failed-precondition", "chat_closed");
+      }
+    }
+
+    // The group room is read by every guest, so posting there needs the same
+    // verified number the RSVP gate insists on — an anonymous session from
+    // /polls or /photos costs nothing to mint. The concierge thread stays open
+    // to it: only staff read that.
+    if (isGroupRoom && !isStaffCaller && !isPhoneVerified(request.auth?.token)) {
+      throw new HttpsError("permission-denied", "verify_required");
+    }
+
+    if (isGroupRoom && !isStaffCaller && typeof text === "string" && isProfane(text)) {
+      throw new HttpsError("invalid-argument", "profanity");
+    }
+
     const cleanText = cleanString(text, MAX_CHAT_LEN, "text");
     const displayName = isStaffCaller
       ? cleanString(name, MAX_NAME_LEN, "name")
@@ -1661,6 +1701,11 @@ export const sendChatMessage = onCall(
         text: cleanText,
         createdAt: FieldValue.serverTimestamp(),
         flagged: false,
+        // Guests read the group room through `where("hidden", "==", false)`,
+        // and the rules refuse them any message without it — so every message
+        // is born with the field, never left to default.
+        hidden: false,
+        reportedBy: [],
       });
 
     return { ok: true, id: ref.id };
@@ -1693,8 +1738,12 @@ export const moderateChatMessage = onCall(
       "messageId is required"
     );
     assert(
-      action === "flag" || action === "unflag" || action === "delete",
-      'action must be "flag", "unflag" or "delete"'
+      action === "flag" ||
+        action === "unflag" ||
+        action === "hide" ||
+        action === "unhide" ||
+        action === "delete",
+      'action must be "flag", "unflag", "hide", "unhide" or "delete"'
     );
 
     const ref = db
@@ -1707,6 +1756,10 @@ export const moderateChatMessage = onCall(
 
     if (action === "delete") {
       await ref.delete();
+    } else if (action === "hide" || action === "unhide") {
+      // Hidden, not deleted: the message stays for staff (the rules let them
+      // read it) and can be put back, while guests stop seeing it at once.
+      await ref.update({ hidden: action === "hide" });
     } else {
       await ref.update({ flagged: action === "flag" });
     }

@@ -1035,3 +1035,161 @@ describe("updateWeddingLive stream/chatOpen", () => {
     expect(body.chatOpen).toBe(false);
   });
 });
+
+describe("sendChatMessage / moderateChatMessage — filter, verify, hide, kill switch", () => {
+  const liveDoc = () => adminDb().collection("config").doc("live");
+  const groupMessages = () =>
+    adminDb().collection("chats").doc("group").collection("messages");
+
+  // A guest who went through the phone gate. The forged token carries the
+  // same `phone_number` claim a real phone-auth ID token does.
+  const verifiedGuest = (uid: string) =>
+    forgedToken(uid, { phone_number: "+919800000001" });
+  // A guest holding only the anonymous session /polls or /photos hands out.
+  const anonymousGuest = (uid: string) =>
+    forgedToken(uid, { firebase: { sign_in_provider: "anonymous", identities: {} } });
+
+  // isValidRoomId only accepts dm_[A-Za-z0-9]+ — real Firebase uids are
+  // alphanumeric, freshUid's are not.
+  const dmUid = () => freshUid("guest").replace(/[^A-Za-z0-9]/g, "");
+
+  afterEach(async () => {
+    await liveDoc().delete().catch(() => {});
+  });
+
+  it("writes a group message with hidden: false and an empty reportedBy", async () => {
+    const res = await callFunction<{ id: string }>(
+      "sendChatMessage",
+      { roomId: "group", text: "So happy for you both!" },
+      verifiedGuest(freshUid("guest"))
+    );
+    expect(res.status).toBe(200);
+    const doc = await groupMessages().doc(res.result!.id).get();
+    expect(doc.get("hidden")).toBe(false);
+    expect(doc.get("reportedBy")).toEqual([]);
+  });
+
+  it("refuses an anonymous guest in the group room with verify_required", async () => {
+    const res = await callFunction(
+      "sendChatMessage",
+      { roomId: "group", text: "hello" },
+      anonymousGuest(freshUid("guest"))
+    );
+    expect(res.status).toBe(403);
+    expect(res.error?.status).toBe("PERMISSION_DENIED");
+    expect(res.error?.message).toBe("verify_required");
+  });
+
+  it("lets an anonymous guest still use their own concierge thread", async () => {
+    const uid = dmUid();
+    const res = await callFunction(
+      "sendChatMessage",
+      { roomId: `dm_${uid}`, text: "where do I park?" },
+      anonymousGuest(uid)
+    );
+    expect(res.status).toBe(200);
+  });
+
+  it("rejects a profane group message with profanity", async () => {
+    const res = await callFunction(
+      "sendChatMessage",
+      { roomId: "group", text: "what the f u c k" },
+      verifiedGuest(freshUid("guest"))
+    );
+    expect(res.status).toBe(400);
+    expect(res.error?.status).toBe("INVALID_ARGUMENT");
+    expect(res.error?.message).toBe("profanity");
+  });
+
+  it("exempts the concierge thread from the filter", async () => {
+    const uid = dmUid();
+    const res = await callFunction(
+      "sendChatMessage",
+      { roomId: `dm_${uid}`, text: "my shit flight got cancelled" },
+      verifiedGuest(uid)
+    );
+    expect(res.status).toBe(200);
+  });
+
+  it("exempts staff from the filter and the verify check", async () => {
+    const res = await callFunction(
+      "sendChatMessage",
+      { roomId: "group", text: "Holy shit, what a sangeet", name: "Amruta" },
+      forgedToken(freshUid("staff"), { role: "couple" })
+    );
+    expect(res.status).toBe(200);
+  });
+
+  it("refuses a group message with chat_closed when chatOpen is false", async () => {
+    await liveDoc().set({ chatOpen: false });
+    const res = await callFunction(
+      "sendChatMessage",
+      { roomId: "group", text: "hello" },
+      verifiedGuest(freshUid("guest"))
+    );
+    expect(res.status).toBe(400);
+    expect(res.error?.status).toBe("FAILED_PRECONDITION");
+    expect(res.error?.message).toBe("chat_closed");
+  });
+
+  it("keeps the concierge thread open when chatOpen is false", async () => {
+    await liveDoc().set({ chatOpen: false });
+    const uid = dmUid();
+    const res = await callFunction(
+      "sendChatMessage",
+      { roomId: `dm_${uid}`, text: "is the shuttle running?" },
+      verifiedGuest(uid)
+    );
+    expect(res.status).toBe(200);
+  });
+
+  it("treats an absent chatOpen as open", async () => {
+    await liveDoc().set({ hiddenEventIds: [] });
+    const res = await callFunction(
+      "sendChatMessage",
+      { roomId: "group", text: "hello" },
+      verifiedGuest(freshUid("guest"))
+    );
+    expect(res.status).toBe(200);
+  });
+
+  it("lets a coordinator hide and then unhide a message", async () => {
+    const sent = await callFunction<{ id: string }>(
+      "sendChatMessage",
+      { roomId: "group", text: "hide me" },
+      verifiedGuest(freshUid("guest"))
+    );
+    const id = sent.result!.id;
+    const coordinator = forgedToken(freshUid("staff"), { role: "coordinator" });
+
+    const hide = await callFunction(
+      "moderateChatMessage",
+      { roomId: "group", messageId: id, action: "hide" },
+      coordinator
+    );
+    expect(hide.status).toBe(200);
+    expect((await groupMessages().doc(id).get()).get("hidden")).toBe(true);
+
+    const unhide = await callFunction(
+      "moderateChatMessage",
+      { roomId: "group", messageId: id, action: "unhide" },
+      coordinator
+    );
+    expect(unhide.status).toBe(200);
+    expect((await groupMessages().doc(id).get()).get("hidden")).toBe(false);
+  });
+
+  it("refuses hide from a guest", async () => {
+    const sent = await callFunction<{ id: string }>(
+      "sendChatMessage",
+      { roomId: "group", text: "leave me be" },
+      verifiedGuest(freshUid("guest"))
+    );
+    const res = await callFunction(
+      "moderateChatMessage",
+      { roomId: "group", messageId: sent.result!.id, action: "hide" },
+      verifiedGuest(freshUid("guest"))
+    );
+    expect(res.status).toBe(403);
+  });
+});
