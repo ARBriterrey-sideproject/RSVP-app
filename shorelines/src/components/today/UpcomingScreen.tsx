@@ -22,7 +22,6 @@ import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
 import {
   ACCENT_FILL,
-  ACCENT_TINT,
   dayKey,
   eventsForTier,
   formatEventWhen,
@@ -33,7 +32,13 @@ import {
   type WeddingConfig,
   type WeddingEvent,
 } from "@/content/wedding";
-import { eventCopy, override, type Lookup } from "@/i18n/weddingCopy";
+import {
+  colourName,
+  eventCopy,
+  override,
+  type Lookup,
+} from "@/i18n/weddingCopy";
+import { DressColours } from "@/components/DressColours";
 import { BOTTOM_TAB_BAR_HEIGHT } from "@/components/nav/BottomTabBar";
 import { AppShell } from "@/components/layout/AppShell";
 import { Palm } from "@/components/motifs";
@@ -49,6 +54,7 @@ function EventRow({
   locale: string;
   t: Lookup;
 }) {
+  const tl = useTranslations("landing");
   const copy = eventCopy(t, event);
   return (
     <div
@@ -70,11 +76,15 @@ function EventRow({
         <p className="mt-0.5 font-sans text-[12.5px] text-driftwood-soft">
           {copy.venueShort}
         </p>
-        <span
-          className={`mt-2.5 inline-block rounded-pill px-2.5 py-1 font-sans text-[10.5px] font-medium text-driftwood ${ACCENT_TINT[event.accent]}`}
-        >
-          {copy.dressCode}
-        </span>
+        <DressColours
+          className="mt-3"
+          palette={event.dressPalette}
+          accent={event.accent}
+          dressCode={copy.dressCode}
+          colourLabel={(name) => colourName(t, name)}
+          seeLabel={tl("seeColours")}
+          hideLabel={tl("hideColours")}
+        />
       </div>
     </div>
   );
