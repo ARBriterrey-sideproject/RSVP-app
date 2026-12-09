@@ -496,15 +496,20 @@ export function TodayScreen({
     return () => controller.abort();
   }, [config.destination.coordinates, timeZone, locale]);
 
+  // DJ requests belong to the Sangeet alone (mirrors submitSongRequest).
+  const songEvent = todayEvents.find(
+    (event) =>
+      event.id === "sangeet" && Date.parse(event.startsAt) > now.getTime()
+  );
   const songRequestsOpen = useMemo(() => {
-    if (!nextEvent) return false;
+    if (!songEvent) return false;
     if (songRequestsOverride) return true;
-    return now.getTime() < Date.parse(nextEvent.startsAt) - SONG_REQUEST_CUTOFF_MS;
-  }, [nextEvent, now, songRequestsOverride]);
+    return now.getTime() < Date.parse(songEvent.startsAt) - SONG_REQUEST_CUTOFF_MS;
+  }, [songEvent, now, songRequestsOverride]);
   const songRequestsOverrideActive = Boolean(
     songRequestsOverride &&
-      nextEvent &&
-      now.getTime() >= Date.parse(nextEvent.startsAt) - SONG_REQUEST_CUTOFF_MS
+      songEvent &&
+      now.getTime() >= Date.parse(songEvent.startsAt) - SONG_REQUEST_CUTOFF_MS
   );
 
   const [openPolls, setOpenPolls] = useState<Poll[]>([]);
@@ -703,11 +708,11 @@ export function TodayScreen({
           </section>
         )}
 
-        {nextEvent && songRequestsOpen && (
+        {songEvent && songRequestsOpen && (
           <section className="px-6 pt-3.5">
             <SongRequestBanner
-              event={nextEvent}
-              eventLabel={eventCopy(tWedding, nextEvent).name}
+              event={songEvent}
+              eventLabel={eventCopy(tWedding, songEvent).name}
               overrideActive={songRequestsOverrideActive}
               t={t}
             />

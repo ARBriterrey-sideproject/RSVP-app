@@ -120,8 +120,8 @@ export function SongRequestsPanel({
             </p>
             <p className="mt-0.5 font-sans text-[11.5px] leading-snug text-driftwood-faint">
               {override
-                ? "Guests can request songs right up to any event."
-                : "Requests close an hour before each event starts."}
+                ? "Guests can request Sangeet songs right up to the event."
+                : "Sangeet requests close an hour before it starts."}
             </p>
           </div>
           <button

@@ -1585,6 +1585,8 @@ const CHAT_COOLDOWN_MS = 3_000;
 const MAX_CHAT_LEN = 500;
 const MAX_SONG_LEN = 120;
 const MAX_ARTIST_LEN = 120;
+/** DJ requests are a Sangeet thing only — no other ceremony has a DJ. */
+const SONG_REQUEST_EVENT_ID = "sangeet";
 const SONG_REQUEST_CUTOFF_MS = 60 * 60 * 1000;
 const ALBUM_VISIBILITIES = ["shared", "private"] as const;
 
@@ -1915,6 +1917,11 @@ export const submitSongRequest = onCall(
       typeof eventId === "string" &&
         Object.prototype.hasOwnProperty.call(EVENT_START_TIMES, eventId),
       "eventId is not a recognised event"
+    );
+
+    assert(
+      eventId === SONG_REQUEST_EVENT_ID,
+      "Song requests are only open for the Sangeet."
     );
 
     const rsvpSnap = await db.collection("rsvps").doc(uid).get();

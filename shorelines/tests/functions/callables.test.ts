@@ -1335,3 +1335,42 @@ describe("reportChatMessage — guest reports hide a message at two", () => {
     expect(res.error?.status).toBe("NOT_FOUND");
   });
 });
+
+describe("submitSongRequest — Sangeet only", () => {
+  const seed = async (uid: string) => {
+    await adminDb()
+      .collection("rsvps")
+      .doc(uid)
+      .set({ ownerUid: uid, perEventAttendance: { sangeet: true, wedding: true } });
+    await adminDb().collection("config").doc("live").set({ songRequestsOverride: true }, { merge: true });
+  };
+  const clean = async (uid: string) => {
+    await cleanupUid(uid);
+    await adminDb().collection("config").doc("live").update({ songRequestsOverride: null }).catch(() => {});
+  };
+
+  it("refuses a request for any other event, even one the guest attends", async () => {
+    const uid = freshUid("song");
+    await seed(uid);
+    const res = await callFunction(
+      "submitSongRequest",
+      { eventId: "wedding", title: "Kala Chashma" },
+      forgedToken(uid)
+    );
+    await clean(uid);
+    expect(res.status).toBe(400);
+    expect(res.error?.status).toBe("INVALID_ARGUMENT");
+  });
+
+  it("accepts a request for the Sangeet", async () => {
+    const uid = freshUid("song");
+    await seed(uid);
+    const res = await callFunction(
+      "submitSongRequest",
+      { eventId: "sangeet", title: "Kala Chashma" },
+      forgedToken(uid)
+    );
+    await clean(uid);
+    expect(res.status).toBe(200);
+  });
+});
