@@ -94,3 +94,19 @@ export async function moderateChatMessage(
   const result = await call({ roomId, messageId, action });
   return result.data;
 }
+
+/**
+ * Report a group-room message. Needs a verified phone; two distinct reports
+ * hide the message. Reporting twice, or your own message, is the server's call.
+ */
+export async function reportChatMessage(
+  roomId: string,
+  messageId: string
+): Promise<void> {
+  const { functions } = getFirebase();
+  const call = httpsCallable<{ roomId: string; messageId: string }, { ok: boolean }>(
+    functions,
+    "reportChatMessage"
+  );
+  await call({ roomId, messageId });
+}

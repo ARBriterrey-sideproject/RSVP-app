@@ -1204,3 +1204,101 @@ describe("sendChatMessage / moderateChatMessage — filter, verify, hide, kill s
     expect(res.status).toBe(403);
   });
 });
+
+describe("reportChatMessage — guest reports hide a message at two", () => {
+  const groupMessages = () =>
+    adminDb().collection("chats").doc("group").collection("messages");
+  const verified = (uid: string, phone = "+919800000001") =>
+    forgedToken(uid, { phone_number: phone });
+
+  const post = async () => {
+    const sent = await callFunction<{ id: string }>(
+      "sendChatMessage",
+      { roomId: "group", text: "report me" },
+      verified(freshUid("author"))
+    );
+    return sent.result!.id;
+  };
+
+  it("leaves a once-reported message visible", async () => {
+    const id = await post();
+    const reporter = freshUid("rep");
+    const res = await callFunction(
+      "reportChatMessage",
+      { roomId: "group", messageId: id },
+      verified(reporter)
+    );
+    expect(res.status).toBe(200);
+    const doc = await groupMessages().doc(id).get();
+    expect(doc.get("hidden")).toBe(false);
+    expect(doc.get("reportedBy")).toEqual([reporter]);
+  });
+
+  it("hides the message once a second distinct guest reports it", async () => {
+    const id = await post();
+    await callFunction("reportChatMessage", { roomId: "group", messageId: id }, verified(freshUid("rep")));
+    await callFunction("reportChatMessage", { roomId: "group", messageId: id }, verified(freshUid("rep")));
+    const doc = await groupMessages().doc(id).get();
+    expect(doc.get("hidden")).toBe(true);
+    expect(doc.get("reportedBy")).toHaveLength(2);
+  });
+
+  it("counts the same reporter once", async () => {
+    const id = await post();
+    const token = verified(freshUid("rep"));
+    await callFunction("reportChatMessage", { roomId: "group", messageId: id }, token);
+    const again = await callFunction("reportChatMessage", { roomId: "group", messageId: id }, token);
+    expect(again.status).toBe(200);
+    const doc = await groupMessages().doc(id).get();
+    expect(doc.get("reportedBy")).toHaveLength(1);
+    expect(doc.get("hidden")).toBe(false);
+  });
+
+  it("refuses an anonymous caller with verify_required", async () => {
+    const id = await post();
+    const res = await callFunction(
+      "reportChatMessage",
+      { roomId: "group", messageId: id },
+      forgedToken(freshUid("anon"), { firebase: { sign_in_provider: "anonymous", identities: {} } })
+    );
+    expect(res.status).toBe(403);
+    expect(res.error?.status).toBe("PERMISSION_DENIED");
+    expect(res.error?.message).toBe("verify_required");
+  });
+
+  it("refuses reporting your own message", async () => {
+    const author = freshUid("author");
+    const sent = await callFunction<{ id: string }>(
+      "sendChatMessage",
+      { roomId: "group", text: "mine" },
+      verified(author)
+    );
+    const res = await callFunction(
+      "reportChatMessage",
+      { roomId: "group", messageId: sent.result!.id },
+      verified(author)
+    );
+    expect(res.status).toBe(400);
+    expect(res.error?.status).toBe("INVALID_ARGUMENT");
+  });
+
+  it("refuses a DM room", async () => {
+    const res = await callFunction(
+      "reportChatMessage",
+      { roomId: "dm_abc123", messageId: "x" },
+      verified(freshUid("rep"))
+    );
+    expect(res.status).toBe(400);
+    expect(res.error?.status).toBe("INVALID_ARGUMENT");
+  });
+
+  it("returns NOT_FOUND for an unknown message", async () => {
+    const res = await callFunction(
+      "reportChatMessage",
+      { roomId: "group", messageId: "does-not-exist" },
+      verified(freshUid("rep"))
+    );
+    expect(res.status).toBe(404);
+    expect(res.error?.status).toBe("NOT_FOUND");
+  });
+});

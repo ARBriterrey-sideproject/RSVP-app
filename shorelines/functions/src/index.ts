@@ -1775,6 +1775,59 @@ export const moderateChatMessage = onCall(
 );
 
 /**
+ * A verified guest reports a group-room message. Two distinct reporters hide
+ * it (staff can unhide). Reporting is idempotent per uid, and neither your own
+ * message nor a concierge thread can be reported.
+ */
+export const reportChatMessage = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const uid = request.auth?.uid;
+    if (!uid) {
+      throw new HttpsError("unauthenticated", "Sign in before reporting.");
+    }
+    if (!isPhoneVerified(request.auth?.token)) {
+      throw new HttpsError("permission-denied", "verify_required");
+    }
+
+    const { roomId, messageId } = (request.data ?? {}) as {
+      roomId?: unknown;
+      messageId?: unknown;
+    };
+    assert(typeof roomId === "string" && roomId.length > 0, "roomId is required");
+    assert(
+      typeof messageId === "string" && messageId.length > 0,
+      "messageId is required"
+    );
+    assert(roomId === "group", "Only group messages can be reported.");
+
+    const ref = db
+      .collection("chats")
+      .doc(roomId)
+      .collection("messages")
+      .doc(messageId);
+
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) {
+        throw new HttpsError("not-found", "That message doesn't exist.");
+      }
+      assert(snap.get("ownerUid") !== uid, "You can't report your own message.");
+
+      const reportedBy = (snap.get("reportedBy") as string[] | undefined) ?? [];
+      if (reportedBy.includes(uid)) return;
+      const count = reportedBy.length + 1;
+      tx.update(ref, {
+        reportedBy: FieldValue.arrayUnion(uid),
+        ...(count >= 2 ? { hidden: true } : {}),
+      });
+    });
+
+    return { ok: true };
+  }
+);
+
+/**
  * One vote per guest per poll, enforced without a transaction: the vote doc's
  * id is deterministically `${pollId}_${ownerUid}`, and `.create()` throws
  * `already-exists` if it's already there — the same trick a transaction would
