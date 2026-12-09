@@ -13,6 +13,8 @@ describe("isProfane", () => {
     ["spaced letters", "f u c k"],
     ["leetspeak", "sh1t"],
     ["upper case", "FUCK"],
+    ["stretched letters", "fuuuck"],
+    ["stretched romanised Hindi", "chuuutiya"],
     ["punctuation around a word", "you're a bastard!"],
     ["romanised Hindi", "chutiya hai tu"],
     ["romanised Odia", "tu magiha"],
@@ -33,6 +35,10 @@ describe("isProfane", () => {
     "See you at the Sangeet — so happy for you both!",
     "a b c",
     "Scunthorpe",
+    "what a lovely tune",
+    "my sole wish",
+    "Tulu speakers",
+    "flights via Niger",
     "",
   ])("allows %j", (text) => {
     expect(isProfane(text)).toBe(false);

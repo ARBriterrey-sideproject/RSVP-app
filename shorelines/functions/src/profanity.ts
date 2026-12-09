@@ -21,7 +21,9 @@
  *    run of lone letters is not something innocent text produces at length.
  *  - Latin text is lowercased and common leetspeak is undone first
  *    (0→o 1→i 3→e 4→a 5→s 7→t @→a $→s), and a token also matches with
- *    repeated letters squeezed ("fuuuck").
+ *    repeated letters squeezed ("fuuuck") — the guest's token only, compared
+ *    against the list as written, so a listed double letter ("tunne") never
+ *    collapses onto an innocent word ("tune").
  *  - English entries are stems that also match with a common suffix
  *    ("fucking", "shitty", "bitches"); romanised Indic entries match exactly,
  *    since their spellings vary too much for a suffix rule to help.
@@ -100,13 +102,9 @@ function normalise(text: string): string {
 const englishPattern = new RegExp(
   `^(?:${ENGLISH_STEMS.join("|")})(?:${ENGLISH_SUFFIXES.filter(Boolean).join("|")})?$`
 );
-const englishSqueezedPattern = new RegExp(
-  `^(?:${ENGLISH_STEMS.map(squeeze).join("|")})(?:${ENGLISH_SUFFIXES.filter(Boolean).map(squeeze).join("|")})?$`
-);
 const exactWords = new Set(
   [...ROMANISED_INDIC, ...NATIVE_INDIC].map((word) => normalise(word).toLowerCase())
 );
-const exactSqueezed = new Set(ROMANISED_INDIC.map(squeeze));
 /** What the collapsed single-letter run is searched for: long enough not to occur by accident. */
 const spacedTargets = [...ENGLISH_STEMS, ...ROMANISED_INDIC].filter(
   (word) => word.length >= 4
@@ -115,8 +113,10 @@ const spacedTargets = [...ENGLISH_STEMS, ...ROMANISED_INDIC].filter(
 function tokenIsProfane(token: string): boolean {
   if (!token) return false;
   if (exactWords.has(token) || englishPattern.test(token)) return true;
+  // Squeeze only the guest's token, never the list: squeezing "tunne" or
+  // "nigger" would collapse them onto "tune" and "niger".
   const squeezed = squeeze(token);
-  return exactSqueezed.has(squeezed) || englishSqueezedPattern.test(squeezed);
+  return exactWords.has(squeezed) || englishPattern.test(squeezed);
 }
 
 export function isProfane(text: string): boolean {

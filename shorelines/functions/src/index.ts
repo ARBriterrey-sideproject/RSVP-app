@@ -1666,7 +1666,13 @@ export const sendChatMessage = onCall(
       throw new HttpsError("permission-denied", "verify_required");
     }
 
-    if (isGroupRoom && !isStaffCaller && typeof text === "string" && isProfane(text)) {
+    // The display name is shown beside every message, so it is filtered too.
+    if (
+      isGroupRoom &&
+      !isStaffCaller &&
+      ((typeof text === "string" && isProfane(text)) ||
+        (typeof name === "string" && isProfane(name)))
+    ) {
       throw new HttpsError("invalid-argument", "profanity");
     }
 

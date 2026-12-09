@@ -1101,6 +1101,17 @@ describe("sendChatMessage / moderateChatMessage — filter, verify, hide, kill s
     expect(res.error?.message).toBe("profanity");
   });
 
+  it("rejects a profane display name in the group room with profanity", async () => {
+    const res = await callFunction(
+      "sendChatMessage",
+      { roomId: "group", text: "hello", name: "Fuck you" },
+      verifiedGuest(freshUid("guest"))
+    );
+    expect(res.status).toBe(400);
+    expect(res.error?.status).toBe("INVALID_ARGUMENT");
+    expect(res.error?.message).toBe("profanity");
+  });
+
   it("exempts the concierge thread from the filter", async () => {
     const uid = dmUid();
     const res = await callFunction(
