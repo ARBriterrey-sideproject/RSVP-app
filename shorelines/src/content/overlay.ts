@@ -190,3 +190,13 @@ function validInstant(value: string | undefined): string | undefined {
     return undefined;
   return Number.isNaN(Date.parse(value)) ? undefined : value;
 }
+
+/**
+ * The ceremony's live-stream id, or `null` while none is set. Runtime-only,
+ * like the contacts above: there is no literal to fall back to.
+ */
+export function liveStreamId(
+  overlay: WeddingOverlay | null | undefined
+): string | null {
+  return overlay?.stream?.videoId ?? null;
+}

@@ -5,8 +5,10 @@ import { COUPLE } from "@/content/wedding";
 import type { WeddingConfig, WeddingOverlay } from "@/content/schema";
 import { hiddenEventIds } from "@/content/overlay";
 import { ROLE_COPY, type Capability } from "@/lib/auth/roles";
+import { HelpPanel } from "./HelpPanel";
 import { EmergencyContactsPanel } from "./EmergencyContactsPanel";
 import { InviteLinksPanel } from "./InviteLinksPanel";
+import { LivestreamPanel } from "./LivestreamPanel";
 import { LiveChatPanel } from "./LiveChatPanel";
 import { MemoriesPanel } from "./MemoriesPanel";
 import { PhotoAlbumsPanel } from "./PhotoAlbumsPanel";
@@ -44,6 +46,7 @@ const GROUP_ORDER = [
   "Event details",
   "Live & engagement",
   "Access",
+  "Help",
 ] as const;
 type PanelGroup = (typeof GROUP_ORDER)[number];
 
@@ -105,6 +108,18 @@ const PANELS = [
     render: () => <MemoriesPanel />,
   },
   {
+    capability: "manageStream",
+    title: "Livestream",
+    description: "The ceremony's YouTube link for remote guests, and the chat switch.",
+    group: "Live & engagement",
+    render: ({ overlay }) => (
+      <LivestreamPanel
+        videoId={overlay?.stream?.videoId ?? null}
+        chatOpen={overlay?.chatOpen}
+      />
+    ),
+  },
+  {
     capability: "moderateChat",
     title: "Live chat",
     description: "The group room, plus every guest's private thread with you.",
@@ -141,6 +156,13 @@ const PANELS = [
     group: "Access",
     render: () => <StaffAccessPanel />,
   },
+  {
+    capability: "viewHelp",
+    title: "Stream-day guide",
+    description: "A checklist for the ceremony livestream: setup, testing, on the day.",
+    group: "Help",
+    render: () => <HelpPanel />,
+  },
 ] satisfies {
   capability: Capability;
   title: string;
@@ -171,11 +193,13 @@ const PANEL_ICON_PATHS: Record<(typeof PANELS)[number]["capability"], string> = 
     "M4 5h16v14H4V5Zm0 0 8 7 8-7",
   moderateChat:
     "M4 4h16v11H8l-4 4V4Z",
+  manageStream: "M4 6h16v12H4V6Zm6 3 5 3-5 3V9Z",
   managePolls: "M5 20V10m6 10V4m6 16v-7",
   viewSongRequests:
     "M9 18V6l11-2v12M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm11-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
   manageAlbums:
     "M4 8h3l1.5-2h7L17 8h3v11H4V8Zm8 8a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z",
+  viewHelp: "M12 17v.01M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z",
   manageStaff:
     "M12 3l7 3v5c0 4.5-3 7.7-7 10-4-2.3-7-5.5-7-10V6l7-3Z",
 };

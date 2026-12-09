@@ -3,6 +3,7 @@ import {
   collectionGroup,
   orderBy,
   query,
+  where,
   type Firestore,
   type QueryDocumentSnapshot,
   type Timestamp,
@@ -19,14 +20,33 @@ export interface ChatMessage {
   text: string;
   createdAt: Timestamp | null;
   flagged: boolean;
+  /**
+   * Hidden from guests — by a moderator or by two guest reports. Staff still
+   * see it. Older docs may lack the field; the rules then refuse it to guests.
+   */
+  hidden?: boolean;
+  /** How many distinct guests reported it. Reporter uids live in a staff-only doc. */
+  reportCount?: number;
 }
 
-/** `"group"` (everyone) or `dm_{ownerUid}` (one guest's private concierge thread). */
-export function chatMessagesQuery(db: Firestore, roomId: string) {
-  return query(
-    collection(db, "chats", roomId, "messages"),
-    orderBy("createdAt", "asc")
-  );
+/**
+ * `"group"` (everyone) or `dm_{ownerUid}` (one guest's private concierge thread).
+ *
+ * A guest's group-room query must itself say `where("hidden", "==", false)`:
+ * the rules only let a non-staff caller read a group message whose `hidden` is
+ * false, and Firestore refuses a query it can't prove satisfies that. Staff
+ * omit it and see hidden messages too. Concierge threads have no hidden state.
+ */
+export function chatMessagesQuery(
+  db: Firestore,
+  roomId: string,
+  { staff }: { staff: boolean }
+) {
+  const messages = collection(db, "chats", roomId, "messages");
+  if (roomId === "group" && !staff) {
+    return query(messages, where("hidden", "==", false), orderBy("createdAt", "asc"));
+  }
+  return query(messages, orderBy("createdAt", "asc"));
 }
 
 export function conciergeRoomId(ownerUid: string): string {
@@ -71,7 +91,7 @@ export async function sendChatMessage(
   return result.data;
 }
 
-export type ChatModerationAction = "flag" | "unflag" | "delete";
+export type ChatModerationAction = "flag" | "unflag" | "hide" | "unhide" | "delete";
 
 interface ModerateChatMessageResult {
   ok: boolean;
@@ -80,7 +100,7 @@ interface ModerateChatMessageResult {
   action: ChatModerationAction;
 }
 
-/** Flag, unflag or delete a message. Coordinator rank and up (`moderateChat`). */
+/** Flag, unflag, hide, unhide or delete a message. Coordinator rank and up (`moderateChat`). */
 export async function moderateChatMessage(
   roomId: string,
   messageId: string,
@@ -93,4 +113,20 @@ export async function moderateChatMessage(
   >(functions, "moderateChatMessage");
   const result = await call({ roomId, messageId, action });
   return result.data;
+}
+
+/**
+ * Report a group-room message. Needs a verified phone; two distinct reports
+ * hide the message. Reporting twice, or your own message, is the server's call.
+ */
+export async function reportChatMessage(
+  roomId: string,
+  messageId: string
+): Promise<void> {
+  const { functions } = getFirebase();
+  const call = httpsCallable<{ roomId: string; messageId: string }, { ok: boolean }>(
+    functions,
+    "reportChatMessage"
+  );
+  await call({ roomId, messageId });
 }

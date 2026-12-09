@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { useTranslations } from "next-intl";
 import {
@@ -39,6 +40,8 @@ export function StepDone({
   recoveryCode,
   tier,
   busy,
+  wantsUpdates,
+  onWantsUpdates,
   onEdit,
   onWithdraw,
 }: {
@@ -54,6 +57,10 @@ export function StepDone({
   tier: Tier;
   /** True while a submission (edit or withdrawal) is in flight. */
   busy: boolean;
+  /** The decline-screen opt-in, as last saved. */
+  wantsUpdates: boolean;
+  /** Saves the opt-in through the ordinary submit path. */
+  onWantsUpdates: (next: boolean) => void;
   onEdit: () => void;
   /** Sets every event to not-attending and resubmits — a one-tap decline. */
   onWithdraw: () => Promise<void>;
@@ -149,6 +156,42 @@ export function StepDone({
           </>
         )}
       </div>
+
+      {/* A decline is still a way to be part of it: a blessing goes to the
+          one-way memories inbox, and the tick below is saved with the reply. */}
+      {declined && (
+        <div className="mt-4 rounded-card bg-card p-4 text-left">
+          <Link
+            href="/memories"
+            className="font-sans text-[13.5px] font-medium text-coral-ink underline underline-offset-4"
+          >
+            {t("blessingCta")}
+          </Link>
+          <p className="mt-1 font-sans text-xs leading-relaxed text-driftwood-soft">
+            {t("blessingHint", {
+              partnerA: COUPLE.partnerA,
+              partnerB: COUPLE.partnerB,
+            })}
+          </p>
+          <label className="mt-3.5 flex items-start gap-2.5 border-t border-hairline/60 pt-3.5">
+            <input
+              type="checkbox"
+              checked={wantsUpdates}
+              disabled={busy}
+              onChange={(e) => onWantsUpdates(e.target.checked)}
+              className="mt-0.5 size-4 accent-deeptide"
+            />
+            <span>
+              <span className="block font-sans text-[13.5px] font-medium text-driftwood">
+                {t("keepPosted")}
+              </span>
+              <span className="block font-sans text-xs text-driftwood-soft">
+                {t("keepPostedHint")}
+              </span>
+            </span>
+          </label>
+        </div>
+      )}
 
       {/* Nothing to share when they've declined — a QR onto "not attending" is
           just a way to make someone feel bad twice. */}

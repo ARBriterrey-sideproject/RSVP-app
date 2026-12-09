@@ -5,6 +5,7 @@ import { FieldValue, Timestamp, getFirestore } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions/v2";
+import { isProfane } from "./profanity";
 
 initializeApp();
 const db = getFirestore();
@@ -302,6 +303,7 @@ interface SubmitRsvpPayload {
   notes?: unknown;
   travel?: unknown;
   phone?: unknown;
+  wantsUpdates?: unknown;
 }
 
 function assert(condition: boolean, message: string): asserts condition {
@@ -601,6 +603,13 @@ export const submitRsvp = onCall(
         (existing.get("recoveryCode") as string | undefined) ??
         newRecoveryCode();
 
+      // "Keep me posted" belongs to the decline screen. Judged on the stored
+      // attendance (hidden ceremonies included), so a reply that is attending
+      // anything can never carry it, whatever the client claims. Never
+      // mirrored into the public invite.
+      const attendingAnything = Object.values(attendance).some(Boolean);
+      const wantsUpdates = !attendingAnything && payload.wantsUpdates === true;
+
       const base = {
         tier,
         language,
@@ -616,6 +625,7 @@ export const submitRsvp = onCall(
         // one. Distinct from submittedByPhone, which the guest may change to
         // whoever should actually be rung.
         verifiedPhone: request.auth?.token.phone_number ?? null,
+        wantsUpdates,
         shareCode,
         recoveryCode,
         updatedAt: FieldValue.serverTimestamp(),
@@ -1578,6 +1588,21 @@ const MAX_ARTIST_LEN = 120;
 const SONG_REQUEST_CUTOFF_MS = 60 * 60 * 1000;
 const ALBUM_VISIBILITIES = ["shared", "private"] as const;
 
+/**
+ * Whether the caller proved a phone number — what the RSVP gate requires and
+ * what posting to the group room now requires too. An anonymous session never
+ * carries `phone_number`; a recovery-link sign-in (a custom token minted for
+ * the guest's phone-derived uid) does, since the claim comes off the user
+ * record, not the sign-in method.
+ */
+function isPhoneVerified(token: { [key: string]: unknown } | undefined): boolean {
+  if (!token) return false;
+  const provider = (token.firebase as { sign_in_provider?: unknown } | undefined)
+    ?.sign_in_provider;
+  if (provider === "anonymous") return false;
+  return typeof token.phone_number === "string" && token.phone_number.length > 0;
+}
+
 function isValidRoomId(roomId: string): boolean {
   return roomId === "group" || /^dm_[A-Za-z0-9]+$/.test(roomId);
 }
@@ -1621,10 +1646,40 @@ export const sendChatMessage = onCall(
       );
     }
 
+    const isGroupRoom = roomId === "group";
+
+    // The kill switch. Only the group room closes — a concierge thread is how
+    // a guest reaches staff, and that matters most when something has gone
+    // wrong. Absent means open: only an explicit `false` closes the room.
+    if (isGroupRoom && !isStaffCaller) {
+      const live = await db.collection("config").doc("live").get();
+      if (live.get("chatOpen") === false) {
+        throw new HttpsError("failed-precondition", "chat_closed");
+      }
+    }
+
+    // The group room is read by every guest, so posting there needs the same
+    // verified number the RSVP gate insists on — an anonymous session from
+    // /polls or /photos costs nothing to mint. The concierge thread stays open
+    // to it: only staff read that.
+    if (isGroupRoom && !isStaffCaller && !isPhoneVerified(request.auth?.token)) {
+      throw new HttpsError("permission-denied", "verify_required");
+    }
+
+    // Length first: the profanity regexes must never run over unbounded text.
     const cleanText = cleanString(text, MAX_CHAT_LEN, "text");
-    const displayName = isStaffCaller
+    if (isGroupRoom && !isStaffCaller && isProfane(cleanText)) {
+      throw new HttpsError("invalid-argument", "profanity");
+    }
+    // The display name is shown beside every message, but it came from the
+    // guest's own RSVP, long before chat existed — a surname that trips the
+    // filter must not lock them out. Fall back to "Guest" instead of refusing.
+    let displayName = isStaffCaller
       ? cleanString(name, MAX_NAME_LEN, "name")
       : optionalString(name, MAX_NAME_LEN, "name") ?? "Guest";
+    if (isGroupRoom && !isStaffCaller && isProfane(displayName)) {
+      displayName = "Guest";
+    }
 
     if (!isStaffCaller) {
       const cooldownRef = db.collection("chatCooldowns").doc(uid);
@@ -1652,6 +1707,11 @@ export const sendChatMessage = onCall(
         text: cleanText,
         createdAt: FieldValue.serverTimestamp(),
         flagged: false,
+        // Guests read the group room through `where("hidden", "==", false)`,
+        // and the rules refuse them any message without it — so every message
+        // is born with the field, never left to default.
+        hidden: false,
+        reportCount: 0,
       });
 
     return { ok: true, id: ref.id };
@@ -1684,8 +1744,12 @@ export const moderateChatMessage = onCall(
       "messageId is required"
     );
     assert(
-      action === "flag" || action === "unflag" || action === "delete",
-      'action must be "flag", "unflag" or "delete"'
+      action === "flag" ||
+        action === "unflag" ||
+        action === "hide" ||
+        action === "unhide" ||
+        action === "delete",
+      'action must be "flag", "unflag", "hide", "unhide" or "delete"'
     );
 
     const ref = db
@@ -1698,11 +1762,78 @@ export const moderateChatMessage = onCall(
 
     if (action === "delete") {
       await ref.delete();
+    } else if (action === "hide" || action === "unhide") {
+      // Hidden, not deleted: the message stays for staff (the rules let them
+      // read it) and can be put back, while guests stop seeing it at once.
+      await ref.update({ hidden: action === "hide" });
     } else {
       await ref.update({ flagged: action === "flag" });
     }
 
     return { ok: true, roomId, messageId, action };
+  }
+);
+
+/**
+ * A verified guest reports a group-room message. Two distinct reporters hide
+ * it (staff can unhide). Reporting is idempotent per uid, and neither your own
+ * message nor a concierge thread can be reported.
+ */
+export const reportChatMessage = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const uid = request.auth?.uid;
+    if (!uid) {
+      throw new HttpsError("unauthenticated", "Sign in before reporting.");
+    }
+    if (!isPhoneVerified(request.auth?.token)) {
+      throw new HttpsError("permission-denied", "verify_required");
+    }
+
+    const { roomId, messageId } = (request.data ?? {}) as {
+      roomId?: unknown;
+      messageId?: unknown;
+    };
+    assert(typeof roomId === "string" && roomId.length > 0, "roomId is required");
+    assert(
+      typeof messageId === "string" && messageId.length > 0,
+      "messageId is required"
+    );
+    assert(roomId === "group", "Only group messages can be reported.");
+
+    const ref = db
+      .collection("chats")
+      .doc(roomId)
+      .collection("messages")
+      .doc(messageId);
+
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) {
+        throw new HttpsError("not-found", "That message doesn't exist.");
+      }
+      assert(snap.get("ownerUid") !== uid, "You can't report your own message.");
+      // Only guests' messages can be reported: two numbers must not be able to
+      // hide a coordinator's or the couple's message.
+      assert(
+        snap.get("authorRole") === "guest",
+        "Only guest messages can be reported."
+      );
+
+      // Reporter uids live in a staff-only doc, never on the message guests read.
+      const reportRef = db.collection("chatReports").doc(messageId);
+      const reportSnap = await tx.get(reportRef);
+      const uids = (reportSnap.get("uids") as string[] | undefined) ?? [];
+      if (uids.includes(uid)) return;
+      const count = uids.length + 1;
+      tx.set(reportRef, { roomId, uids: FieldValue.arrayUnion(uid) }, { merge: true });
+      tx.update(ref, {
+        reportCount: count,
+        ...(count >= 2 ? { hidden: true } : {}),
+      });
+    });
+
+    return { ok: true };
   }
 );
 
@@ -1931,22 +2062,42 @@ export const updateWeddingLive = onCall(
       emergencyContacts,
       songRequestsOverride,
       hiddenEventIds,
+      stream,
+      chatOpen,
     } = (request.data ?? {}) as {
       events?: unknown;
       schedule?: unknown;
       emergencyContacts?: unknown;
       songRequestsOverride?: unknown;
       hiddenEventIds?: unknown;
+      stream?: unknown;
+      chatOpen?: unknown;
     };
 
     const touchesTimes = events !== undefined || schedule !== undefined;
     const touchesContacts = emergencyContacts !== undefined;
     const touchesSongOverride = songRequestsOverride !== undefined;
     const touchesHidden = hiddenEventIds !== undefined;
+    const touchesStream = stream !== undefined;
+    const touchesChatOpen = chatOpen !== undefined;
     assert(
-      touchesTimes || touchesContacts || touchesSongOverride || touchesHidden,
+      touchesTimes ||
+        touchesContacts ||
+        touchesSongOverride ||
+        touchesHidden ||
+        touchesStream ||
+        touchesChatOpen,
       "Nothing to update."
     );
+
+    // Stream and chat gating: couple (2), like the schedule. Keep in sync
+    // with CAPABILITIES in src/lib/auth/roles.ts.
+    if ((touchesStream || touchesChatOpen) && rank < RANK.couple) {
+      throw new HttpsError(
+        "permission-denied",
+        "Only the couple can change the live stream or chat."
+      );
+    }
 
     // editSchedule = couple (2). Keep in sync with CAPABILITIES in
     // src/lib/auth/roles.ts.
@@ -2124,6 +2275,31 @@ export const updateWeddingLive = onCall(
       update.hiddenEventIds = [...new Set(ids as string[])];
     }
 
+    /*
+     * The ceremony's live stream. `null` removes the field outright
+     * (FieldValue.delete) rather than storing a null, so "no stream" is the
+     * absence of the key. The event is fixed to the wedding: remote guests
+     * watch the ceremony, nothing else.
+     */
+    if (touchesStream) {
+      if (stream === null) {
+        update.stream = FieldValue.delete();
+      } else {
+        assertPlainObject(stream, "stream");
+        const videoId = (stream as Record<string, unknown>).videoId;
+        assert(
+          typeof videoId === "string" && /^[A-Za-z0-9_-]{11}$/.test(videoId),
+          "stream.videoId must be an 11-character YouTube video id"
+        );
+        update.stream = { videoId, event: "wedding" };
+      }
+    }
+
+    if (touchesChatOpen) {
+      assert(typeof chatOpen === "boolean", "chatOpen must be a boolean");
+      update.chatOpen = chatOpen;
+    }
+
     await db.collection("config").doc("live").set(update, { merge: true });
 
     logger.info("wedding live config updated", {
@@ -2191,6 +2367,8 @@ export const getWeddingLive = onRequest(
         emergencyContacts: data.emergencyContacts,
         songRequestsOverride: data.songRequestsOverride,
         hiddenEventIds: data.hiddenEventIds,
+        stream: data.stream,
+        chatOpen: data.chatOpen,
         updatedAt: data.updatedAt,
         updatedBy: data.updatedBy,
       });

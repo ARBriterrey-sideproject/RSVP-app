@@ -119,6 +119,10 @@ export function RsvpFlow({
   // only in memory and in whatever link the guest chooses to save.
   const [recoveryCode, setRecoveryCode] = useState<string | null>(null);
 
+  // The decline screen's "Keep me posted" tick. Only meaningful on a reply
+  // that attends nothing — the server stores false for any other.
+  const [wantsUpdates, setWantsUpdates] = useState(false);
+
   const [screen, setScreen] = useState<Screen>("loading");
   // True until sign-in and the stored-doc read below both resolve, so the
   // sticky CTA reads "One moment…" instead of a label for a screen ("days")
@@ -235,6 +239,7 @@ export function RsvpFlow({
       if (typeof stored.shareCode === "string") setShareCode(stored.shareCode);
       if (typeof stored.recoveryCode === "string")
         setRecoveryCode(stored.recoveryCode);
+      setWantsUpdates(stored.wantsUpdates === true);
       if (typeof stored.submittedByPhone === "string")
         setPhone(stored.submittedByPhone);
 
@@ -271,7 +276,10 @@ export function RsvpFlow({
   // screen can submit an all-declined reply directly, without first routing
   // the guest back through `attending` state and the wizard's own screens.
   const submit = useCallback(
-    async (attendanceOverride?: Record<string, boolean>) => {
+    async (
+      attendanceOverride?: Record<string, boolean>,
+      wantsUpdatesOverride?: boolean
+    ): Promise<boolean> => {
       setBusy(true);
       setError(null);
       try {
@@ -298,6 +306,7 @@ export function RsvpFlow({
           perEventAttendance: attendanceToSend,
           notes: notes.trim() || null,
           travel,
+          wantsUpdates: wantsUpdatesOverride ?? wantsUpdates,
           // The couple's way to call, nothing more. Identity comes from the
           // verified phone claim on the token, which the server reads itself.
           phone: toE164(phone) ?? (phone.trim() || null),
@@ -307,6 +316,14 @@ export function RsvpFlow({
         // it — a failed withdrawal shouldn't leave the done screen showing
         // "declined" for a reply that's still, server-side, an acceptance.
         if (attendanceOverride) setAttending(attendanceOverride);
+
+        // The server only keeps the opt-in on a reply that attends nothing.
+        // Mirror that here, so a tick left over from an earlier decline can't
+        // ride along on a later withdraw the guest never agreed it for.
+        const sentWantsUpdates = wantsUpdatesOverride ?? wantsUpdates;
+        const attendsAnything = Object.values(attendanceToSend).some(Boolean);
+        setWantsUpdates(sentWantsUpdates && !attendsAnything);
+
         if (response.data?.shareCode) setShareCode(response.data.shareCode);
         if (response.data?.recoveryCode)
           setRecoveryCode(response.data.recoveryCode);
@@ -314,6 +331,7 @@ export function RsvpFlow({
         // stored tier to this, and it's the one `/` should redirect on.
         markReplied(tierCode(effectiveTier));
         setScreen("done");
+        return true;
       } catch (err) {
         // The Firebase message is English and untranslatable, but it's the only
         // thing that tells the couple what actually failed when a guest reads it
@@ -323,21 +341,37 @@ export function RsvpFlow({
             ? `${t("errors.saveFailed")} ${err.message}`
             : t("errors.saveFailed")
         );
+        return false;
       } finally {
         setBusy(false);
       }
     },
-    [attending, effectiveTier, locale, notes, party, phone, t, travel]
+    [attending, effectiveTier, locale, notes, party, phone, t, travel, wantsUpdates]
   );
 
   // One tap from the done screen to a full decline — sets every event to
   // not-attending and reuses `submit` exactly as the manual
   // untick-everything path already does, just without routing the guest
   // back through the wizard's own screens to get there.
-  const withdraw = useCallback(() => {
+  const withdraw = useCallback(async () => {
     const allDeclined = Object.fromEntries(events.map((e) => [e.id, false]));
-    return submit(allDeclined);
+    // Explicit false: withdrawing is not consent to be kept posted, whatever
+    // was ticked on an earlier decline.
+    await submit(allDeclined, false);
   }, [events, submit]);
+
+  // Saved the moment it's ticked, through the same callable as the reply
+  // itself — there is no second write path for the opt-in.
+  const saveWantsUpdates = useCallback(
+    (next: boolean) => {
+      setWantsUpdates(next);
+      // The tick is optimistic; a refused save un-ticks it.
+      void submit(undefined, next).then((ok) => {
+        if (!ok) setWantsUpdates(!next);
+      });
+    },
+    [submit]
+  );
 
   const advance = useCallback(async () => {
     setError(null);
@@ -533,6 +567,8 @@ export function RsvpFlow({
             recoveryCode={recoveryCode}
             tier={effectiveTier}
             busy={busy}
+            wantsUpdates={wantsUpdates}
+            onWantsUpdates={saveWantsUpdates}
             onEdit={() => setScreen("days")}
             onWithdraw={withdraw}
           />

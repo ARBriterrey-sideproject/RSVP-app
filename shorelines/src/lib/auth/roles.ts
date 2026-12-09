@@ -57,6 +57,8 @@ const CAPABILITIES = {
   managePrivateEvents: RANK.couple,
   flagResponse: RANK.couple,
   editSchedule: RANK.couple,
+  /** The ceremony's live-stream link and the chat open/closed switch. */
+  manageStream: RANK.couple,
   /**
    * Access to the invite is open by design, so junk replies are expected. The
    * couple clearing one at 11pm shouldn't depend on reaching a developer.
@@ -70,6 +72,9 @@ const CAPABILITIES = {
    * phished couple account still can't mint more admins.
    */
   manageStaff: RANK.admin,
+
+  /** The in-dashboard guides (stream-day checklist). Read-only text, UI-only. */
+  viewHelp: RANK.coordinator,
 
   /** Flag/delete group chat messages, and read+answer concierge threads. */
   moderateChat: RANK.coordinator,
