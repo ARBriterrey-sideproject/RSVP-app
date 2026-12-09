@@ -123,7 +123,10 @@ export function ChatScreen({ tier, chatOpen }: { tier: Tier; chatOpen: boolean }
     return onAuthStateChanged(auth, (next) => {
       if (!next && !signInStarted) {
         signInStarted = true;
-        void signInAnonymously(auth);
+        // A failed sign-in (flaky venue network) must be retryable.
+        signInAnonymously(auth).catch(() => {
+          signInStarted = false;
+        });
         return;
       }
       setUser(next);
@@ -146,6 +149,7 @@ export function ChatScreen({ tier, chatOpen }: { tier: Tier; chatOpen: boolean }
     setError(null);
     try {
       await sendChatMessage(roomId, trimmed, guestName ?? undefined);
+      if (roomId === "group") setClosedByServer(false);
       // Only clear what was sent — the listener can show the message before
       // the callable resolves, and the guest may already be typing the next.
       setText((current) => (current.trim() === trimmed ? "" : current));
@@ -179,6 +183,7 @@ export function ChatScreen({ tier, chatOpen }: { tier: Tier; chatOpen: boolean }
             type="button"
             onClick={() => {
               setActiveTab("group");
+              setClosedByServer(false);
               setError(null);
             }}
             className={`flex-1 rounded-full py-2 text-sm font-medium transition-colors ${
@@ -193,6 +198,7 @@ export function ChatScreen({ tier, chatOpen }: { tier: Tier; chatOpen: boolean }
             type="button"
             onClick={() => {
               setActiveTab("concierge");
+              setClosedByServer(false);
               setError(null);
             }}
             className={`flex-1 rounded-full py-2 text-sm font-medium transition-colors ${
@@ -353,8 +359,7 @@ function ChatMessageList({
         // never a concierge thread (the server refuses all three anyway).
         const reportable =
           canReport && roomId === "group" && !mine && message.authorRole === "guest";
-        const wasReported =
-          reported.has(message.id) || (!!uid && !!message.reportedBy?.includes(uid));
+        const wasReported = reported.has(message.id);
         return (
           <div
             key={message.id}
