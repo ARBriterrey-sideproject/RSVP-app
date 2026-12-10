@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { Suspense } from "react";
 import {
   Parisienne,
   Cormorant_Garamond,
@@ -12,6 +13,7 @@ import { getLocale, getTranslations } from "next-intl/server";
 import { COUPLE } from "@/content/wedding";
 import { LOCALE_TAGS, isLocale } from "@/i18n/locales";
 import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
+import { AppManifestLink } from "@/components/AppManifestLink";
 import "./globals.css";
 
 const parisienne = Parisienne({
@@ -133,6 +135,11 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
       {/* overscroll-none stops the rubber-band bounce revealing white behind
           the sand background on iOS, which reads as a broken app shell. */}
       <body className="h-full overscroll-none font-sans">
+        {/* Hoisted into <head> by React. The fallback covers statically
+            rendered pages, where the tier only exists on the client. */}
+        <Suspense fallback={<link rel="manifest" href="/app.webmanifest" />}>
+          <AppManifestLink />
+        </Suspense>
         <NextIntlClientProvider>{children}</NextIntlClientProvider>
         <ServiceWorkerRegister />
       </body>
