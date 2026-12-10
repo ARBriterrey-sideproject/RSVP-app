@@ -316,6 +316,7 @@
       "title": "Keep it on your home screen",
       "body": "Add this to your home screen so the schedule and your reply are one tap away, even offline.",
       "iosBody": "Tap the Share icon in Safari, then \"Add to Home Screen\".",
+      "androidBody": "Tap ⋮ in Chrome, then \"Add to home screen\" or \"Install\".",
       "cta": "Add to home screen",
       "dismiss": "Dismiss"
     }

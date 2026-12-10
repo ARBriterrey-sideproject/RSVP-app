@@ -7,7 +7,8 @@ import { useInstall } from "@/lib/guest/useInstall";
 import { BOTTOM_TAB_BAR_HEIGHT } from "@/components/nav/BottomTabBar";
 
 const KEY = "shorelines_install_dismissed";
-const SNOOZE_MS = 14 * 24 * 60 * 60 * 1000;
+// A dismissal is a "not now", never a "never": back the next day at the latest.
+const SNOOZE_MS = 24 * 60 * 60 * 1000;
 
 function snoozed() {
   try {
@@ -21,12 +22,13 @@ function snoozed() {
 /**
  * A dismissible "keep this on your home screen" banner for guests who have
  * replied. Sits just above the tab bar; only rendered once the browser can
- * actually install (or on iOS, where we can only explain the Share sheet), is
- * hidden once installed, and stays away for two weeks after a dismissal.
+ * actually install (or on iOS/Android without a prompt, where we can only
+ * explain the browser menu), is hidden once installed, and stays away for at
+ * most a day after a dismissal.
  */
 export function InstallBanner({ recoveryCode }: { recoveryCode: string | null }) {
   const t = useTranslations("rsvp.install");
-  const { canPrompt, showIOSHint, installable, install } =
+  const { canPrompt, showIOSHint, showAndroidHint, installable, install } =
     useInstall(recoveryCode);
   const [hidden, setHidden] = useState(snoozed);
 
@@ -54,7 +56,11 @@ export function InstallBanner({ recoveryCode }: { recoveryCode: string | null })
             {t("title")}
           </p>
           <p className="mt-1 font-sans text-[12.5px] leading-[1.5] text-driftwood-soft">
-            {showIOSHint ? t("iosBody") : t("body")}
+            {showIOSHint
+              ? t("iosBody")
+              : showAndroidHint
+                ? t("androidBody")
+                : t("body")}
           </p>
           {canPrompt && !showIOSHint && (
             <button
