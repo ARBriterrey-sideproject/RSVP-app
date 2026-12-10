@@ -7,10 +7,10 @@ import { Eyebrow } from "./ui";
 /**
  * The install callout on the "done" screen — a per-guest home-screen icon,
  * not a generic one. It only ever appears once `recoveryCode` exists, because
- * the whole point is that the icon it creates reopens *this* reply: the
- * `<link rel="manifest">` it writes into the document points at
- * `/manifest/{recoveryCode}`, whose `start_url` carries the same code (see
- * that route). Nothing here is per-guest beyond that one link; the icon
+ * the whole point is that the icon it creates reopens *this* reply: it
+ * repoints the page's `<link rel="manifest">` (the generic one every page
+ * carries, see AppManifestLink) at `/manifest/{recoveryCode}`, whose
+ * `start_url` carries the same code (see that route). Nothing here is per-guest beyond that one link; the icon
  * artwork and app name are the same for every guest.
  *
  * Two install paths, because there is no third:
