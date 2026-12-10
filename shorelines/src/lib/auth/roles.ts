@@ -10,32 +10,57 @@
  * that can silently drift apart. They get separate *accounts* — that's what
  * gives an audit trail — but the same role.
  *
- * Keep the ranks in sync with roleRank() in firestore.rules / storage.rules and
- * RANK in functions/src/index.ts. Three copies is the cost of Firestore rules
- * not being able to import TypeScript.
+ * ── STAFF RANKS ── the same table lives in FOUR places that change together:
+ * this file, RANK/STAFF_ROLES in functions/src/index.ts, and roleRank() in
+ * firestore.rules and storage.rules (rules can't import TypeScript).
+ *
+ *   coordinator  2   ┐
+ *   couple       3   ├ the ladder: each rank holds everything below it
+ *   admin        4   ┘
+ *
+ *   dj               a lane, not a rung: the song queue and the DJ display,
+ *                    nothing about guests. It ranks 0 on the ladder; a
+ *                    capability it holds is written `lane("dj")`, which reads
+ *                    "dj, or coordinator and up".
+ *
+ * The DJ may also be a guest (a friend from the list helping out), so whether
+ * a DJ account keeps guest features — RSVP, chat, polls, song requests — is a
+ * couple/admin toggle (`djGuestFeatures` in config/live), not part of the role.
+ *
+ * Code compares symbolic ranks (RANK.couple), never numbers.
  */
 
 export const STAFF_ROLES = ["dj", "coordinator", "couple", "admin"] as const;
 export type StaffRole = (typeof STAFF_ROLES)[number];
 
 /**
- * Roles nest rather than overlap: everything a coordinator may do, the couple
- * may do. That keeps the rules to a single `>=` comparison instead of a matrix,
- * and it matches the real hierarchy — nobody hires a coordinator who is trusted
- * with things the bride isn't.
+ * The ladder nests rather than overlaps: everything a coordinator may do, the
+ * couple may do. That keeps most checks to a single `>=` comparison instead of
+ * a matrix, and it matches the real hierarchy — nobody hires a coordinator who
+ * is trusted with things the bride isn't.
+ *
+ * Lane roles sit beside the ladder rather than at its foot, so a lane role
+ * gets exactly its lane and never inherits anything added at "the lowest rank"
+ * later on.
  */
-const RANK: Record<StaffRole, number> = {
-  /**
-   * The bottom rung: the person running the music. Below coordinator on
-   * purpose — a DJ gets the song queue and nothing about guests (no replies,
-   * phone numbers, travel, chat, messages or photos). Every guest-facing
-   * capability is pinned at coordinator or above, so it stays out of reach.
-   */
-  dj: 1,
+const RANK = {
   coordinator: 2,
   couple: 3,
   admin: 4,
-};
+} as const;
+
+type LaneRole = Exclude<StaffRole, keyof typeof RANK>;
+
+function rankOf(role: StaffRole | null): number {
+  return role !== null && role in RANK ? RANK[role as keyof typeof RANK] : 0;
+}
+
+/** A lane capability: that lane role, or coordinator and up. */
+function lane(role: LaneRole) {
+  return { lane: role, orRank: RANK.coordinator } as const;
+}
+
+type Requirement = number | ReturnType<typeof lane>;
 
 /**
  * Capabilities, each pinned to the lowest rank that holds it. Components ask
@@ -73,41 +98,58 @@ const CAPABILITIES = {
   deleteResponse: RANK.couple,
 
   /**
-   * Admin-only: this is the one capability that widens access itself, so a
-   * phished couple account still can't mint more admins.
+   * The Staff access panel. The couple decide requests for the roles below
+   * them (coordinator, dj) so a helper on the day doesn't wait on the admin;
+   * couple and admin access stay with an admin, so a phished couple account
+   * still can't mint more admins. `grantableRoles` holds that line in the UI
+   * and decideStaffAccess holds it on the server.
    */
-  manageStaff: RANK.admin,
+  manageStaff: RANK.couple,
 
   /** Flag/delete group chat messages, and read+answer concierge threads. */
   moderateChat: RANK.coordinator,
   /** The song-request queue, guests' notes and the DJ display. */
-  viewSongRequests: RANK.dj,
-  /** Past the 30-minute cutoff, for every event, not just logistics. */
-  overrideSongDeadline: RANK.admin,
+  viewSongRequests: lane("dj"),
+  /** Past the 30-minute cutoff, for every event. The couple's call, like the playlist. */
+  overrideSongDeadline: RANK.couple,
   /**
    * DJ controls: mark a song playing / played / removed, or put it back.
-   * The DJ's whole job, so it sits at the DJ's rank (and everyone above
-   * inherits it). Mirrors the check in `setSongStatus`.
+   * The DJ's whole job, so it is the DJ's lane (coordinator and up hold it
+   * too). Mirrors the check in `setSongStatus`.
    */
-  runSongQueue: RANK.dj,
+  runSongQueue: lane("dj"),
   /**
-   * Switch an event's song queue on or off for guests. Admin-only — the
-   * couple chose that deliberately. Mirrors the `songQueueOffEventIds` check
-   * in `updateWeddingLive`.
+   * Switch an event's song queue on or off for guests, and whether a DJ
+   * account keeps guest features. Couple rank. Mirrors the
+   * `songQueueOffEventIds` / `djGuestFeatures` checks in `updateWeddingLive`.
    */
-  toggleSongQueue: RANK.admin,
+  toggleSongQueue: RANK.couple,
   /** Poll authoring writes `polls/` directly — the couple's call, like the guest list itself. */
   managePolls: RANK.couple,
   /** Per-event shared/private toggle and browsing/deleting uploaded photos. */
   manageAlbums: RANK.admin,
-} as const;
+} as const satisfies Record<string, Requirement>;
 
 export type Capability = keyof typeof CAPABILITIES;
 
 /** `null` means signed in but unrostered — no capabilities at all. */
 export function can(role: StaffRole | null, capability: Capability): boolean {
   if (role === null) return false;
-  return RANK[role] >= CAPABILITIES[capability];
+  const need: Requirement = CAPABILITIES[capability];
+  if (typeof need === "number") return rankOf(role) >= need;
+  return role === need.lane || rankOf(role) >= need.orRank;
+}
+
+/**
+ * The roles a staff member may hand out from the Staff access panel: anything
+ * strictly below their own ladder rank (lane roles count as 0), and everything
+ * for an admin. Mirrors decideStaffAccess, which also refuses to change a row
+ * already approved at or above the caller.
+ */
+export function grantableRoles(role: StaffRole | null): StaffRole[] {
+  const own = rankOf(role);
+  if (own >= RANK.admin) return [...STAFF_ROLES];
+  return STAFF_ROLES.filter((r) => rankOf(r) < own);
 }
 
 export function isStaffRole(value: unknown): value is StaffRole {

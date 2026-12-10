@@ -58,20 +58,43 @@ const LOCALES = ["en", "hi", "kn", "or"] as const;
 const STAFF_ROLES = ["dj", "coordinator", "couple", "admin"] as const;
 type StaffRole = (typeof STAFF_ROLES)[number];
 
-const RANK: Record<StaffRole, number> = {
-  // Bottom rung: the song queue and nothing about guests. Every guest-facing
-  // check below compares against RANK.coordinator or higher, never a literal,
-  // so a DJ stays out of all of them.
-  dj: 1,
+/*
+ * The ladder. The DJ is a lane, not a rung: it ranks 0 like a stranger and
+ * passes only checks that name it (isDj below), so no guest-facing check
+ * compared against RANK.coordinator or higher can ever admit it.
+ */
+const RANK = {
   coordinator: 2,
   couple: 3,
   admin: 4,
-};
+} as const;
 
 function rankOf(role: unknown): number {
-  return (STAFF_ROLES as readonly string[]).includes(role as string)
-    ? RANK[role as StaffRole]
+  return typeof role === "string" && Object.hasOwn(RANK, role)
+    ? RANK[role as keyof typeof RANK]
     : 0;
+}
+
+/** The DJ lane: the dj role itself, or coordinator and up. */
+function isDj(role: unknown): boolean {
+  return role === "dj" || rankOf(role) >= RANK.coordinator;
+}
+
+/**
+ * The DJ is often a guest helping out, so a DJ account keeps guest features
+ * unless the couple/admin switch `djGuestFeatures` off in config/live (absent
+ * means on). Called by every guest callable; mirrors isSignedIn() in
+ * firestore.rules and storage.rules.
+ */
+async function rejectDjIfGuestOff(auth: { token: Record<string, unknown> } | undefined): Promise<void> {
+  if (auth?.token.role !== "dj") return;
+  const live = await db.collection("config").doc("live").get();
+  if (live.get("djGuestFeatures") === false) {
+    throw new HttpsError(
+      "permission-denied",
+      "The DJ account can't use guest features right now."
+    );
+  }
 }
 
 /**
@@ -526,6 +549,7 @@ export const submitRsvp = onCall(
         "Sign in before submitting an RSVP."
       );
     }
+    await rejectDjIfGuestOff(request.auth);
 
     const payload = (request.data ?? {}) as SubmitRsvpPayload;
 
@@ -925,6 +949,7 @@ export const getMyPrivateEvents = onCall(
     if (!uid) {
       throw new HttpsError("unauthenticated", "Sign in first.");
     }
+    await rejectDjIfGuestOff(request.auth);
 
     const guest = await db.collection("rsvps").doc(uid).get();
     const ids = guest.get("invitedPrivateEventIds");
@@ -1161,10 +1186,11 @@ export const syncRole = onCall(
 export const getStaffRoster = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK, secrets: ["STAFF_ROSTER", "STAFF_PHONE_ROSTER"] },
   async (request) => {
-    if (rankOf(request.auth?.token.role) < RANK.admin) {
+    // manageStaff = couple. Keep in sync with CAPABILITIES in src/lib/auth/roles.ts.
+    if (rankOf(request.auth?.token.role) < RANK.couple) {
       throw new HttpsError(
         "permission-denied",
-        "Only an admin can view the staff roster."
+        "Only the couple or an admin can view the staff roster."
       );
     }
 
@@ -1320,10 +1346,12 @@ export const requestStaffAccess = onCall(
 export const decideStaffAccess = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK, secrets: ["STAFF_ROSTER", "STAFF_PHONE_ROSTER"] },
   async (request) => {
-    if (rankOf(request.auth?.token.role) < RANK.admin) {
+    // manageStaff = couple, capped below the caller's own rank (see below).
+    const callerRank = rankOf(request.auth?.token.role);
+    if (callerRank < RANK.couple) {
       throw new HttpsError(
         "permission-denied",
-        "Only an admin can decide staff access."
+        "Only the couple or an admin can decide staff access."
       );
     }
 
@@ -1360,6 +1388,18 @@ export const decideStaffAccess = onCall(
     const snap = await ref.get();
     if (!snap.exists) {
       throw new HttpsError("not-found", "No such access request.");
+    }
+
+    // Below admin, a caller only grants or touches roles under its own rank:
+    // the couple can't mint another couple or an admin, nor demote one.
+    if (callerRank < RANK.admin) {
+      const current = snap.get("status") === "approved" ? snap.get("role") : null;
+      if (rankOf(decided) >= callerRank || rankOf(current) >= callerRank) {
+        throw new HttpsError(
+          "permission-denied",
+          "Only an admin can grant or change couple or admin access."
+        );
+      }
     }
 
     await ref.update({
@@ -1604,6 +1644,7 @@ export const sendChatMessage = onCall(
     if (!uid) {
       throw new HttpsError("unauthenticated", "Sign in before sending a message.");
     }
+    await rejectDjIfGuestOff(request.auth);
 
     const rank = rankOf(request.auth?.token.role);
     const isStaffCaller = rank >= RANK.coordinator;
@@ -1725,6 +1766,7 @@ export const castVote = onCall(
     if (!uid) {
       throw new HttpsError("unauthenticated", "Sign in before voting.");
     }
+    await rejectDjIfGuestOff(request.auth);
 
     const { pollId, optionId } = (request.data ?? {}) as {
       pollId?: unknown;
@@ -1933,6 +1975,7 @@ export const submitSongRequest = onCall(
     if (!uid) {
       throw new HttpsError("unauthenticated", "Sign in before requesting a song.");
     }
+    await rejectDjIfGuestOff(request.auth);
 
     const { eventId: rawEventId, title, artist, note, trackId, album, artworkUrl } =
       (request.data ?? {}) as {
@@ -2098,6 +2141,7 @@ export const setSongVote = onCall(
     if (!uid) {
       throw new HttpsError("unauthenticated", "Sign in before voting.");
     }
+    await rejectDjIfGuestOff(request.auth);
 
     const { songId, voted } = (request.data ?? {}) as {
       songId?: unknown;
@@ -2175,7 +2219,7 @@ const SONG_STATUSES: readonly SongStatus[] = ["queued", "playing", "played", "re
 export const setSongStatus = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
-    if (rankOf(request.auth?.token.role) < RANK.dj) {
+    if (!isDj(request.auth?.token.role)) {
       throw new HttpsError("permission-denied", "Only the DJ or staff can run the song queue.");
     }
 
@@ -2334,6 +2378,7 @@ export const updateWeddingLive = onCall(
       songRequestsOverride,
       songQueueOffEventIds,
       hiddenEventIds,
+      djGuestFeatures,
     } = (request.data ?? {}) as {
       events?: unknown;
       schedule?: unknown;
@@ -2341,6 +2386,7 @@ export const updateWeddingLive = onCall(
       songRequestsOverride?: unknown;
       songQueueOffEventIds?: unknown;
       hiddenEventIds?: unknown;
+      djGuestFeatures?: unknown;
     };
 
     const touchesTimes = events !== undefined || schedule !== undefined;
@@ -2348,12 +2394,14 @@ export const updateWeddingLive = onCall(
     const touchesSongOverride = songRequestsOverride !== undefined;
     const touchesSongQueueOff = songQueueOffEventIds !== undefined;
     const touchesHidden = hiddenEventIds !== undefined;
+    const touchesDjGuest = djGuestFeatures !== undefined;
     assert(
       touchesTimes ||
         touchesContacts ||
         touchesSongOverride ||
         touchesSongQueueOff ||
-        touchesHidden,
+        touchesHidden ||
+        touchesDjGuest,
       "Nothing to update."
     );
 
@@ -2366,21 +2414,21 @@ export const updateWeddingLive = onCall(
       );
     }
 
-    // overrideSongDeadline = admin. Keep in sync with CAPABILITIES in
+    // overrideSongDeadline = couple. Keep in sync with CAPABILITIES in
     // src/lib/auth/roles.ts.
-    if (touchesSongOverride && rank < RANK.admin) {
+    if (touchesSongOverride && rank < RANK.couple) {
       throw new HttpsError(
         "permission-denied",
-        "Only an admin can change the song-request cutoff."
+        "Only the couple or an admin can change the song-request cutoff."
       );
     }
 
-    // toggleSongQueue = admin. Keep in sync with CAPABILITIES in
-    // src/lib/auth/roles.ts.
-    if (touchesSongQueueOff && rank < RANK.admin) {
+    // toggleSongQueue = couple (it also covers djGuestFeatures). Keep in sync
+    // with CAPABILITIES in src/lib/auth/roles.ts.
+    if ((touchesSongQueueOff || touchesDjGuest) && rank < RANK.couple) {
       throw new HttpsError(
         "permission-denied",
-        "Only an admin can switch song queues on or off."
+        "Only the couple or an admin can change the DJ's settings."
       );
     }
 
@@ -2521,6 +2569,12 @@ export const updateWeddingLive = onCall(
       update.songRequestsOverride = songRequestsOverride;
     }
 
+    // Whether a DJ account also gets guest features (the DJ is often a guest).
+    if (touchesDjGuest) {
+      assert(typeof djGuestFeatures === "boolean", "djGuestFeatures must be a boolean");
+      update.djGuestFeatures = djGuestFeatures;
+    }
+
     /*
      * Events whose song queue is switched OFF — absent or `[]` means every
      * event has one. Stored as the off-list, not an on-list, so a new event
@@ -2629,6 +2683,7 @@ export const getWeddingLive = onRequest(
         songRequestsOverride: data.songRequestsOverride,
         songQueueOffEventIds: data.songQueueOffEventIds,
         hiddenEventIds: data.hiddenEventIds,
+        djGuestFeatures: data.djGuestFeatures,
         updatedAt: data.updatedAt,
         updatedBy: data.updatedBy,
       });

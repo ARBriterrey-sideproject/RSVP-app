@@ -630,9 +630,14 @@ describe("syncRole", () => {
 });
 
 describe("getStaffRoster", () => {
-  it("refuses anyone below admin", async () => {
-    const res = await callFunction("getStaffRoster", {}, forgedToken(freshUid("staff"), { role: "couple" }));
+  it("refuses anyone below the couple", async () => {
+    const res = await callFunction("getStaffRoster", {}, forgedToken(freshUid("staff"), { role: "coordinator" }));
     expect(res.status).toBe(403);
+  });
+
+  it("lets the couple read it", async () => {
+    const res = await callFunction("getStaffRoster", {}, forgedToken(freshUid("staff"), { role: "couple" }));
+    expect(res.status).toBe(200);
   });
 
   it("returns both rosters for an admin", async () => {
@@ -704,19 +709,59 @@ describe("requestStaffAccess / decideStaffAccess", () => {
     expect((await adminAuth().getUser(user.uid)).customClaims?.role ?? null).toBeNull();
   });
 
-  it("refuses a decision from anyone below admin", async () => {
+  it("refuses a decision from a coordinator", async () => {
     const user = await seedRequester();
     await callFunction("requestStaffAccess", {}, forgedToken(user.uid, { email: REQUESTER, email_verified: true }));
 
     const res = await callFunction(
       "decideStaffAccess",
-      { identity: IDENTITY, role: "admin" },
-      forgedToken(freshUid("staff"), { role: "couple" })
+      { identity: IDENTITY, role: "dj" },
+      forgedToken(freshUid("staff"), { role: "coordinator" })
     );
     expect(res.status).toBe(403);
 
     const doc = await adminDb().collection("staffAccess").doc(IDENTITY).get();
     expect(doc.get("status")).toBe("pending");
+  });
+
+  it("lets the couple grant roles below their own, and nothing at or above it", async () => {
+    const user = await seedRequester();
+    await callFunction("requestStaffAccess", {}, forgedToken(user.uid, { email: REQUESTER, email_verified: true }));
+    const couple = () => forgedToken(freshUid("couple"), { role: "couple", email: "bride@example.org" });
+
+    for (const role of ["couple", "admin"]) {
+      const res = await callFunction("decideStaffAccess", { identity: IDENTITY, role }, couple());
+      expect(res.status).toBe(403);
+    }
+    expect((await adminDb().collection("staffAccess").doc(IDENTITY).get()).get("status")).toBe("pending");
+
+    for (const role of ["dj", "coordinator"]) {
+      const res = await callFunction("decideStaffAccess", { identity: IDENTITY, role }, couple());
+      expect(res.status).toBe(200);
+      expect((await adminDb().collection("staffAccess").doc(IDENTITY).get()).get("role")).toBe(role);
+    }
+
+    // Revoking what they granted is fine.
+    const revoke = await callFunction("decideStaffAccess", { identity: IDENTITY, role: null }, couple());
+    expect(revoke.status).toBe(200);
+  });
+
+  it("refuses the couple touching an approved couple or admin row", async () => {
+    const user = await seedRequester();
+    await callFunction("requestStaffAccess", {}, forgedToken(user.uid, { email: REQUESTER, email_verified: true }));
+    await callFunction(
+      "decideStaffAccess",
+      { identity: IDENTITY, role: "admin" },
+      forgedToken(freshUid("admin"), { role: "admin", email: "someone-else@example.com" })
+    );
+
+    const res = await callFunction(
+      "decideStaffAccess",
+      { identity: IDENTITY, role: null },
+      forgedToken(freshUid("couple"), { role: "couple", email: "bride@example.org" })
+    );
+    expect(res.status).toBe(403);
+    expect((await adminDb().collection("staffAccess").doc(IDENTITY).get()).get("role")).toBe("admin");
   });
 
   it("grants the approved role on the requester's next sync, and revokes it again", async () => {
@@ -1168,10 +1213,10 @@ describe("song queue: submitSongRequest + setSongVote", () => {
     expect(bad.status).toBe(400);
   });
 
-  it("refuses requests and votes for an event whose queue an admin switched off", async () => {
+  it("refuses requests and votes for an event whose queue the couple switched off", async () => {
     const g = await seedGuest({ reception: true, sangeet: true });
     const { queueId } = await request(g.token, "switched off");
-    const adminToken = forgedToken(freshUid("staff"), { role: "admin" });
+    const adminToken = forgedToken(freshUid("staff"), { role: "couple" });
 
     const coordinator = await callFunction(
       "updateWeddingLive",
@@ -1205,10 +1250,10 @@ describe("song queue: submitSongRequest + setSongVote", () => {
 });
 
 /*
- * The DJ ranks 1 — below coordinator. Every guest-facing callable checks
- * RANK.coordinator or higher, so a DJ token must bounce off all of them. The
- * cases are deliberately the ones that would leak guests' data or change what
- * guests see if a check ever compared against a literal `>= 1` instead.
+ * The DJ is a lane at rank 0, below every staff rung. Every staff callable
+ * checks RANK.coordinator or higher, so a DJ token must bounce off all of
+ * them. The cases are deliberately the ones that would leak guests' data or
+ * change what guests see if a check ever compared against a literal `>= 0`.
  */
 describe("the dj role — song controls only", () => {
   const djToken = () => forgedToken(freshUid("dj"), { role: "dj" });
@@ -1240,10 +1285,66 @@ describe("the dj role — song controls only", () => {
       { events: { wedding: { startsAt: "2026-12-29T11:28:00+05:30", endsAt: "2026-12-29T13:00:00+05:30" } } },
       { songRequestsOverride: true },
       { songQueueOffEventIds: ["reception"] },
+      { djGuestFeatures: false },
     ]) {
       const res = await callFunction("updateWeddingLive", data, djToken());
       expect(res.status).toBe(403);
     }
     expect((await adminDb().collection("config").doc("live").get()).exists).toBe(false);
+  });
+
+  it("keeps guest features until the couple switch djGuestFeatures off", async () => {
+    const uid = freshUid("dj");
+    const token = forgedToken(uid, { role: "dj" });
+    await adminDb().collection("rsvps").doc(uid).set({ ownerUid: uid, perEventAttendance: { reception: true } });
+
+    // Absent means on.
+    expect((await callFunction("getMyPrivateEvents", {}, token)).status).toBe(200);
+
+    const coordinator = await callFunction(
+      "updateWeddingLive",
+      { djGuestFeatures: false },
+      forgedToken(freshUid("staff"), { role: "coordinator" })
+    );
+    expect(coordinator.status).toBe(403);
+
+    const off = await callFunction(
+      "updateWeddingLive",
+      { djGuestFeatures: false },
+      forgedToken(freshUid("staff"), { role: "couple" })
+    );
+    expect(off.status).toBe(200);
+
+    for (const [name, data] of [
+      ["getMyPrivateEvents", {}],
+      ["submitSongRequest", { eventId: "reception", title: "staff only now" }],
+      ["castVote", { pollId: "p1", optionId: "a" }],
+    ] as const) {
+      const res = await callFunction(name, data, token);
+      expect(res.status).toBe(403);
+    }
+
+    // The DJ's own lane is untouched by the switch.
+    const lane = await callFunction("setSongStatus", { songId: "missing", status: "playing" }, token);
+    expect(lane.status).not.toBe(403);
+
+    const on = await callFunction(
+      "updateWeddingLive",
+      { djGuestFeatures: true },
+      forgedToken(freshUid("staff"), { role: "admin" })
+    );
+    expect(on.status).toBe(200);
+    expect((await callFunction("getMyPrivateEvents", {}, token)).status).toBe(200);
+
+    await adminDb().collection("rsvps").doc(uid).delete();
+  });
+
+  it("rejects a non-boolean djGuestFeatures", async () => {
+    const res = await callFunction(
+      "updateWeddingLive",
+      { djGuestFeatures: "no" },
+      forgedToken(freshUid("staff"), { role: "admin" })
+    );
+    expect(res.status).toBe(400);
   });
 });

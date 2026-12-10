@@ -27,7 +27,7 @@ export interface StaffRosterResult {
   requests: StaffAccessRequest[];
 }
 
-/** Read-only view of the roster. Admin rank only — see functions/src/index.ts. */
+/** Read-only view of the roster. Couple rank and up — see functions/src/index.ts. */
 export async function getStaffRoster(): Promise<StaffRosterResult> {
   const { functions } = getFirebase();
   const call = httpsCallable<Record<string, never>, StaffRosterResult>(
@@ -68,7 +68,7 @@ interface DecideStaffAccessResult {
 }
 
 /**
- * Approves a pending request with a role, or denies it with `null`. Admin rank
+ * Approves a pending request with a role, or denies it with `null`. Couple rank
  * only, and the server refuses both self-decisions and env-roster identities.
  */
 export async function decideStaffAccess(

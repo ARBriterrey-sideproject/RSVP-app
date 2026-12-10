@@ -3,14 +3,31 @@ rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
 
-    function isSignedIn() {
+    function hasAccount() {
       return request.auth != null;
     }
 
-    /* Mirrors roleRank() in firestore.rules — see src/lib/auth/roles.ts. */
+    /*
+     * Mirrors isSignedIn() in firestore.rules: a DJ account uploads as a guest
+     * only while config/live.djGuestFeatures isn't false. A cross-service read,
+     * short-circuited so only DJ accounts make it.
+     * get() rather than exists(): the emulator's exists() reported a present
+     * config/live as missing, letting the switched-off DJ through.
+     */
+    function isSignedIn() {
+      return hasAccount()
+        && (request.auth.token.get('role', '') != 'dj' || djGuestOn());
+    }
+
+    function djGuestOn() {
+      let live = firestore.get(/databases/(default)/documents/config/live);
+      return live == null || live.data.get('djGuestFeatures', true) != false;
+    }
+
+    /* Mirrors roleRank() in firestore.rules — see src/lib/auth/roles.ts. The DJ is a lane at 0. */
     function roleRank() {
-      return isSignedIn()
-        ? {'admin': 4, 'couple': 3, 'coordinator': 2, 'dj': 1}
+      return hasAccount()
+        ? {'admin': 4, 'couple': 3, 'coordinator': 2}
             .get(request.auth.token.get('role', ''), 0)
         : 0;
     }

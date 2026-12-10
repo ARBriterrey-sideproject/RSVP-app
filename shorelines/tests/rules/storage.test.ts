@@ -5,7 +5,8 @@ import {
   type RulesTestEnvironment,
 } from "@firebase/rules-unit-testing";
 import { ref, uploadBytes, getBytes, deleteObject } from "firebase/storage";
-import { makeStorageTestEnv } from "./env";
+import { makeFirestoreTestEnv, makeStorageTestEnv } from "./env";
+import { doc, setDoc, deleteDoc } from "firebase/firestore";
 
 /**
  * storage.rules, end to end — mirrors firestore.test.ts. `roleRank()` here is
@@ -201,5 +202,38 @@ describe("the dj role", () => {
     await assertFails(getBytes(ref(dj, "photos/reception/guest-1/f1.jpg")));
     await assertFails(getBytes(ref(dj, "memories/guest-1/v1.webm")));
     await assertFails(deleteObject(ref(dj, "photos/reception/guest-1/f1.jpg")));
+  });
+});
+
+/*
+ * storage.rules reads config/live.djGuestFeatures across services, so the
+ * flag is seeded into the Firestore emulator rather than this env.
+ */
+describe("the dj role — guest features toggle", () => {
+  async function setFlag(value: boolean | null) {
+    const fsEnv = await makeFirestoreTestEnv();
+    await fsEnv.withSecurityRulesDisabled(async (ctx) => {
+      const ref = doc(ctx.firestore(), "config", "live");
+      if (value === null) await deleteDoc(ref);
+      else await setDoc(ref, { djGuestFeatures: value });
+    });
+    await fsEnv.cleanup();
+  }
+
+  afterAll(() => setFlag(null));
+
+  it("lets a DJ upload their own photo until the couple switch guest features off", async () => {
+    const dj = testEnv.authenticatedContext("dj-1", { role: "dj" }).storage();
+    const upload = () =>
+      uploadBytes(ref(dj, "photos/reception/dj-1/f1.jpg"), SMALL_IMAGE, { contentType: "image/jpeg" });
+
+    await setFlag(null);
+    await assertSucceeds(upload());
+
+    await setFlag(false);
+    await assertFails(upload());
+
+    await setFlag(true);
+    await assertSucceeds(upload());
   });
 });

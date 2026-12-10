@@ -10,35 +10,54 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    function isSignedIn() {
+    function hasAccount() {
       return request.auth != null;
     }
 
     /*
-     * Staff roles nest: admin > couple > coordinator > dj. The `role` custom claim is
+     * Signed in as someone who may use guest features. A DJ account may only
+     * when the couple/admin have left `djGuestFeatures` on in config/live (it
+     * is on when absent: the DJ is often a guest helping out). The get() is
+     * short-circuited, so only DJ accounts pay for the read. Mirrors
+     * rejectDjIfGuestOff() in functions/src/index.ts.
+     */
+    function isSignedIn() {
+      return hasAccount()
+        && (request.auth.token.get('role', '') != 'dj' || djGuestOn());
+    }
+
+    function djGuestOn() {
+      return !exists(/databases/$(database)/documents/config/live)
+        || get(/databases/$(database)/documents/config/live).data.get('djGuestFeatures', true) != false;
+    }
+
+    /*
+     * Staff ladder: admin > couple > coordinator. The `role` custom claim is
      * set only by the syncRole callable, against a server-side roster, and only
      * for accounts with a verified email — a phone-auth guest never carries one.
      *
      * Ranks must match RANK in src/lib/auth/roles.ts and functions/src/index.ts.
      * An unknown or absent role ranks 0, so a signed-in stranger gets nothing.
+     * The DJ is a lane, not a rung — it ranks 0 too; see isDj().
      */
     function roleRank() {
-      return isSignedIn()
-        ? {'admin': 4, 'couple': 3, 'coordinator': 2, 'dj': 1}
+      return hasAccount()
+        ? {'admin': 4, 'couple': 3, 'coordinator': 2}
             .get(request.auth.token.get('role', ''), 0)
         : 0;
     }
 
     /**
-     * The DJ and up. Use ONLY for the song queue (songRequests, songVotes):
-     * a DJ is on the ladder but below coordinator, and sees nothing about
-     * guests.
+     * The DJ lane: the dj role, or coordinator and up. Use ONLY for the song
+     * queue (songRequests, songVotes) — a DJ sees nothing about guests.
      */
-    function isDj() { return roleRank() >= 1; }
+    function isDj() {
+      return (hasAccount() && request.auth.token.get('role', '') == 'dj') || isStaff();
+    }
 
     /**
      * Coordinator and up — everyone allowed to see guests. Deliberately NOT
-     * the DJ, who ranks 1.
+     * the DJ, who is a lane at rank 0.
      */
     function isStaff() { return roleRank() >= 2; }
 
@@ -165,7 +184,7 @@ service cloud.firestore {
     // so any signed-in guest may read it. Every write goes through
     // submitSongRequest / setSongVote, which is where one-vote-per-song lives.
     match /songQueue/{songId} {
-      allow read: if isSignedIn();
+      allow read: if isSignedIn() || isDj();
       allow write: if false;
     }
 

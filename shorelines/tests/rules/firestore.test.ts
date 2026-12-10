@@ -454,10 +454,10 @@ describe("aggregates/{docId}", () => {
 });
 
 /*
- * The DJ ranks 1 — on the ladder, but below coordinator. Every rule that
- * shows guests' data uses isStaff() (rank >= 2), so the DJ gets the song
- * queue and nothing else. These cases are what catch someone "simplifying"
- * isStaff() back to rank >= 1.
+ * The DJ is a lane at rank 0, not a rung on the ladder. Every rule that shows
+ * guests' data uses isStaff() (rank >= 2), so the DJ gets the song queue and
+ * nothing staff-side. These cases are what catch someone "simplifying"
+ * isStaff() back to rank >= 1, or folding the DJ back onto the ladder.
  */
 describe("the dj role — song queue only", () => {
   const djDb = () => testEnv.authenticatedContext("dj-1", { role: "dj" }).firestore();
@@ -508,6 +508,49 @@ describe("the dj role — song queue only", () => {
     await assertFails(getDoc(doc(db, "aggregates", "a1")));
     await assertFails(getDoc(doc(db, "chats", "dm_guest-1", "messages", "m1")));
     await assertFails(getDocs(collectionGroup(db, "messages")));
+  });
+});
+
+/*
+ * The DJ is often a guest helping out, so guest features stay on for a DJ
+ * account unless config/live.djGuestFeatures is false (absent means on).
+ */
+describe("the dj role — guest features toggle", () => {
+  const djDb = () => testEnv.authenticatedContext("dj-1", { role: "dj" }).firestore();
+
+  async function setFlag(value: boolean | null) {
+    await seed(async (db) => {
+      if (value === null) await setDoc(doc(db, "config", "live"), {});
+      else await setDoc(doc(db, "config", "live"), { djGuestFeatures: value });
+    });
+  }
+
+  it("keeps the DJ's own guest RSVP readable while the flag is absent or on", async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "rsvps", "dj-1"), { ownerUid: "dj-1", tier: "full" });
+    });
+    await assertSucceeds(getDoc(doc(djDb(), "rsvps", "dj-1")));
+    await setFlag(true);
+    await assertSucceeds(getDoc(doc(djDb(), "rsvps", "dj-1")));
+  });
+
+  it("drops the DJ's guest access once the couple switch it off — but not the song queue", async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "rsvps", "dj-1"), { ownerUid: "dj-1", tier: "full" });
+      await setDoc(doc(db, "songQueue", "reception_abc"), { title: "Tum Hi Ho" });
+    });
+    await setFlag(false);
+    await assertFails(getDoc(doc(djDb(), "rsvps", "dj-1")));
+    await assertSucceeds(getDocs(collection(djDb(), "songQueue")));
+  });
+
+  it("never touches a guest without a role", async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "rsvps", "guest-1"), { ownerUid: "guest-1", tier: "full" });
+    });
+    await setFlag(false);
+    const guestDb = testEnv.authenticatedContext("guest-1").firestore();
+    await assertSucceeds(getDoc(doc(guestDb, "rsvps", "guest-1")));
   });
 });
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { STAFF_ROLES, type StaffRole } from "@/lib/auth/roles";
+import { grantableRoles, type StaffRole } from "@/lib/auth/roles";
 import {
   decideStaffAccess,
   getStaffRoster,
@@ -11,13 +11,14 @@ import {
 } from "@/lib/firebase/staffRoster";
 import { PanelNote } from "./panelKit";
 
+import { useStaffAuth } from "./StaffAuthProvider";
 /**
  * WHO HAS ACCESS — and, for everyone but the break-glass admin, who decides.
  *
  * Two lists, and the split between them is the security model in miniature:
  *
- *  - **Requests.** Staff sign in, ask for access, and an admin picks their role
- *    here. This is the everyday path, and the only one that doesn't need a
+ *  - **Requests.** Staff sign in, ask for access, and an admin — or the
+ *    couple, for the roles below their own — picks their role here. This is the everyday path, and the only one that doesn't need a
  *    deploy. Rows are read-only once decided, but a decision can be changed —
  *    approving a denied row or demoting an approved one both work, and both
  *    take effect on that person's next dashboard load.
@@ -39,10 +40,15 @@ const ROLE_LABEL: Record<string, string> = {
   admin: "Admin",
   couple: "Couple",
   coordinator: "Coordinator",
-  dj: "DJ (songs only)",
+  dj: "DJ (song queue)",
 };
 
 export function StaffAccessPanel() {
+  const { state } = useStaffAuth();
+  const viewerRole = state.status === "ready" ? state.role : null;
+  // The couple decide coordinator and DJ requests; couple and admin stay with
+  // an admin. decideStaffAccess enforces the same line server-side.
+  const grantable = grantableRoles(viewerRole);
   const [roster, setRoster] = useState<StaffRosterResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -139,7 +145,8 @@ export function StaffAccessPanel() {
   }
 
   function photoToggle(kind: "email" | "phone", value: string, role: string) {
-    if (role !== "coordinator") return null;
+    // setStaffPhotoAccess is admin rank; the couple see the roster without it.
+    if (role !== "coordinator" || viewerRole !== "admin") return null;
     const key = `${kind}:${value}`;
     const granted = roster?.photoAccess[key] === true;
     return (
@@ -195,6 +202,7 @@ export function StaffAccessPanel() {
             busy={busyKey === `decide:${entry.identity}`}
             onDecide={decide}
             photoToggle={photoToggle}
+            grantable={grantable}
           />
         ))}
       </div>
@@ -238,6 +246,7 @@ function RequestRow({
   busy,
   onDecide,
   photoToggle,
+  grantable,
 }: {
   entry: StaffAccessRequest;
   busy: boolean;
@@ -247,11 +256,18 @@ function RequestRow({
     value: string,
     role: string
   ) => React.ReactNode;
+  grantable: StaffRole[];
 }) {
   // Defaults to the least access that's useful. Admin is in the list but has to
   // be chosen deliberately — it's the one role that can grant more admins.
-  const [choice, setChoice] = useState<StaffRole>(entry.role ?? "coordinator");
+  const [choice, setChoice] = useState<StaffRole>(
+    entry.role && grantable.includes(entry.role) ? entry.role : "coordinator"
+  );
   const decided = entry.status !== "pending";
+  // A row already approved above what this viewer may grant (the couple looking
+  // at an admin) is shown but not actionable — they can't demote it either.
+  const locked =
+    entry.status === "approved" && !!entry.role && !grantable.includes(entry.role);
 
   return (
     <div className="flex flex-col gap-2.5 rounded-card bg-white p-3.5 ring-1 ring-hairline/50">
@@ -269,6 +285,11 @@ function RequestRow({
         <StatusPill entry={entry} />
       </div>
 
+      {locked ? (
+        <p className="border-t border-hairline/50 pt-2.5 font-sans text-[12px] text-driftwood-faint">
+          Only an admin can change this one.
+        </p>
+      ) : (
       <div className="flex flex-wrap items-center gap-2 border-t border-hairline/50 pt-2.5">
         <select
           value={choice}
@@ -276,7 +297,7 @@ function RequestRow({
           onChange={(event) => setChoice(event.target.value as StaffRole)}
           className="rounded-pill bg-card px-3 py-1.5 font-sans text-[12px] text-driftwood ring-1 ring-hairline/50 disabled:opacity-40"
         >
-          {STAFF_ROLES.map((role) => (
+          {grantable.map((role) => (
             <option key={role} value={role}>
               {ROLE_LABEL[role] ?? role}
             </option>
@@ -303,6 +324,7 @@ function RequestRow({
           </button>
         )}
       </div>
+      )}
 
       {entry.status === "approved" && entry.role
         ? photoToggle(entry.kind, entry.value, entry.role)

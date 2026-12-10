@@ -287,11 +287,17 @@ export interface WeddingOverlay {
    */
   songRequestsOverride?: boolean;
   /**
-   * Events whose song queue the admin has switched off on the dashboard.
+   * Events whose song queue the couple have switched off on the dashboard.
    * Absent or empty means every event has one. Enforced server-side in
    * submitSongRequest / setSongVote; guests' screens just hide the banner.
    */
   songQueueOffEventIds?: string[];
+  /**
+   * Whether a DJ account also gets guest features (RSVP, chat, polls, song
+   * requests) — for a DJ who is also on the guest list. Absent means on.
+   * Couple rank. Enforced in the rules and in each guest callable.
+   */
+  djGuestFeatures?: boolean;
   /**
    * Ceremonies the couple have hidden from guests — for one they aren't sure
    * will happen. `applyOverlay` drops them below every derivation, so every
