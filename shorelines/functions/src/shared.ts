@@ -27,7 +27,10 @@ export const REGION = "asia-south1";
 // emulator, since there is no App Check emulator wired up (see
 // firebase.json) and the client skips initializeAppCheck for the same
 // reason — see the USE_EMULATOR branch in src/lib/firebase/client.ts.
-export const ENFORCE_APP_CHECK = process.env.FUNCTIONS_EMULATOR !== "true";
+// Off under the emulator (no App Check emulator) and on the staging project,
+// which has no reCAPTCHA v3 key registered. Production stays enforced.
+export const ENFORCE_APP_CHECK =
+  process.env.FUNCTIONS_EMULATOR !== "true" && process.env.GCLOUD_PROJECT !== "rsvp-staging-arb";
 
 export const EVENT_IDS = [
   "engagement",

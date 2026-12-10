@@ -1,6 +1,7 @@
 {
   "projects": {
     "default": "demo-shorelines",
-    "prod": "shorelines-rsvp-app"
+    "prod": "shorelines-rsvp-app",
+    "staging": "rsvp-staging-arb"
   }
 }
