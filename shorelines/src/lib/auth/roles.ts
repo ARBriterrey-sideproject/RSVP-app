@@ -14,31 +14,51 @@
  * this file, RANK/STAFF_ROLES in functions/src/shared.ts, and roleRank() in
  * firestore.rules and storage.rules (rules can't import TypeScript).
  *
- *   photographer 1   the venue-laptop reviewer: the review screen, nothing else
- *   coordinator  2
- *   couple       3
- *   admin        4
+ *   coordinator  2   ┐
+ *   couple       3   ├ the ladder: each rank holds everything below it
+ *   admin        4   ┘
  *
- * Code compares symbolic ranks (RANK.couple), never numbers, so adding a role
- * means renumbering these four tables and the few `roleRank() >= n` helpers in
- * the two rules files — nothing else.
+ *   photographer     a lane, not a rung: the review screen and the slideshow,
+ *                    nothing else. It ranks 0 on the ladder; a capability it
+ *                    holds is written `lane("photographer")`, which reads
+ *                    "photographer, or coordinator and up".
+ *
+ * Code compares symbolic ranks (RANK.couple), never numbers. A new ladder role
+ * gets a number in all four tables; a new lane role gets none, just its own
+ * `isX()` helper in the rules and `lane("x")` entries here.
  */
 
 export const STAFF_ROLES = ["photographer", "coordinator", "couple", "admin"] as const;
 export type StaffRole = (typeof STAFF_ROLES)[number];
 
 /**
- * Roles nest rather than overlap: everything a coordinator may do, the couple
- * may do. That keeps the rules to a single `>=` comparison instead of a matrix,
- * and it matches the real hierarchy — nobody hires a coordinator who is trusted
- * with things the bride isn't.
+ * The ladder nests rather than overlaps: everything a coordinator may do, the
+ * couple may do. That keeps most checks to a single `>=` comparison instead of
+ * a matrix, and it matches the real hierarchy — nobody hires a coordinator who
+ * is trusted with things the bride isn't.
+ *
+ * Lane roles sit beside the ladder rather than at its foot, so a lane role
+ * gets exactly its lane and never inherits anything added at "the lowest rank"
+ * later on.
  */
-const RANK: Record<StaffRole, number> = {
-  photographer: 1,
+const RANK = {
   coordinator: 2,
   couple: 3,
   admin: 4,
-};
+} as const;
+
+type LaneRole = Exclude<StaffRole, keyof typeof RANK>;
+
+function rankOf(role: StaffRole | null): number {
+  return role !== null && role in RANK ? RANK[role as keyof typeof RANK] : 0;
+}
+
+/** A lane capability: that lane role, or coordinator and up. */
+function lane(role: LaneRole) {
+  return { lane: role, orRank: RANK.coordinator } as const;
+}
+
+type Requirement = number | ReturnType<typeof lane>;
 
 /**
  * Capabilities, each pinned to the lowest rank that holds it. Components ask
@@ -53,7 +73,7 @@ const CAPABILITIES = {
    * everything below is out of its reach. Mirrored by decideOfficialShots'
    * rank check and the officialShots rule.
    */
-  reviewOfficialShots: RANK.photographer,
+  reviewOfficialShots: lane("photographer"),
   /**
    * The review screen's settings: night auto-approve and photographers'
    * display names. Couple, like the gallery they feed. Mirrored by
@@ -91,17 +111,20 @@ const CAPABILITIES = {
   deleteResponse: RANK.couple,
 
   /**
-   * Admin-only: this is the one capability that widens access itself, so a
-   * phished couple account still can't mint more admins.
+   * The Staff access panel. The couple decide requests for the roles below
+   * them (coordinator, photographer) so a helper on the day doesn't wait on
+   * the admin; couple and admin access stay with an admin, so a phished
+   * couple account still can't mint more admins. `grantableRoles` holds that
+   * line in the UI and decideStaffAccess holds it on the server.
    */
-  manageStaff: RANK.admin,
+  manageStaff: RANK.couple,
 
   /** Flag/delete group chat messages, and read+answer concierge threads. */
   moderateChat: RANK.coordinator,
   /** The song-request queue — read-only for logistics. */
   viewSongRequests: RANK.coordinator,
-  /** Past the 1-hour cutoff, for every event, not just logistics. */
-  overrideSongDeadline: RANK.admin,
+  /** Past the 1-hour cutoff, for every event. The couple's call, like the playlist. */
+  overrideSongDeadline: RANK.couple,
   /** Poll authoring writes `polls/` directly — the couple's call, like the guest list itself. */
   managePolls: RANK.couple,
   /**
@@ -125,15 +148,29 @@ const CAPABILITIES = {
    * vetted, so it is the one guest-photo surface open to that role. Mirrored
    * by the galleryPhotos rule's `isReviewer() && slideshow == true` branch.
    */
-  runSlideshow: RANK.photographer,
-} as const;
+  runSlideshow: lane("photographer"),
+} as const satisfies Record<string, Requirement>;
 
 export type Capability = keyof typeof CAPABILITIES;
 
 /** `null` means signed in but unrostered — no capabilities at all. */
 export function can(role: StaffRole | null, capability: Capability): boolean {
   if (role === null) return false;
-  return RANK[role] >= CAPABILITIES[capability];
+  const need: Requirement = CAPABILITIES[capability];
+  if (typeof need === "number") return rankOf(role) >= need;
+  return role === need.lane || rankOf(role) >= need.orRank;
+}
+
+/**
+ * The roles a staff member may hand out from the Staff access panel: anything
+ * strictly below their own ladder rank (lane roles count as 0), and everything
+ * for an admin. Mirrors decideStaffAccess, which also refuses to change a row
+ * already approved at or above the caller.
+ */
+export function grantableRoles(role: StaffRole | null): StaffRole[] {
+  const own = rankOf(role);
+  if (own >= RANK.admin) return [...STAFF_ROLES];
+  return STAFF_ROLES.filter((r) => rankOf(r) < own);
 }
 
 export function isStaffRole(value: unknown): value is StaffRole {

@@ -529,7 +529,7 @@ describe("officialShots, officialPhotographers, config/relay — photographer re
   });
 
   it("lets every reviewer rank read and list them: photographer, coordinator, couple, admin", async () => {
-    // reviewOfficialShots sits at the photographer rank (1); ranks nest, so a
+    // reviewOfficialShots is the photographer lane, or coordinator and up, so a
     // coordinator holds it too.
     for (const role of ["photographer", "coordinator", "couple", "admin"]) {
       // A photographer reads only its own cameras; the others read all.
@@ -612,7 +612,7 @@ describe("officialShots, officialPhotographers, config/relay — photographer re
 });
 
 /*
- * The photographer role (rank 1) exists for the venue laptop: the review
+ * The photographer role (a lane beside the ladder, rank 0) exists for the venue laptop: the review
  * screen and the projector slideshow, nothing else. Everything a coordinator reads by rank must stay
  * shut to it. What it can still read is only what any signed-in guest can
  * (the group chat room, polls) — those rules ask for a session, not a role.

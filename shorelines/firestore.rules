@@ -24,36 +24,43 @@ service cloud.firestore {
     }
 
     /*
-     * Staff roles nest: admin > couple > coordinator > photographer. The `role`
-     * custom claim is set only by the syncRole callable, against a server-side
-     * roster, and only for accounts with a verified email — a phone-auth guest
-     * never carries one.
+     * Staff roles: a nested ladder, admin > couple > coordinator, plus the
+     * photographer lane beside it. The `role` custom claim is set only by the
+     * syncRole callable, against a server-side roster, and only for accounts
+     * with a verified email — a phone-auth guest never carries one.
      *
      * ── STAFF RANKS ── the same table lives in FOUR places that change
      * together: src/lib/auth/roles.ts, RANK in functions/src/shared.ts, this
      * file and storage.rules.
      *
-     *   photographer 1   the venue-laptop reviewer: isReviewer() only
      *   coordinator  2   isStaff()
      *   couple       3   isCouple()
      *   admin        4   isAdmin()
+     *
+     *   photographer     a lane, not a rung: ranks 0 on the ladder and passes
+     *                    only isPhotographer(), i.e. isReviewer() and the
+     *                    slideshow read.
      *
      * An unknown or absent role ranks 0, so a signed-in stranger gets nothing.
      */
     function roleRank() {
       return hasAccount()
-        ? {'admin': 4, 'couple': 3, 'coordinator': 2, 'photographer': 1}
+        ? {'admin': 4, 'couple': 3, 'coordinator': 2}
             .get(request.auth.token.get('role', ''), 0)
         : 0;
     }
 
+    function isPhotographer() {
+      return hasAccount() && request.auth.token.get('role', '') == 'photographer';
+    }
+
     /**
-     * Anyone who may open the official photographers' review — the lowest
-     * staff rank. A photographer reads officialShots and the slideshow's
-     * starred galleryPhotos, nothing else; every other staff rule below asks
-     * for isStaff() or more.
+     * Anyone who may open the official photographers' review: the
+     * photographer lane, or coordinator and up. A photographer reads
+     * officialShots and the slideshow's starred galleryPhotos, nothing else;
+     * every other staff rule below asks for isStaff() or more.
      */
-    function isReviewer() { return roleRank() >= 1; }
+    function isReviewer() { return isPhotographer() || isStaff(); }
 
     /**
      * A photographer sees only their own cameras: the `cameras` custom claim,
@@ -61,8 +68,8 @@ service cloud.firestore {
      * and up see every camera. No claim means no cameras (fail closed).
      */
     function ownsCamera(camera) {
-      return roleRank() >= 2 ||
-        (roleRank() == 1 && camera in request.auth.token.get('cameras', []));
+      return isStaff() ||
+        (isPhotographer() && camera in request.auth.token.get('cameras', []));
     }
 
     /**

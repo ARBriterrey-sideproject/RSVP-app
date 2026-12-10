@@ -1123,10 +1123,12 @@ export const syncRole = onCall(
 export const getStaffRoster = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK, secrets: ["STAFF_ROSTER", "STAFF_PHONE_ROSTER"] },
   async (request) => {
-    if (rankOf(request.auth?.token.role) < RANK.admin) {
+    // manageStaff = couple (3): the couple see the panel to decide requests
+    // for the roles below them. Keep in sync with src/lib/auth/roles.ts.
+    if (rankOf(request.auth?.token.role) < RANK.couple) {
       throw new HttpsError(
         "permission-denied",
-        "Only an admin can view the staff roster."
+        "Only the couple or an admin can view the staff roster."
       );
     }
 
@@ -1283,10 +1285,14 @@ export const requestStaffAccess = onCall(
 export const decideStaffAccess = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK, secrets: ["STAFF_ROSTER", "STAFF_PHONE_ROSTER"] },
   async (request) => {
-    if (rankOf(request.auth?.token.role) < RANK.admin) {
+    // Couple rank may decide, but only below itself: an admin decides couple
+    // and admin requests. Keep in sync with grantableRoles() in
+    // src/lib/auth/roles.ts.
+    const callerRank = rankOf(request.auth?.token.role);
+    if (callerRank < RANK.couple) {
       throw new HttpsError(
         "permission-denied",
-        "Only an admin can decide staff access."
+        "Only the couple or an admin can decide staff access."
       );
     }
 
@@ -1333,6 +1339,19 @@ export const decideStaffAccess = onCall(
     const snap = await ref.get();
     if (!snap.exists) {
       throw new HttpsError("not-found", "No such access request.");
+    }
+
+    // Below admin, both the role being given and the role being taken away
+    // must sit under the caller's rank — so the couple can't grant couple or
+    // admin, nor deny or demote someone an admin has already made one.
+    if (callerRank < RANK.admin) {
+      const current = snap.get("status") === "approved" ? snap.get("role") : null;
+      if (rankOf(decided) >= callerRank || rankOf(current) >= callerRank) {
+        throw new HttpsError(
+          "permission-denied",
+          "Only an admin can grant or change couple or admin access."
+        );
+      }
     }
 
     await ref.update({
@@ -1819,12 +1838,12 @@ export const updateWeddingLive = onCall(
       );
     }
 
-    // overrideSongDeadline = admin (4). Keep in sync with CAPABILITIES in
+    // overrideSongDeadline = couple (3). Keep in sync with CAPABILITIES in
     // src/lib/auth/roles.ts.
-    if (touchesSongOverride && rank < RANK.admin) {
+    if (touchesSongOverride && rank < RANK.couple) {
       throw new HttpsError(
         "permission-denied",
-        "Only an admin can change the song-request cutoff."
+        "Only the couple can change the song-request cutoff."
       );
     }
 

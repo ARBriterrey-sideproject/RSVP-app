@@ -19,12 +19,13 @@ service firebase.storage {
     /*
      * ── STAFF RANKS ── mirrors roleRank() in firestore.rules, RANK in
      * functions/src/shared.ts and src/lib/auth/roles.ts; change all four
-     * together. photographer 1, coordinator 2, couple 3, admin 4. Nothing in
-     * Storage is open to the photographer role: previews are token URLs.
+     * together. coordinator 2, couple 3, admin 4. The photographer is a lane,
+     * not a rung, so it ranks 0 here: nothing in Storage is open to it, since
+     * previews are token URLs.
      */
     function roleRank() {
       return hasAccount()
-        ? {'admin': 4, 'couple': 3, 'coordinator': 2, 'photographer': 1}
+        ? {'admin': 4, 'couple': 3, 'coordinator': 2}
             .get(request.auth.token.get('role', ''), 0)
         : 0;
     }

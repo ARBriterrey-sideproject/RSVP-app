@@ -70,7 +70,7 @@ interface DecideStaffAccessResult {
 }
 
 /**
- * Approves a pending request with a role, or denies it with `null`. Admin rank
+ * Approves a pending request with a role, or denies it with `null`. Couple rank (below-couple roles only) or admin rank
  * only, and the server refuses both self-decisions and env-roster identities.
  */
 export async function decideStaffAccess(

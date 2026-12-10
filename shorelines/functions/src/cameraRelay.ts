@@ -71,6 +71,7 @@ import {
   camerasOf,
   db,
   rankOf,
+  isPhotographer,
   rotateDownloadToken,
   storageTokenUrl,
   type Bucket,
@@ -971,10 +972,10 @@ export async function decideShots(lists: DecideLists, decider: Decider): Promise
 }
 
 function assertReviewer(role: unknown): void {
-  // reviewOfficialShots = photographer (1), the lowest staff rank: whoever
+  // reviewOfficialShots = the photographer lane, or coordinator and up: whoever
   // sits at the venue laptop. Keep in sync with CAPABILITIES in
   // src/lib/auth/roles.ts and isReviewer() in firestore.rules.
-  if (rankOf(role) < RANK.photographer) {
+  if (!isPhotographer(role) && rankOf(role) < RANK.coordinator) {
     throw new HttpsError("permission-denied", "Only reviewers can decide photographers' shots.");
   }
 }
@@ -1024,7 +1025,7 @@ export const decideOfficialShots = onCall(
     assert(new Set(all).size === all.length, "A shot can be in one list only.");
     // A photographer decides their own cameras' shots only; coordinator and
     // up decide any. The rules scope the reads the same way.
-    const scoped = rankOf(request.auth?.token.role) === RANK.photographer;
+    const scoped = isPhotographer(request.auth?.token.role);
     const result = await decideShots(lists, {
       uid: request.auth!.uid,
       by: "reviewer",
