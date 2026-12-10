@@ -26,7 +26,7 @@ import { Eyebrow } from "./ui";
  */
 export function InstallPrompt({ recoveryCode }: { recoveryCode: string }) {
   const t = useTranslations("rsvp.install");
-  const { canPrompt, showIOSHint, installable, install } =
+  const { canPrompt, showIOSHint, showAndroidHint, installable, install } =
     useInstall(recoveryCode);
 
   if (!installable) return null;
@@ -35,7 +35,11 @@ export function InstallPrompt({ recoveryCode }: { recoveryCode: string }) {
     <div className="mt-2.5 rounded-card bg-card p-4 text-left">
       <Eyebrow className="mb-2.5">{t("title")}</Eyebrow>
       <p className="font-sans text-[13px] leading-[1.55] text-driftwood-soft">
-        {showIOSHint ? t("iosBody") : t("body")}
+        {showIOSHint
+          ? t("iosBody")
+          : showAndroidHint
+            ? t("androidBody")
+            : t("body")}
       </p>
       {canPrompt && !showIOSHint && (
         <button
