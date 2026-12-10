@@ -56,11 +56,16 @@ function detectIOS() {
   );
 }
 
+function detectAndroid() {
+  return /android/i.test(window.navigator.userAgent);
+}
+
 export function useInstall(recoveryCode: string | null) {
   const event = useSyncExternalStore(subscribe, () => deferred, () => null);
   const wasInstalled = useSyncExternalStore(subscribe, () => installed, () => false);
   const standalone = useSyncExternalStore(subscribe, isStandalone, () => true);
   const isIOS = useSyncExternalStore(subscribe, detectIOS, () => false);
+  const isAndroid = useSyncExternalStore(subscribe, detectAndroid, () => false);
 
   // Point the document at this guest's manifest so the icon reopens *their*
   // reply (see /manifest/[recoveryCode]). Never removes a tag it didn't write.
@@ -92,7 +97,14 @@ export function useInstall(recoveryCode: string | null) {
     canPrompt: !done && !!event,
     /** Safari: no API, only Share-sheet instructions. */
     showIOSHint: !done && isIOS,
-    installable: !done && (!!event || isIOS),
+    /**
+     * Android, but Chrome never fired `beforeinstallprompt` — its engagement
+     * heuristics hold it back, or it doesn't rate the site installable yet,
+     * while its own ⋮ menu will still install the page. Point the guest there
+     * rather than showing nothing.
+     */
+    showAndroidHint: !done && isAndroid && !event,
+    installable: !done && (!!event || isIOS || isAndroid),
     install,
   };
 }
