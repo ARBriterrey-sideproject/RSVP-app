@@ -182,7 +182,7 @@
     },
     "gallery": {
       "filterAll": "ಎಲ್ಲರದು",
-      "filterMine": "ನನ್ನದು",
+      "filterMine": "ನಿಮ್ಮ ಅಪ್‌ಲೋಡ್‌ಗಳು",
       "count": "{count, plural, =1 {1 ಫೋಟೋ} other {# ಫೋಟೋಗಳು}}",
       "loading": "ಫೋಟೋಗಳು ಲೋಡ್ ಆಗುತ್ತಿವೆ…",
       "empty": "ಇನ್ನೂ ಯಾವುದೇ ಫೋಟೋಗಳಿಲ್ಲ.",

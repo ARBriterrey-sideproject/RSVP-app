@@ -14,9 +14,12 @@
  * Keys: → / ← move, space pauses, F toggles full screen.
  */
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { COUPLE } from "@/content/wedding";
+import { ROLE_COPY } from "@/lib/auth/roles";
 import { subscribeGallery, type GalleryPhoto } from "@/lib/firebase/gallery";
+import { useStaffAuth } from "./StaffAuthProvider";
 
 const SLIDE_MS = 8_000;
 
@@ -26,7 +29,42 @@ function order(photos: GalleryPhoto[]): GalleryPhoto[] {
   return [...photos].sort((a, b) => time(a) - time(b));
 }
 
+/**
+ * DashboardGate has already settled that this is a staff account; this decides
+ * whether its role may run the slideshow. Every rank does today, photographer
+ * included; the check is here so a role ranked below photographer (a DJ, say)
+ * gets a plain screen rather than the rules' raw "Missing or insufficient
+ * permissions." under live controls. The rules remain the boundary.
+ */
 export function GallerySlideshow() {
+  const { state, allows } = useStaffAuth();
+  if (state.status === "ready" && !allows("runSlideshow")) {
+    return <NotForRole roleLabel={ROLE_COPY[state.role].label} />;
+  }
+  return <Slideshow />;
+}
+
+function NotForRole({ roleLabel }: { roleLabel: string }) {
+  return (
+    <main className="mx-auto flex min-h-dvh w-full max-w-[420px] flex-col justify-center px-6 py-12">
+      <h1 className="font-display text-[38px] leading-[1.1] text-deeptide">
+        Not part of your role
+      </h1>
+      <p className="mt-4 font-sans text-[15px] leading-relaxed text-driftwood-soft">
+        The slideshow plays the photos the couple have starred for the
+        projector. It isn&apos;t open to the {roleLabel.toLowerCase()} account.
+      </p>
+      <Link
+        href="/dashboard"
+        className="mt-6 rounded-pill bg-deeptide px-5 py-3 text-center font-sans text-[15px] font-medium text-foam"
+      >
+        Back to the dashboard
+      </Link>
+    </main>
+  );
+}
+
+function Slideshow() {
   const [photos, setPhotos] = useState<GalleryPhoto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [currentId, setCurrentId] = useState<string | null>(null);
@@ -53,7 +91,12 @@ export function GallerySlideshow() {
           }
           setPhotos(order(next));
         },
-        (cause) => setError(cause.message || "Couldn't load the slideshow.")
+        (cause) => {
+          // The rules' own wording ("Missing or insufficient permissions.")
+          // means nothing on a projector; keep it for the console.
+          console.error("Slideshow subscription failed:", cause);
+          setError("Couldn't load the slideshow. Check the connection, then reload this page.");
+        }
       ),
     []
   );
@@ -155,6 +198,7 @@ export function GallerySlideshow() {
         </div>
       )}
 
+      {list.length ? (
       <div
         className={`absolute inset-x-0 bottom-0 flex items-center justify-between px-6 py-4 font-sans text-[13px] text-foam/70 transition-opacity ${
           idle ? "opacity-0" : "opacity-100"
@@ -186,6 +230,7 @@ export function GallerySlideshow() {
           </button>
         </span>
       </div>
+      ) : null}
     </main>
   );
 }

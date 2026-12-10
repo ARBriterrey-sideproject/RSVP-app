@@ -118,6 +118,14 @@ const CAPABILITIES = {
    * Mirrored by getGalleryAnalytics' own rank check.
    */
   viewGalleryAnalytics: RANK.couple,
+  /**
+   * The projector slideshow (/dashboard/slideshow). Every staff rank, the
+   * photographer included: the couple asked for the photographers to be able
+   * to put it up. It shows only photos the couple starred, which are already
+   * vetted, so it is the one guest-photo surface open to that role. Mirrored
+   * by the galleryPhotos rule's `isReviewer() && slideshow == true` branch.
+   */
+  runSlideshow: RANK.photographer,
 } as const;
 
 export type Capability = keyof typeof CAPABILITIES;

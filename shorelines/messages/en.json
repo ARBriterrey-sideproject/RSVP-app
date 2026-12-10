@@ -96,7 +96,7 @@
     },
     "gallery": {
       "filterAll": "Everyone's",
-      "filterMine": "Mine",
+      "filterMine": "Your uploads",
       "count": "{count, plural, =1 {1 photo} other {# photos}}",
       "loading": "Loading photos…",
       "empty": "No photos yet.",

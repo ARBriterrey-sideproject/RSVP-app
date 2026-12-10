@@ -613,7 +613,7 @@ describe("officialShots, officialPhotographers, config/relay — photographer re
 
 /*
  * The photographer role (rank 1) exists for the venue laptop: the review
- * screen and nothing else. Everything a coordinator reads by rank must stay
+ * screen and the projector slideshow, nothing else. Everything a coordinator reads by rank must stay
  * shut to it. What it can still read is only what any signed-in guest can
  * (the group chat room, polls) — those rules ask for a session, not a role.
  */
@@ -660,8 +660,27 @@ describe("the photographer role sees the review and nothing staff-only", () => {
     await assertFails(getDocs(collectionGroup(db, "messages")));
   });
 
-  it("gets no staff view of the gallery: not hidden photos, not the slideshow", async () => {
+  it("gets the slideshow's starred photos and no other staff view of the gallery", async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "galleryPhotos", "starred1"), {
+        ownerUid: "guest-1",
+        status: "ready",
+        visible: true,
+        slideshow: true,
+      });
+    });
     const db = photographer();
+    await assertSucceeds(
+      getDocs(
+        query(
+          collection(db, "galleryPhotos"),
+          where("slideshow", "==", true),
+          where("visible", "==", true),
+          where("status", "==", "ready")
+        )
+      )
+    );
+    // A starred photo the couple have since hidden stays shut.
     await assertFails(getDoc(doc(db, "galleryPhotos", "hidden1")));
     await assertFails(
       getDocs(query(collection(db, "galleryPhotos"), where("slideshow", "==", true)))

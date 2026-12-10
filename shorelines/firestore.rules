@@ -49,8 +49,9 @@ service cloud.firestore {
 
     /**
      * Anyone who may open the official photographers' review — the lowest
-     * staff rank. A photographer reads officialShots and nothing else; every
-     * other staff rule below asks for isStaff() or more.
+     * staff rank. A photographer reads officialShots and the slideshow's
+     * starred galleryPhotos, nothing else; every other staff rule below asks
+     * for isStaff() or more.
      */
     function isReviewer() { return roleRank() >= 1; }
 
@@ -289,23 +290,27 @@ service cloud.firestore {
     //  - the uploader, for their own photos in any state ("My uploads");
     //  - the couple and up, everything;
     //  - a coordinator holding a staffPhotoAccess grant, everything;
-    //  - any staff, the starred photos the slideshow plays (it may run on a
-    //    coordinator's laptop, and a starred photo has already been vetted);
+    //  - any staff rank, photographer included, the starred photos the
+    //    slideshow plays (it may run on a coordinator's or a photographer's
+    //    laptop, and a starred photo has already been vetted);
     //  - any signed-in guest, visible processed photos, once the couple have
     //    switched the gallery open in config/live.
     match /galleryPhotos/{photoId} {
-      allow get, list: if isSignedIn() && (
-        resource.data.ownerUid == request.auth.uid
-        || isCouple()
-        || (isStaff() && hasPhotoGrant())
-        || (isStaff()
+      // The slideshow branch sits outside isSignedIn() on purpose: that helper
+      // refuses the photographer role, and the photographer must reach the
+      // starred photos (and only those) to run the projector.
+      allow get, list: if (isReviewer()
             && resource.data.slideshow == true
             && resource.data.visible == true
             && resource.data.status == 'ready')
-        || (resource.data.visible == true
-            && resource.data.status == 'ready'
-            && galleryOpen())
-      );
+        || (isSignedIn() && (
+          resource.data.ownerUid == request.auth.uid
+          || isCouple()
+          || (isStaff() && hasPhotoGrant())
+          || (resource.data.visible == true
+              && resource.data.status == 'ready'
+              && galleryOpen())
+        ));
       allow write: if false;
     }
 

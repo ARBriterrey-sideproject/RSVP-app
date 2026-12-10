@@ -182,7 +182,7 @@
     },
     "gallery": {
       "filterAll": "ସମସ୍ତଙ୍କର",
-      "filterMine": "ମୋର",
+      "filterMine": "ଆପଣଙ୍କ ଅପଲୋଡ୍",
       "count": "{count, plural, =1 {1 ଫଟୋ} other {# ଫଟୋ}}",
       "loading": "ଫଟୋ ଲୋଡ୍ ହେଉଛି…",
       "empty": "ଏପର୍ଯ୍ୟନ୍ତ କୌଣସି ଫଟୋ ନାହିଁ।",

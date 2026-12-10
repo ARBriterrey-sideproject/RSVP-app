@@ -179,7 +179,7 @@
     },
     "gallery": {
       "filterAll": "सबकी",
-      "filterMine": "मेरी",
+      "filterMine": "आपके अपलोड",
       "count": "{count, plural, =1 {1 फ़ोटो} other {# फ़ोटो}}",
       "loading": "फ़ोटो लोड हो रही हैं…",
       "empty": "अभी कोई फ़ोटो नहीं।",

@@ -55,7 +55,13 @@ export function GalleryView({
   const t = useTranslations("photos");
   const tExtras = useTranslations("galleryExtras");
   const tWedding = useTranslations("wedding");
-  const [filter, setFilter] = useState<Filter>("all");
+  const [chosen, setFilter] = useState<Filter>("all");
+  // "Your uploads" is offered only to a guest with an approved photo in the
+  // feed: an empty filter is a dead end, and it outlives the Share yours tab,
+  // which goes when uploads close. Fall back if it disappears mid-visit.
+  const showMine = uid !== null && (photos ?? []).some((p) => p.ownerUid === uid);
+  const filter: Filter = chosen === "mine" && !showMine ? "all" : chosen;
+  const options: Filter[] = showMine ? ["all", "mine", "favourites"] : ["all", "favourites"];
   const [open, setOpen] = useState<{ section: string; index: number } | null>(null);
 
   const sections = useMemo(() => {
@@ -101,7 +107,7 @@ export function GalleryView({
       ) : null}
 
       <div className="flex gap-2">
-        {(["all", "mine", "favourites"] as const).map((option) => (
+        {options.map((option) => (
           <button
             key={option}
             type="button"
