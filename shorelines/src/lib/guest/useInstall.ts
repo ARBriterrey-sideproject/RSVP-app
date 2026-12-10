@@ -68,17 +68,27 @@ export function useInstall(recoveryCode: string | null) {
   const isAndroid = useSyncExternalStore(subscribe, detectAndroid, () => false);
 
   // Point the document at this guest's manifest so the icon reopens *their*
-  // reply (see /manifest/[recoveryCode]). Never removes a tag it didn't write.
+  // reply (see /manifest/[recoveryCode]). Every page already links the
+  // generic `/app.webmanifest` (AppManifestLink) so Chrome treats the site as
+  // installable from first load; this swaps that same tag's href rather than
+  // adding a second one, and puts the previous href back on unmount. Both
+  // manifests share `id: "/"`, so the swap never makes Chrome see a new app.
   useEffect(() => {
     if (standalone || !recoveryCode) return;
-    const link =
-      document.querySelector<HTMLLinkElement>('link[rel="manifest"]') ??
-      document.head.appendChild(document.createElement("link"));
-    link.rel = "manifest";
+    let link = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+    const previous = link?.getAttribute("href") ?? null;
+    if (!link) {
+      link = document.createElement("link");
+      link.rel = "manifest";
+      document.head.appendChild(link);
+    }
     const href = `/manifest/${recoveryCode}`;
     link.setAttribute("href", href);
+    const owned = link;
     return () => {
-      if (link.getAttribute("href") === href) link.remove();
+      if (owned.getAttribute("href") !== href) return;
+      if (previous) owned.setAttribute("href", previous);
+      else owned.remove();
     };
   }, [recoveryCode, standalone]);
 
