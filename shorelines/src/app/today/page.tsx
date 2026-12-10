@@ -1,6 +1,6 @@
 import { TodayScreen } from "@/components/today/TodayScreen";
 import { UpcomingScreen } from "@/components/today/UpcomingScreen";
-import { songRequestsOverride as readSongRequestsOverride } from "@/content/overlay";
+import { liveStreamId, songRequestsOverride as readSongRequestsOverride } from "@/content/overlay";
 import { isWeddingLive, resolveTier } from "@/content/wedding";
 import { resolveAsOf } from "@/lib/wedding/asOf";
 import { getLiveWeddingSnapshot } from "@/lib/wedding/live";
@@ -32,9 +32,15 @@ export default async function Today({ searchParams }: PageProps<"/today">) {
         config={config}
         initialNow={asOf}
         songRequestsOverride={readSongRequestsOverride(overlay)}
+        hasStream={liveStreamId(overlay) !== null}
       />
     );
   }
 
-  return <UpcomingScreen tier={tier} config={config} initialNow={asOf} />;
+  return <UpcomingScreen
+      tier={tier}
+      config={config}
+      initialNow={asOf}
+      hasStream={liveStreamId(overlay) !== null}
+    />;
 }

@@ -294,6 +294,10 @@ export interface WeddingOverlay {
    * and un-hiding it restores the event exactly as it was.
    */
   hiddenEventIds?: string[];
+  /** The ceremony's live stream, if the couple have set one. */
+  stream?: { videoId: string; event: "wedding" } | null;
+  /** Whether guests may post in chat. Absent means open (`true`). */
+  chatOpen?: boolean;
   /** ISO 8601. Written server-side; shown in the dashboard as "last edited". */
   updatedAt?: string;
   /** The staff uid that last wrote this. Audit only, never rendered to guests. */

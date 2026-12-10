@@ -39,6 +39,13 @@ export interface LiveConfigUpdate {
    * Couple rank, like the times.
    */
   hiddenEventIds?: string[];
+  /**
+   * The ceremony's live stream (an 11-character YouTube video id). `null`
+   * clears it. Couple rank.
+   */
+  stream?: { videoId: string } | null;
+  /** Whether guests may post in chat. Couple rank. */
+  chatOpen?: boolean;
 }
 
 /**

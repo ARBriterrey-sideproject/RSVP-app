@@ -175,10 +175,25 @@ service cloud.firestore {
     // sendChatMessage / moderateChatMessage so the room-targeting rule below
     // (a guest may only address their own dm_ room) and the per-uid send
     // cooldown are enforced somewhere the client cannot bypass.
+    //
+    // A staff-hidden group message (moderateChatMessage "hide") stays readable
+    // to staff and disappears for everyone else. Because a rule is checked
+    // against the query, not the results, a guest's group-room query must
+    // itself say `where("hidden", "==", false)` or it is refused outright.
+    // A message with no `hidden` field at all is refused too — sendChatMessage
+    // always writes it.
     match /chats/{roomId}/messages/{messageId} {
       allow read: if roomId == "group"
-                  ? (isSignedIn() || isStaff())
+                  ? (isStaff() || (isSignedIn() && resource.data.hidden == false))
                   : (isStaff() || (isSignedIn() && roomId == "dm_" + request.auth.uid));
+      allow write: if false;
+    }
+
+    // Who reported a group message. Kept off the message doc, which every guest
+    // reads, so a reported guest can't see who reported them. Written only by
+    // reportChatMessage (Admin SDK); staff may read, nobody writes.
+    match /chatReports/{messageId} {
+      allow read: if isStaff();
       allow write: if false;
     }
 

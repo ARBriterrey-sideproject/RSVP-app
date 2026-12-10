@@ -10,6 +10,7 @@ import {
   formatDayHeading,
   formatEventTime,
   mapsUrl,
+  tierCode,
   weddingDateRangeLabel,
   type Tier,
   type WeddingConfig,
@@ -65,9 +66,12 @@ import { ScallopEdge } from "@/components/rsvp/ui";
 export async function InviteLanding({
   tier,
   config,
+  hasStream = false,
 }: {
   tier: Tier;
   config: WeddingConfig;
+  /** The couple have set a ceremony stream: show the quiet "watch live" link. */
+  hasStream?: boolean;
 }) {
   const events = eventsForTier(tier, config);
   const days = groupByDay(events, config);
@@ -144,6 +148,16 @@ export async function InviteLanding({
               part of this page that knows whether the visitor has already
               replied — see InviteCta. Everything above it stays server-rendered. */}
           <InviteCta tier={tier} />
+          {/* A plain server-rendered link, deliberately not part of InviteCta:
+              the landing keeps exactly two client islands. */}
+          {hasStream && (
+            <Link
+              href={`/live?tier=${tierCode(tier)}`}
+              className="text-center font-sans text-[13px] font-medium text-coral-ink"
+            >
+              {t("watchLive")}
+            </Link>
+          )}
         </div>
 
         <SingleWave className="mx-auto mt-8 w-[70%] text-warmgold opacity-60" />

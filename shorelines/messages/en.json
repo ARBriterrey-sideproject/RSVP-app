@@ -33,7 +33,25 @@
     "placeholderGroup": "Message everyone",
     "placeholderConcierge": "Message the coordinators",
     "send": "Send",
-    "sendFailed": "That didn’t send. Try again."
+    "sendFailed": "That didn’t send. Try again.",
+    "remoteLabel": "You’re watching from afar",
+    "paused": "Chat is paused",
+    "pausedBody": "The couple have paused the room for now. The coordinators are still a message away.",
+    "verifyToJoin": "Verify your number to join",
+    "verifyBody": "Anyone can read along. To post, confirm your mobile number first.",
+    "report": "Report",
+    "reported": "Reported — thank you",
+    "errors": {
+      "chatClosed": "Chat is paused right now — try again a little later.",
+      "verifyRequired": "Verify your number to post here.",
+      "profanity": "Please keep it kind — that message wasn’t sent.",
+      "slowDown": "Slow down a little before sending another message.",
+      "signIn": "Your session ended. Reload the page and try again.",
+      "notFound": "That message is no longer here.",
+      "invalid": "That message couldn’t be sent. Check it and try again.",
+      "sendFailed": "That didn’t send. Try again.",
+      "reportFailed": "That report didn’t go through. Try again."
+    }
   },
   "memories": {
     "back": "Back",
@@ -45,6 +63,7 @@
     "sendFailed": "That didn’t send. Try again."
   },
   "polls": {
+    "remoteNote": "Polls are for guests at the wedding. Thank you for celebrating with us from afar.",
     "back": "Back",
     "title": "Polls",
     "empty": "No polls yet — check back soon.",
@@ -181,7 +200,8 @@
     "trainTo": "Train to {station}",
     "flyInto": "Fly into {code} ({city})",
     "travelNote": "Tell us how you’re arriving when you RSVP, so we know when to expect you.",
-    "photoPlaceholder": "Photo — couple on the shore"
+    "photoPlaceholder": "Photo — couple on the shore",
+    "watchLive": "Can’t be there in person? Watch the ceremony live"
   },
   "rsvp": {
     "title": "RSVP",
@@ -296,7 +316,11 @@
       "withdrawConfirm": "You'll be marked as not attending. You can RSVP again any time if plans change.",
       "withdrawConfirmButton": "Confirm",
       "withdrawCancel": "Cancel",
-      "withdrawing": "Withdrawing…"
+      "withdrawing": "Withdrawing…",
+      "blessingCta": "Send a blessing",
+      "blessingHint": "A few words for {partnerA} and {partnerB}, wherever you are.",
+      "keepPosted": "Keep me posted",
+      "keepPostedHint": "We’ll use the number you verified to send updates and photos after the wedding."
     },
     "share": {
       "title": "Share with your family",
@@ -316,6 +340,7 @@
       "title": "Keep it on your home screen",
       "body": "Add this to your home screen so the schedule and your reply are one tap away, even offline.",
       "iosBody": "Tap the Share icon in Safari, then \"Add to Home Screen\".",
+      "androidBody": "Tap ⋮ in Chrome, then \"Add to home screen\" or \"Install\".",
       "cta": "Add to home screen",
       "dismiss": "Dismiss"
     }
@@ -341,5 +366,25 @@
     "openInMaps": "Open in Google Maps",
     "askHost": "Travelling separately, or need your own seat counted? Ask {name} to add you to the reply.",
     "askWhoeverShared": "Travelling separately, or need your own seat counted? Ask whoever shared this to add you to the reply."
+  },
+  "live": {
+    "eyebrow": "Live",
+    "title": "Watch the ceremony",
+    "iframeTitle": "Live stream of the wedding ceremony",
+    "notSetUp": {
+      "title": "Not set up yet",
+      "body": "The livestream link isn’t ready. Check back closer to the day."
+    },
+    "countdown": {
+      "title": "The ceremony hasn’t started yet",
+      "days": "{d, plural, =1 {1 day} other {# days}}, {h}h",
+      "hours": "{h}h {m}m",
+      "body": "The stream will appear here when the ceremony begins."
+    },
+    "card": {
+      "title": "Watch the ceremony",
+      "body": "Follow the wedding live from wherever you are.",
+      "cta": "Watch"
+    }
   }
 }

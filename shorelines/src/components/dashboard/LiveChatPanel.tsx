@@ -9,6 +9,7 @@ import {
   roomIdOf,
   sendChatMessage,
   type ChatMessage,
+  type ChatModerationAction,
 } from "@/lib/firebase/chat";
 import { useStaffAuth } from "./StaffAuthProvider";
 import { PanelNote } from "./panelKit";
@@ -19,6 +20,12 @@ import { PanelNote } from "./panelKit";
  * guest's concierge thread at once, since a message doc doesn't carry its own
  * roomId — `roomIdOf` recovers it from the snapshot's ref path. Fine at this
  * app's guest-list scale; don't reach for per-room listeners here.
+ *
+ * Staff see hidden group messages (the collectionGroup rule is staff-only and
+ * carries no `hidden` filter), badged "Hidden" with an Unhide button, plus how
+ * many guests reported each one. Two reports hide a message automatically, so
+ * the moderator's job during the ceremony is mostly reviewing those. Hide and
+ * report are group-room concepts: concierge rows offer delete only.
  */
 
 type StaffMessage = ChatMessage & { roomId: string };
@@ -79,7 +86,7 @@ export function LiveChatPanel() {
 
   const activeThread = threads.find((t) => t.roomId === openThread) ?? null;
 
-  async function moderate(message: StaffMessage, action: "flag" | "unflag" | "delete") {
+  async function moderate(message: StaffMessage, action: ChatModerationAction) {
     setBusyId(message.id);
     setError(null);
     try {
@@ -118,7 +125,10 @@ export function LiveChatPanel() {
     <div className="mt-3">
       <PanelNote>
         Everyone sees the group room; each guest also has a private thread
-        with you. {canModerate ? "Flag or delete anything out of line." : ""}
+        with you.{" "}
+        {canModerate
+          ? "Hide anything out of line — guests stop seeing it at once, and you can unhide it. Two guest reports hide a message automatically."
+          : ""}
       </PanelNote>
 
       {error ? (
@@ -160,6 +170,7 @@ export function LiveChatPanel() {
             <MessageRow
               key={message.id}
               message={message}
+              isGroup
               canModerate={canModerate}
               busy={busyId === message.id}
               onModerate={(action) => void moderate(message, action)}
@@ -183,6 +194,7 @@ export function LiveChatPanel() {
               <MessageRow
                 key={message.id}
                 message={message}
+                isGroup={false}
                 canModerate={canModerate}
                 busy={busyId === message.id}
                 onModerate={(action) => void moderate(message, action)}
@@ -238,19 +250,28 @@ export function LiveChatPanel() {
 
 function MessageRow({
   message,
+  isGroup,
   canModerate,
   busy,
   onModerate,
 }: {
   message: StaffMessage;
+  isGroup: boolean;
   canModerate: boolean;
   busy: boolean;
-  onModerate: (action: "flag" | "unflag" | "delete") => void;
+  onModerate: (action: ChatModerationAction) => void;
 }) {
+  const hidden = isGroup && message.hidden === true;
+  const reports = isGroup ? (message.reportCount ?? 0) : 0;
   return (
     <div
+      data-testid="staff-chat-message"
       className={`rounded-card p-3 ring-1 ${
-        message.flagged ? "bg-coral/[0.08] ring-coral/30" : "bg-white ring-hairline/50"
+        hidden
+          ? "bg-driftwood/[0.05] ring-hairline/60"
+          : message.flagged
+            ? "bg-coral/[0.08] ring-coral/30"
+            : "bg-white ring-hairline/50"
       }`}
     >
       <div className="flex items-baseline justify-between gap-2">
@@ -261,24 +282,50 @@ function MessageRow({
               staff
             </span>
           ) : null}
+          {hidden ? (
+            <span className="ml-1.5 rounded-pill bg-driftwood/[0.1] px-1.5 py-0.5 font-sans text-[10px] uppercase tracking-[0.1em] text-driftwood-soft">
+              Hidden
+            </span>
+          ) : null}
+          {reports > 0 ? (
+            <span className="ml-1.5 font-sans text-[10.5px] text-coral-ink">
+              {reports === 1 ? "1 report" : `${reports} reports`}
+            </span>
+          ) : null}
         </p>
         <p className="shrink-0 font-sans text-[11px] text-driftwood-faint">
           {formatTime(message.createdAt)}
         </p>
       </div>
-      <p className="mt-1 whitespace-pre-wrap font-sans text-[13px] text-driftwood">
+      <p
+        className={`mt-1 whitespace-pre-wrap font-sans text-[13px] ${
+          hidden ? "text-driftwood-faint" : "text-driftwood"
+        }`}
+      >
         {message.text}
       </p>
       {canModerate ? (
-        <div className="mt-2 flex items-center gap-3 border-t border-hairline/60 pt-2">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => onModerate(message.flagged ? "unflag" : "flag")}
-            className="font-sans text-[11.5px] text-driftwood-soft underline underline-offset-4 disabled:opacity-40"
-          >
-            {message.flagged ? "Unflag" : "Flag"}
-          </button>
+        <div className="mt-2 flex flex-wrap items-center gap-3 border-t border-hairline/60 pt-2">
+          {isGroup ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onModerate(hidden ? "unhide" : "hide")}
+              className="font-sans text-[11.5px] font-medium text-deeptide underline underline-offset-4 disabled:opacity-40"
+            >
+              {hidden ? "Unhide" : "Hide"}
+            </button>
+          ) : null}
+          {!isGroup ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onModerate(message.flagged ? "unflag" : "flag")}
+              className="font-sans text-[11.5px] text-driftwood-soft underline underline-offset-4 disabled:opacity-40"
+            >
+              {message.flagged ? "Unflag" : "Flag"}
+            </button>
+          ) : null}
           <button
             type="button"
             disabled={busy}

@@ -132,6 +132,77 @@ test.describe("RSVP golden path", () => {
     // nothing to forward onto "not attending".
     await expect(page.getByText("Your way back in")).toBeVisible();
     await expect(page.getByText("Share with your family")).not.toBeAttached();
+
+    // Declining isn't a dead end: a blessing goes to /memories, and the guest
+    // can opt in to hearing how the day went.
+    await expect(page.getByRole("link", { name: "Send a blessing" })).toHaveAttribute(
+      "href",
+      /\/memories/
+    );
+    await expect(page.locator("body")).not.toContainText("{date}");
+
+    const keepPosted = page.getByLabel("Keep me posted");
+    await expect(keepPosted).not.toBeChecked();
+    await keepPosted.check();
+    await expect(keepPosted).toBeChecked();
+    // The tick is saved through the same submit path, so it survives a reload.
+    await expect(keepPosted).toBeEnabled();
+    await page.reload();
+    await expect(page.getByLabel("Keep me posted")).toBeChecked({
+      timeout: 15_000,
+    });
+  });
+});
+
+test.describe("declined opt-in", () => {
+  test("a withdraw after attending does not re-send an earlier keep-me-posted tick", async ({
+    page,
+  }) => {
+    await page.goto("/rsvp?tier=w");
+    await verifyPhone(page, freshPhone());
+    await expect(
+      page.getByRole("heading", { name: "Which days?" })
+    ).toBeVisible({ timeout: 15_000 });
+
+    // Decline outright and tick keep-me-posted.
+    const eventToggles = page.getByRole("button", { name: /\d{1,2}:\d{2}/ });
+    const count = await eventToggles.count();
+    for (let i = 0; i < count; i += 1) await eventToggles.nth(i).click();
+    await page.getByRole("button", { name: "Send regrets" }).click();
+    await expect(
+      page.getByRole("heading", { name: "We’ll miss you" })
+    ).toBeVisible({ timeout: 15_000 });
+    const keepPosted = page.getByLabel("Keep me posted");
+    await keepPosted.check();
+    await expect(keepPosted).toBeEnabled();
+
+    // Change their mind: attend, send.
+    await page.getByRole("button", { name: "Change my reply" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Which days?" })
+    ).toBeVisible();
+    await eventToggles.first().click();
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await page.getByLabel("Your full name").fill("Test Guest");
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await page.getByRole("button", { name: /^Vegetarian\b/ }).click();
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await page.getByRole("button", { name: "Send RSVP" }).click();
+    await expect(
+      page.getByRole("heading", { name: /See you in/ })
+    ).toBeVisible({ timeout: 15_000 });
+
+    // Then withdraw: the old tick must not come back.
+    await page.getByRole("button", { name: "Withdraw my RSVP" }).click();
+    await page.getByRole("button", { name: "Confirm" }).click();
+    await expect(
+      page.getByRole("heading", { name: "We’ll miss you" })
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByLabel("Keep me posted")).not.toBeChecked();
+    await page.reload();
+    await expect(page.getByLabel("Keep me posted")).not.toBeChecked({
+      timeout: 15_000,
+    });
   });
 });
 

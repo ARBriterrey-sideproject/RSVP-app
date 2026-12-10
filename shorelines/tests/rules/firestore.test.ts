@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, it } from "vitest";
 import { assertFails, assertSucceeds, type RulesTestEnvironment } from "@firebase/rules-unit-testing";
-import { collection, collectionGroup, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, type Firestore } from "firebase/firestore";
+import { collection, collectionGroup, doc, getDoc, getDocs, query, setDoc, updateDoc, deleteDoc, where, type Firestore } from "firebase/firestore";
 import { makeFirestoreTestEnv } from "./env";
 
 /**
@@ -331,6 +331,12 @@ describe("chats/{roomId}/messages — the group room and the concierge threads",
       await setDoc(doc(db, "chats", "group", "messages", "m1"), {
         authorUid: "guest-1",
         text: "hello everyone",
+        hidden: false,
+      });
+      await setDoc(doc(db, "chats", "group", "messages", "m5"), {
+        authorUid: "guest-2",
+        text: "something staff hid",
+        hidden: true,
       });
       await setDoc(doc(db, "chats", "dm_guest-1", "messages", "m2"), {
         authorUid: "guest-1",
@@ -351,6 +357,34 @@ describe("chats/{roomId}/messages — the group room and the concierge threads",
     await assertFails(getDoc(doc(strangerDb, "chats", "group", "messages", "m1")));
   });
 
+  it("hides a hidden group message from a guest but not a visible one", async () => {
+    const guestDb = testEnv.authenticatedContext("guest-1").firestore();
+    await assertSucceeds(getDoc(doc(guestDb, "chats", "group", "messages", "m1")));
+    await assertFails(getDoc(doc(guestDb, "chats", "group", "messages", "m5")));
+  });
+
+  it("refuses a guest's group-room query that doesn't filter hidden == false", async () => {
+    const guestDb = testEnv.authenticatedContext("guest-1").firestore();
+    await assertFails(getDocs(collection(guestDb, "chats", "group", "messages")));
+    await assertSucceeds(
+      getDocs(
+        query(
+          collection(guestDb, "chats", "group", "messages"),
+          where("hidden", "==", false)
+        )
+      )
+    );
+  });
+
+  it("lets staff read hidden and visible group messages alike", async () => {
+    const staffDb = testEnv
+      .authenticatedContext("coordinator-1", { role: "coordinator" })
+      .firestore();
+    await assertSucceeds(getDoc(doc(staffDb, "chats", "group", "messages", "m1")));
+    await assertSucceeds(getDoc(doc(staffDb, "chats", "group", "messages", "m5")));
+    await assertSucceeds(getDocs(collection(staffDb, "chats", "group", "messages")));
+  });
+
   it("keeps one guest out of another guest's concierge thread", async () => {
     const guestDb = testEnv.authenticatedContext("guest-1").firestore();
     await assertSucceeds(
@@ -359,6 +393,17 @@ describe("chats/{roomId}/messages — the group room and the concierge threads",
     await assertFails(
       getDoc(doc(guestDb, "chats", "dm_guest-2", "messages", "m3"))
     );
+  });
+
+  it("keeps reporter uids staff-only: chatReports denies guests and all writes", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "chatReports", "m1"), { uids: ["guest-2"] });
+    });
+    const guestDb = testEnv.authenticatedContext("guest-1").firestore();
+    await assertFails(getDoc(doc(guestDb, "chatReports", "m1")));
+    const staffDb = testEnv.authenticatedContext("staff-1", { role: "coordinator" }).firestore();
+    await assertSucceeds(getDoc(doc(staffDb, "chatReports", "m1")));
+    await assertFails(setDoc(doc(staffDb, "chatReports", "m1"), { uids: [] }));
   });
 
   it("never accepts a client write — sendChatMessage is the only path", async () => {
