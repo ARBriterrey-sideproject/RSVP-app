@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useTranslations } from "next-intl";
 import { FirebaseError } from "firebase/app";
 import type { ConfirmationResult } from "firebase/auth";
@@ -27,6 +27,10 @@ import { Card, StepIntro, StepTitle, TextField } from "../ui";
 // a shared id would hand the second verifier a node the first already owns.
 const RECAPTCHA_CONTAINER_ID = "shorelines-guest-recaptcha";
 
+// useSyncExternalStore needs a subscribe function; the user agent is fixed for
+// the life of the page, so there is genuinely nothing to listen for.
+const NEVER_CHANGES = () => () => {};
+
 export function StepPhone() {
   const t = useTranslations("rsvp.phone");
 
@@ -36,7 +40,16 @@ export function StepPhone() {
     null
   );
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<AuthError | null>(null);
+
+  // `navigator` doesn't exist during SSR, so the server has to render this as
+  // false and let the client correct it — which is what the third argument is
+  // for. The UA never changes, so there's nothing to subscribe to.
+  const inAppBrowser = useSyncExternalStore(
+    NEVER_CHANGES,
+    isInAppBrowser,
+    () => false
+  );
 
   useEffect(() => resetVerifier, []);
 
@@ -45,7 +58,7 @@ export function StepPhone() {
   async function send() {
     setError(null);
     if (!e164) {
-      setError(t("errors.badNumber"));
+      setError({ text: t("errors.badNumber") });
       return;
     }
     setBusy(true);
@@ -117,6 +130,14 @@ export function StepPhone() {
         <p className="mt-2 font-sans text-[12.5px] leading-snug text-driftwood-soft">
           {confirmation ? t("codeHint") : t("numberHint")}
         </p>
+        {/* Links reach guests through WhatsApp, and its in-app browser is where
+            the reCAPTCHA check most often fails to complete. Say so here rather
+            than only after a guest has already hit the wall. */}
+        {!confirmation && inAppBrowser && (
+          <p className="mt-2 font-sans text-[12.5px] leading-snug text-coral-ink">
+            {t("browserHint")}
+          </p>
+        )}
       </Card>
 
       <button
@@ -152,12 +173,20 @@ export function StepPhone() {
       )}
 
       {error && (
-        <p
+        <div
           role="alert"
           className="mt-4 rounded-card bg-coral/15 px-4 py-3 font-sans text-sm text-coral-ink"
         >
-          {error}
-        </p>
+          <p>{error.text}</p>
+          {/* A guest reporting "it didn't work" has nothing to tell the couple
+              and the couple has nothing to look up. The raw code is ugly, so it
+              only shows for the failures we can't explain away in a sentence. */}
+          {error.code && (
+            <p className="mt-1.5 font-mono text-[11px] tracking-tight opacity-70">
+              {t("supportCode", { code: error.code })}
+            </p>
+          )}
+        </div>
       )}
 
       {/* Invisible, but it has to be in the DOM before sendOtp runs. */}
@@ -166,26 +195,68 @@ export function StepPhone() {
   );
 }
 
+/**
+ * What the guest is shown, plus the Firebase code behind it when the message
+ * can't be specific enough to act on by itself.
+ */
+type AuthError = { text: string; code?: string };
+
 function humanError(
   caught: unknown,
   t: (key: string) => string
-): string {
-  if (!(caught instanceof FirebaseError)) return t("errors.generic");
+): AuthError {
+  if (!(caught instanceof FirebaseError)) return { text: t("errors.generic") };
 
   switch (caught.code) {
     case "auth/invalid-phone-number":
     case "auth/missing-phone-number":
-      return t("errors.badNumber");
+      return { text: t("errors.badNumber") };
     case "auth/invalid-verification-code":
     case "auth/missing-verification-code":
-      return t("errors.badCode");
+      return { text: t("errors.badCode") };
     case "auth/code-expired":
-      return t("errors.expired");
+      return { text: t("errors.expired") };
     case "auth/too-many-requests":
-      return t("errors.tooMany");
+      return { text: t("errors.tooMany") };
     case "auth/network-request-failed":
-      return t("errors.network");
+      return { text: t("errors.network") };
+
+    // The reCAPTCHA leg failed. Normally invisible: with phone enforcement in
+    // AUDIT mode the SDK retries the v2 flow itself and the SMS still goes out
+    // (see handleRecaptchaFlow in @firebase/auth), so a guest only reaches this
+    // when the fallback failed too — or when enforcement is ever set to
+    // ENFORCE, at which point every guest lands here. Don't fold it back into
+    // the generic case: "try again" is exactly the advice that won't work.
+    case "auth/invalid-app-credential":
+    case "auth/missing-app-credential":
+    case "auth/captcha-check-failed":
+      return { text: t("errors.blocked"), code: caught.code };
+
+    // Nothing the guest can do — project-side SMS quota or the provider being
+    // switched off. Tell them so rather than implying they mistyped.
+    case "auth/quota-exceeded":
+    case "auth/operation-not-allowed":
+      return { text: t("errors.unavailable"), code: caught.code };
+
     default:
-      return t("errors.generic");
+      return { text: t("errors.generic"), code: caught.code };
   }
+}
+
+/**
+ * A best-effort guess at an embedded browser (WhatsApp, Instagram, Facebook),
+ * which is where the reCAPTCHA token fetch tends to stall. Deliberately narrow:
+ * a false positive puts a confusing line in front of a guest who has no
+ * problem, so it only fires on markers that are unambiguous.
+ */
+function isInAppBrowser(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent;
+
+  // Android WebView stamps itself; Chrome and Android's Custom Tabs don't.
+  if (/\bwv\b/.test(ua)) return true;
+  if (/FBAN|FBAV|Instagram|Line\/|Twitter/.test(ua)) return true;
+
+  // iOS WKWebView: WebKit without the Safari token Safari itself always sends.
+  return /iPhone|iPad|iPod/.test(ua) && /AppleWebKit/.test(ua) && !/Safari\//.test(ua);
 }

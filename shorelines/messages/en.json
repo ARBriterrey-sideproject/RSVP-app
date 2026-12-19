@@ -226,6 +226,7 @@
       "intro": "We’ll send you a 6-digit code. It keeps this reply yours, and lets you change it later from any phone.",
       "numberLabel": "Mobile number",
       "numberHint": "An Indian number works without the country code. Dialling in from abroad? Start with +.",
+      "browserHint": "Having trouble? Open this link in Chrome or Safari rather than inside WhatsApp.",
       "send": "Send code",
       "sending": "Sending…",
       "codeTitle": "Enter the code",
@@ -236,12 +237,15 @@
       "verifying": "Verifying…",
       "resend": "Send it again",
       "changeNumber": "Different number",
+      "supportCode": "Error code: {code}",
       "errors": {
         "badNumber": "Enter a valid mobile number, or include the country code.",
         "badCode": "That code doesn’t match. Check it and try again.",
         "expired": "That code has expired. Ask for a new one.",
         "tooMany": "Too many attempts. Please wait a little and try again.",
         "network": "We couldn’t reach the network. Check your connection.",
+        "blocked": "We couldn’t complete the security check. Try reloading this page, or open the link in Chrome or Safari instead of inside WhatsApp.",
+        "unavailable": "We can’t send codes right now. Please try again in a little while, or let the couple know.",
         "generic": "We couldn’t verify that number. Please try again."
       }
     },
