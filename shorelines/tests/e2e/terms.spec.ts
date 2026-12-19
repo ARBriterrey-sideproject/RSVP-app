@@ -13,9 +13,40 @@ import { test, expect, type Page } from "@playwright/test";
 
 const LIVE = "/photos?tier=f&asOf=2026-12-30T11:00:00%2B05:30";
 
-/** The Auth emulator has no reCAPTCHA Enterprise config; see CLAUDE.md. */
+/**
+ * The Auth emulator answers the reCAPTCHA Enterprise config endpoint with 501
+ * (see CLAUDE.md). Match only that: a broad "Failed to load resource" pattern
+ * would also swallow a real 404/5xx.
+ */
 function isKnownEmulatorNoise(text: string): boolean {
-  return /recaptcha|501|Failed to load resource/i.test(text);
+  return /recaptcha/i.test(text) || /Failed to load resource.*\b501\b/i.test(text);
+}
+
+const FIRESTORE_REST = `http://127.0.0.1:${process.env.NEXT_PUBLIC_FIRESTORE_EMULATOR_PORT ?? "8080"}/v1/projects/demo-shorelines/databases/(default)/documents`;
+
+/** The anonymous uid Firebase Auth persisted for this page (IndexedDB). */
+async function anonymousUid(page: Page): Promise<string> {
+  return await page.evaluate(
+    () =>
+      new Promise<string>((resolve, reject) => {
+        const open = indexedDB.open("firebaseLocalStorageDb");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const all = open.result
+            .transaction("firebaseLocalStorage")
+            .objectStore("firebaseLocalStorage")
+            .getAll();
+          all.onerror = () => reject(all.error);
+          all.onsuccess = () => {
+            const row = (all.result as { fbase_key: string; value: { uid?: string } }[]).find(
+              (r) => r.fbase_key.startsWith("firebase:authUser:")
+            );
+            if (row?.value.uid) resolve(row.value.uid);
+            else reject(new Error("no persisted auth user"));
+          };
+        };
+      })
+  );
 }
 
 function collectConsoleErrors(page: Page): string[] {
@@ -62,6 +93,66 @@ test.describe("photo upload terms gate", () => {
     await page.reload();
     await expect(page.getByRole("switch", { name: /accept the terms/i })).toBeChecked();
     await expect(page.locator('input[type="file"]')).toBeEnabled();
+  });
+
+  test("a local tick with no server record is backfilled for the fresh uid", async ({
+    page,
+    request,
+  }) => {
+    // localStorage survives, but this browser context's anonymous uid is new:
+    // no termsAcceptances doc exists for it.
+    await page.addInitScript(() => localStorage.setItem("terms:v1", "1"));
+    await page.goto(LIVE);
+
+    const picker = page.locator('input[type="file"]');
+    await expect(page.getByRole("switch", { name: /accept the terms/i })).toBeChecked();
+    await expect(picker).toBeEnabled();
+
+    await expect.poll(() => anonymousUid(page).catch(() => ""), { timeout: 15_000 }).not.toBe("");
+    const uid = await anonymousUid(page);
+
+    await expect
+      .poll(
+        async () => {
+          const res = await request.get(`${FIRESTORE_REST}/termsAcceptances/${uid}`, {
+            headers: { Authorization: "Bearer owner" },
+          });
+          if (!res.ok()) return null;
+          const body = (await res.json()) as {
+            fields?: { version?: { integerValue?: string } };
+          };
+          return body.fields?.version?.integerValue ?? null;
+        },
+        { timeout: 15_000 }
+      )
+      .toBe("1");
+  });
+
+  test("the accept toggle is disabled until the anonymous session exists", async ({ page }) => {
+    // Hold the sign-in request so uid stays null, then release it.
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/identitytoolkit.googleapis.com/**signUp**", async (route) => {
+      await gate;
+      await route.continue();
+    });
+    await page.goto(LIVE);
+    const toggle = page.getByRole("switch", { name: /accept the terms/i });
+    await expect(toggle).toBeVisible();
+    await expect(toggle).toBeDisabled();
+    release();
+    await expect(toggle).toBeEnabled({ timeout: 15_000 });
+  });
+
+  test("a hint explains the greyed picker until the terms are accepted", async ({ page }) => {
+    await page.goto(LIVE);
+    const hint = page.getByText("Accept the terms above to add photos.");
+    await expect(hint).toBeVisible();
+    const toggle = page.getByRole("switch", { name: /accept the terms/i });
+    await expect(toggle).toBeEnabled({ timeout: 15_000 });
+    await toggle.click();
+    await expect(toggle).toBeChecked();
+    await expect(hint).toHaveCount(0);
   });
 
   test("a failed acceptance keeps the toggle off and says so", async ({ page }) => {

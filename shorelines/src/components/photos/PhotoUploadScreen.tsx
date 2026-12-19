@@ -15,7 +15,7 @@
  */
 
 import Link from "next/link";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslations } from "next-intl";
 import { onAuthStateChanged, signInAnonymously } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
@@ -128,14 +128,33 @@ export function PhotoUploadScreen({
   const [termsError, setTermsError] = useState(false);
   const termsAccepted = localAccepted || serverAccepted;
 
+  // One backfill attempt per uid per mount. The local tick can outlive the
+  // server record (a new anonymous uid with localStorage intact), which would
+  // leave the guest unlocked with no `termsAcceptances/{uid}` behind it.
+  const backfilledFor = useRef<string | null>(null);
+
   useEffect(() => {
     if (!uid) return;
     let cancelled = false;
     hasAcceptedEventTerms(uid)
       .then((accepted) => {
-        if (cancelled || !accepted) return;
-        setServerAccepted(true);
-        writeTermsLocal();
+        if (cancelled) return;
+        if (accepted) {
+          setServerAccepted(true);
+          writeTermsLocal();
+          return;
+        }
+        if (readTermsLocal() && backfilledFor.current !== uid) {
+          backfilledFor.current = uid;
+          // Quiet: a failure must not lock the guest out (the local tick still
+          // unlocks the picker); the next mount retries.
+          acceptEventTerms().then(
+            () => {
+              if (!cancelled) setServerAccepted(true);
+            },
+            () => {}
+          );
+        }
       })
       .catch(() => {});
     return () => {
@@ -231,7 +250,7 @@ export function PhotoUploadScreen({
                       checked={termsAccepted}
                       // Acceptance is a record, not a preference: once ticked
                       // the switch stays on.
-                      disabled={termsSaving || termsAccepted}
+                      disabled={!uid || termsSaving || termsAccepted}
                       onChange={(event) => {
                         if (event.target.checked) void acceptTerms();
                       }}
@@ -272,6 +291,11 @@ export function PhotoUploadScreen({
                     onChange={(event) => void handleFiles(event.target.files)}
                   />
                 </label>
+                {!termsAccepted ? (
+                  <p className="mt-2 text-center font-sans text-[12.5px] text-driftwood-faint">
+                    {t("termsNeeded")}
+                  </p>
+                ) : null}
 
                 {upload && typeof upload === "object" ? (
                   <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-driftwood/10">
