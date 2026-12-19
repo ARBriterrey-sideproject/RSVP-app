@@ -8,7 +8,7 @@
 
 **Tech Stack:** Next.js 16, Firebase (Firestore, Storage, Functions v2 in `asia-south1`, Cloud Scheduler, Secret Manager), Amazon Rekognition (ap-south-1), a Python relay agent on the venue laptop, Vitest, Playwright.
 
-**Spec:** [docs/Single_Gallery_Plan.md](../../Single_Gallery_Plan.md), [docs/face-search/Camera_Relay.md](../../face-search/Camera_Relay.md), [docs/face-search/Gallery_Extras.md](../../face-search/Gallery_Extras.md), [docs/Face_Search_Build.md](../../Face_Search_Build.md), [docs/rekognition-face-search-setup.md](../../rekognition-face-search-setup.md) (these live on `feat/face-search`; the last is untracked in the working tree), and the memory notes on gallery decisions (9 Dec).
+**Spec:** `docs/Single_Gallery_Plan.md` (on `feat/single-gallery`), `docs/face-search/Camera_Relay.md` and `docs/face-search/Gallery_Extras.md` (on `feat/camera-relay` and `feat/gallery-extras`), `docs/Face_Search_Build.md` (on `feat/face-search`), and `docs/rekognition-face-search-setup.md` (local only; untracked in the working tree), plus the memory notes on gallery decisions (9 Dec).
 
 ## Gallery decisions in force
 

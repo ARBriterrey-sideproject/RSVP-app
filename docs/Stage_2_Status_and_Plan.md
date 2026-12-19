@@ -15,7 +15,7 @@
 | **State** | Shipped. | In progress; see below. |
 
 > **Not part of Stage 2:** RSVP Studio, the multi-tenant platform described in
-> [`RSVP_Studio_Architecture_v2.md`](RSVP_Studio_Architecture_v2.md). It is a separate product that starts after this wedding.
+> `docs/RSVP_Studio_Architecture_v2.md` (local only; not yet committed). It is a separate product that starts after this wedding.
 
 ### How code reaches guests
 
@@ -107,8 +107,8 @@ Branch `feat/tracks-ab-merge` (14 commits, based on the 1 December production) c
 | Feature | Scope | Status | Owner |
 |---|---|---|---|
 | **Photo library** | QR entry, guest uploads to shared albums handed to the couple, a per-event gallery, all images for guests, and facial recognition so a guest can find photos of themselves. | 🟡 Built, not shipped; see 6.2 | Built by Andhan (Vedha was assigned); face search on Amazon Rekognition |
-| **Music recommender for the DJ** | Guests suggest songs; an API recognises and ranks them; the ranked list is shown to the DJ. | 🟡 Built (track matching, live queue, DJ page), not shipped; see 6.1 | Mallayya |
-| **Live chat** | Anonymous and named modes. Interactive touches, like animated keywords in Instagram. Group room and concierge threads exist today. | ✅ Chat for remote guests is live. 🟡 Anonymous posts and animated keywords are built, not shipped; see 6.1 | Mallayya |
+| **Music recommender for the DJ** | Guests suggest songs; an API recognises and ranks them; the ranked list is shown to the DJ. | 🟡 Built (track matching, live queue, DJ page), not shipped; see 6.1 | Malla |
+| **Live chat** | Anonymous and named modes. Interactive touches, like animated keywords in Instagram. Group room and concierge threads exist today. | ✅ Chat for remote guests is live. 🟡 Anonymous posts and animated keywords are built, not shipped; see 6.1 | Malla |
 | **Live polls** | Predefined and event-defined polls. Review how polls display in the app. Notification pings to alert guests when a poll opens. | ✅ Polls page and dashboard panel are on production. 🟡 Small display edits sit on `feat/chat-anon-keywords`. ⬜ Notification pings not started | Malla (unverified) |
 | **Live stream** | A landing button below RSVP: "If you aren't able to make it, we have a surprise". It opens a screen with the live stream, and the recording afterwards. Couple photos may follow, depending on how the photo gallery goes. | ✅ Live with remote guests: the `/live` page, a dashboard Livestream panel and a stream-day guide. The embed is still to be tested on a real Android and iPhone | us |
 

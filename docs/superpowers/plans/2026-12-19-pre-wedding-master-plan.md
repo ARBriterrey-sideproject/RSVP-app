@@ -8,7 +8,7 @@
 
 **Tech Stack:** Next.js 16 + React 19 + Tailwind v4, Firebase (Auth, Firestore, Storage, Functions in `asia-south1`, App Check), next-intl (en/hi/kn/or), Playwright, Vitest, Firebase emulators (`demo-shorelines`).
 
-**Spec:** [docs/Stage_2_Status_and_Plan.md](../../Stage_2_Status_and_Plan.md) (status, being rewritten alongside this plan), the user's 19 Dec answers (table below), and [CLAUDE.md](../../../CLAUDE.md) for the locked architecture.
+**Spec:** [docs/Stage_2_Status_and_Plan.md](../../Stage_2_Status_and_Plan.md) (status, being rewritten alongside this plan), the user's 19 Dec answers (table below), and `CLAUDE.md` (repo root; local only, not tracked in git) for the locked architecture.
 
 ## Decisions already made (user, 19 Dec)
 
