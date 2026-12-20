@@ -1777,9 +1777,7 @@ describe("the dj role — song controls only", () => {
     ["getStaffRoster", {}],
     ["decideStaffAccess", { identity: "email:x@example.com", role: "admin" }],
     ["setStaffPhotoAccess", { kind: "email", value: "x@example.com", allowed: true }],
-    ["listEventPhotos", { eventId: "reception" }],
     ["moderateChatMessage", { roomId: "group", messageId: "m1", action: "delete" }],
-    ["setAlbumVisibility", { eventId: "reception", visibility: "shared" }],
   ])("is refused %s", async (name, data) => {
     const res = await callFunction(name, data, djToken());
     expect(res.status).toBe(403);
@@ -1856,8 +1854,13 @@ describe("the dj role — song controls only", () => {
 });
 
 describe("sendChatMessage — anonymous posts", () => {
+  // Group-room posting needs a verified number, anonymous or not, so the
+  // token carries the same phone_number claim a phone-auth ID token does.
   const PHONE_GUEST = (uid: string) =>
-    forgedToken(uid, { firebase: { sign_in_provider: "phone", identities: {} } });
+    forgedToken(uid, {
+      phone_number: "+919800000002",
+      firebase: { sign_in_provider: "phone", identities: {} },
+    });
   const db = () => adminDb();
 
   afterEach(async () => {
@@ -1884,6 +1887,10 @@ describe("sendChatMessage — anonymous posts", () => {
     expect(post.get("ownerUid")).toBeNull();
     expect(post.get("name")).toBe("Anonymous");
     expect(post.get("anonymous")).toBe(true);
+    // Born visible and unreported, so guests' hidden==false query sees it and
+    // the report/hide flow covers it like any other guest post.
+    expect(post.get("hidden")).toBe(false);
+    expect(post.get("reportCount")).toBe(0);
     expect(JSON.stringify(post.data())).not.toContain(uid);
     expect(JSON.stringify(post.data())).not.toContain("Asha");
 
@@ -1941,8 +1948,9 @@ describe("sendChatMessage — anonymous posts", () => {
       { roomId: "group", text: "hi", anonymous: true },
       forgedToken(freshUid("anon"), { firebase: { sign_in_provider: "anonymous", identities: {} } })
     );
-    expect(throwaway.status).toBe(400);
-    expect(throwaway.error?.status).toBe("FAILED_PRECONDITION");
+    // A throwaway session can't post in the group room at all, by name or not.
+    expect(throwaway.status).toBe(403);
+    expect(throwaway.error?.message).toBe("verify_required");
   });
 
   it("refuses anonymous posts once a coordinator switches them off, but still takes named ones", async () => {
@@ -1960,6 +1968,7 @@ describe("sendChatMessage — anonymous posts", () => {
     );
     expect(anon.status).toBe(400);
     expect(anon.error?.status).toBe("FAILED_PRECONDITION");
+    expect(anon.error?.message).toBe("anonymous_off");
 
     const named = await callFunction(
       "sendChatMessage",
@@ -2303,6 +2312,12 @@ describe("submitSongRequest — Sangeet only", () => {
   const clean = async (uid: string) => {
     await cleanupUid(uid);
     await adminDb().collection("config").doc("live").update({ songRequestsOverride: null }).catch(() => {});
+    // The accepted request lands in the queue and the staff log; leave neither
+    // behind for the queue tests' exact counts on a re-run.
+    for (const name of ["songQueue", "songRequests"]) {
+      const docs = await adminDb().collection(name).get();
+      await Promise.all(docs.docs.map((d) => d.ref.delete().catch(() => {})));
+    }
   };
 
   it("refuses a request for any other event, even one the guest attends", async () => {

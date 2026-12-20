@@ -213,7 +213,7 @@ describe("the dj role", () => {
   it("can't read guests' photos or voice-note memories", async () => {
     const guest = testEnv.authenticatedContext("guest-1").storage();
     await assertSucceeds(
-      uploadBytes(ref(guest, "photos/reception/guest-1/f1.jpg"), SMALL_IMAGE, {
+      uploadBytes(ref(guest, "gallery/guest-1/djtest-photo-01"), SMALL_IMAGE, {
         contentType: "image/jpeg",
       })
     );
@@ -224,9 +224,9 @@ describe("the dj role", () => {
     );
 
     const dj = testEnv.authenticatedContext("dj-1", { role: "dj" }).storage();
-    await assertFails(getBytes(ref(dj, "photos/reception/guest-1/f1.jpg")));
+    await assertFails(getBytes(ref(dj, "gallery/guest-1/djtest-photo-01")));
     await assertFails(getBytes(ref(dj, "memories/guest-1/v1.webm")));
-    await assertFails(deleteObject(ref(dj, "photos/reception/guest-1/f1.jpg")));
+    await assertFails(deleteObject(ref(dj, "gallery/guest-1/djtest-photo-01")));
   });
 });
 
@@ -249,8 +249,10 @@ describe("the dj role — guest features toggle", () => {
 
   it("lets a DJ upload their own photo until the couple switch guest features off", async () => {
     const dj = testEnv.authenticatedContext("dj-1", { role: "dj" }).storage();
+    // The gallery path is create-only, so each attempt needs its own photo id.
+    let n = 0;
     const upload = () =>
-      uploadBytes(ref(dj, "photos/reception/dj-1/f1.jpg"), SMALL_IMAGE, { contentType: "image/jpeg" });
+      uploadBytes(ref(dj, `gallery/dj-1/djtest-upload-${n++}`), SMALL_IMAGE, { contentType: "image/jpeg" });
 
     await setFlag(null);
     await assertSucceeds(upload());

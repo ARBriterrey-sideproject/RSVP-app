@@ -219,14 +219,14 @@ test.describe("song requests inside the wedding window", () => {
     await expect(page.getByText(RSVP_FIRST)).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Go to RSVP" })).toHaveCount(0);
     await expect(
-      page.getByRole("button", { name: /Request a song/ })
+      page.getByRole("button", { name: /See the queue/ })
     ).toHaveCount(0);
     // Still loading, so the three above were not read off a settled screen.
     await expect(page.locator('[aria-busy="true"]')).toBeVisible();
 
     release();
     await expect(
-      page.getByRole("button", { name: /Request a song/ })
+      page.getByRole("button", { name: /See the queue/ })
     ).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText(RSVP_FIRST)).toHaveCount(0);
   });
@@ -238,7 +238,7 @@ test.describe("song requests inside the wedding window", () => {
     await page.goto(LIVE);
     await expect(page.getByText(RSVP_FIRST)).toBeVisible({ timeout: 15_000 });
     await expect(
-      page.getByRole("button", { name: /Request a song/ })
+      page.getByRole("button", { name: /See the queue/ })
     ).not.toBeAttached();
     await page.getByRole("link", { name: "Go to RSVP" }).click();
     await expect(page).toHaveURL(/\/rsvp\?tier=f/);
@@ -256,11 +256,19 @@ test.describe("song requests inside the wedding window", () => {
     await sendReply(page);
 
     await page.goto(LIVE);
-    await page.getByRole("button", { name: /Request a song/ }).click({
+    await page.getByRole("button", { name: /See the queue/ }).click({
       timeout: 15_000,
     });
     await expect(page.getByText(RSVP_FIRST)).not.toBeAttached();
-    await page.getByLabel("Song title").fill("Tide Song");
+    // No real iTunes lookup from the test: a failed search still lets the
+    // guest send the title as typed.
+    await page.route("**/itunes.apple.com/**", (route) => route.abort());
+    // A title of its own: both projects share one emulator, and a repeat
+    // title merges into the queued song instead of reading "Sent".
+    await page
+      .getByLabel("Search a song or artist")
+      .fill(`Tide Song ${test.info().project.name} ${Date.now().toString(36)}`);
+    await page.getByRole("button", { name: /as typed/ }).click();
     await page.getByRole("button", { name: "Send request" }).click();
     await expect(page.getByText("Sent — thanks!")).toBeVisible({
       timeout: 15_000,
