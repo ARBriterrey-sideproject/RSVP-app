@@ -1136,6 +1136,21 @@ describe("sendChatMessage / moderateChatMessage — filter, verify, hide, kill s
     expect(doc.get("name")).toBe("Priya");
   });
 
+  // A coordinator with no display name and no RSVP has no name to send.
+  it.each([undefined, null, "", "   "])(
+    "posts a staff message with no name (%j) as Wedding team",
+    async (name) => {
+      const res = await callFunction<{ id: string }>(
+        "sendChatMessage",
+        { roomId: "group", text: "Buses leave at four", name },
+        forgedToken(freshUid("staff"), { role: "coordinator" })
+      );
+      expect(res.status).toBe(200);
+      const doc = await groupMessages().doc(res.result!.id).get();
+      expect(doc.get("name")).toBe("Wedding team");
+    }
+  );
+
   it("falls back to Guest when the display name trips the filter", async () => {
     const res = await callFunction<{ id: string }>(
       "sendChatMessage",

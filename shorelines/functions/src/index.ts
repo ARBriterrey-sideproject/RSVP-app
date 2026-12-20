@@ -1732,7 +1732,7 @@ export const sendChatMessage = onCall(
     let displayName = isStaffCaller
       ? looksLikeContact(name)
         ? STAFF_CHAT_NAME
-        : cleanString(name, MAX_NAME_LEN, "name")
+        : optionalString(name, MAX_NAME_LEN, "name") ?? STAFF_CHAT_NAME
       : optionalString(name, MAX_NAME_LEN, "name") ?? "Guest";
     if (isGroupRoom && !isStaffCaller && isProfane(displayName)) {
       displayName = "Guest";
