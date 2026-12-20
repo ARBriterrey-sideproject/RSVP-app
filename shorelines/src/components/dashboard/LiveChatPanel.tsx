@@ -43,10 +43,9 @@ export function LiveChatPanel() {
   const [sending, setSending] = useState(false);
 
   const canModerate = allows("moderateChat");
+  // Guests read this beside every reply — never the account's email or phone.
   const staffName =
-    state.status === "ready"
-      ? state.user.displayName || state.user.email || "Staff"
-      : "Staff";
+    (state.status === "ready" && state.user.displayName) || "Wedding team";
 
   useEffect(() => {
     const { db } = getFirebase();

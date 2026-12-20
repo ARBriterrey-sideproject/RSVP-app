@@ -1650,6 +1650,16 @@ function isValidRoomId(roomId: string): boolean {
   return roomId === "group" || /^dm_[A-Za-z0-9]+$/.test(roomId);
 }
 
+const STAFF_CHAT_NAME = "Wedding team";
+
+/** An email address anywhere in it, or enough digits to be a phone number. */
+function looksLikeContact(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    (/\S@\S/.test(value) || value.replace(/\D/g, "").length >= 7)
+  );
+}
+
 /**
  * Spam is the one new risk a guest write surface introduces: chat is the first
  * genuinely high-frequency write path in the app — everything else is one RSVP,
@@ -1717,8 +1727,12 @@ export const sendChatMessage = onCall(
     // The display name is shown beside every message, but it came from the
     // guest's own RSVP, long before chat existed — a surname that trips the
     // filter must not lock them out. Fall back to "Guest" instead of refusing.
+    // A staff name is whatever the dashboard sent, and every guest reads it:
+    // an address or a phone number is never used as one.
     let displayName = isStaffCaller
-      ? cleanString(name, MAX_NAME_LEN, "name")
+      ? looksLikeContact(name)
+        ? STAFF_CHAT_NAME
+        : cleanString(name, MAX_NAME_LEN, "name")
       : optionalString(name, MAX_NAME_LEN, "name") ?? "Guest";
     if (isGroupRoom && !isStaffCaller && isProfane(displayName)) {
       displayName = "Guest";
