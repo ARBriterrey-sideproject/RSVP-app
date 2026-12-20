@@ -1,11 +1,12 @@
-import { APP_NAME } from "@/content/wedding";
+import { buildManifest } from "@/lib/guest/manifest";
 
 /**
  * A per-guest web app manifest, minted the moment a guest lands on the "done"
  * screen — never generic. `start_url` carries their own `recoveryCode`, so
  * the home-screen icon this manifest is attached to reopens their own reply
- * on this device, not a blank invite. See InstallPrompt, which is the only
- * place a `<link rel="manifest">` pointing here is ever written into the DOM.
+ * on this device, not a blank invite. `useInstall` (used by InstallPrompt and
+ * InstallBanner) is the only code that points a `<link rel="manifest">` here,
+ * by rewriting the generic link `AppManifestLink` renders on every page.
  *
  * Deliberately stateless: this never touches Firestore. `recoverRsvp` is
  * what actually validates a code, at the moment the guest opens the icon —
@@ -28,20 +29,10 @@ export async function GET(
     return new Response("Not found", { status: 404 });
   }
 
-  const manifest = {
-    name: APP_NAME,
-    short_name: APP_NAME,
-    description: "Your invitation and your reply, saved.",
-    start_url: `/rsvp?recover=${code}`,
-    scope: "/",
-    display: "standalone",
-    background_color: "#fbf6ee",
-    theme_color: "#1f6f73",
-    icons: [
-      { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
-      { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
-    ],
-  };
+  const manifest = buildManifest(
+    `/rsvp?recover=${code}`,
+    "Your invitation and your reply, saved."
+  );
 
   return Response.json(manifest, {
     headers: {

@@ -21,7 +21,6 @@ import { doc, getDoc } from "firebase/firestore";
 import { getFirebase } from "@/lib/firebase/client";
 import {
   ACCENT_FILL,
-  ACCENT_TINT,
   dayKey,
   eventsForTier,
   isTier,
@@ -35,7 +34,13 @@ import {
 } from "@/content/wedding";
 import type { PrivateEvent } from "@/content/schema";
 import { myPrivateEvents } from "@/lib/firebase/privateEvents";
-import { eventCopy, scheduleCopy, type Lookup } from "@/i18n/weddingCopy";
+import {
+  colourName,
+  eventCopy,
+  scheduleCopy,
+  type Lookup,
+} from "@/i18n/weddingCopy";
+import { DressColours } from "@/components/DressColours";
 import { BOTTOM_TAB_BAR_HEIGHT } from "@/components/nav/BottomTabBar";
 import { AppShell } from "@/components/layout/AppShell";
 import { SingleWave } from "@/components/motifs";
@@ -99,6 +104,7 @@ function EventCard({
   locale: string;
   timeZone: string;
 }) {
+  const tl = useTranslations("landing");
   const copy = eventCopy(t, event);
   const highlightTime = event.highlight
     ? timeParts(event.highlight.at, locale, timeZone)
@@ -115,18 +121,22 @@ function EventCard({
       <p className="relative mt-1.5 font-sans text-[12.5px] text-driftwood-soft">
         {copy.daypart} · {copy.venueShort}
       </p>
-      <div className="relative mt-2.5 flex flex-wrap gap-1.5">
-        <span
-          className={`rounded-pill px-2.5 py-1 font-sans text-[10.5px] font-medium text-driftwood ${ACCENT_TINT[event.accent]}`}
-        >
-          {copy.dressCode}
-        </span>
-        {copy.highlightLabel && highlightTime && (
+      {copy.highlightLabel && highlightTime && (
+        <div className="relative mt-2.5 flex flex-wrap gap-1.5">
           <span className="rounded-pill bg-warmgold/15 px-2.5 py-1 font-sans text-[10.5px] font-medium text-clay">
             {copy.highlightLabel} · {highlightTime.main} {highlightTime.meridiem}
           </span>
-        )}
-      </div>
+        </div>
+      )}
+      <DressColours
+        className="relative mt-3"
+        palette={event.dressPalette}
+        accent={event.accent}
+        dressCode={copy.dressCode}
+        colourLabel={(name) => colourName(t, name)}
+        seeLabel={tl("seeColours")}
+        hideLabel={tl("hideColours")}
+      />
     </div>
   );
 }
@@ -144,6 +154,7 @@ function WeddingCard({
   timeZone: string;
   mainEventLabel: string;
 }) {
+  const tl = useTranslations("landing");
   const copy = eventCopy(t, event);
   const highlightTime = event.highlight
     ? timeParts(event.highlight.at, locale, timeZone)
@@ -161,16 +172,23 @@ function WeddingCard({
       <p className="relative mt-2 font-sans text-[13px] text-foam/85">
         {copy.daypart} · {copy.venueShort}
       </p>
-      <div className="relative mt-3 flex flex-wrap gap-1.5">
-        <span className="rounded-pill bg-white/20 px-2.5 py-1 font-sans text-[10.5px] font-medium text-foam">
-          {copy.dressCode}
-        </span>
-        {copy.highlightLabel && highlightTime && (
+      {copy.highlightLabel && highlightTime && (
+        <div className="relative mt-3 flex flex-wrap gap-1.5">
           <span className="rounded-pill bg-white/20 px-2.5 py-1 font-sans text-[10.5px] font-medium text-foam">
             {copy.highlightLabel} · {highlightTime.main} {highlightTime.meridiem}
           </span>
-        )}
-      </div>
+        </div>
+      )}
+      <DressColours
+        onDark
+        className="relative mt-3"
+        palette={event.dressPalette}
+        accent={event.accent}
+        dressCode={copy.dressCode}
+        colourLabel={(name) => colourName(t, name)}
+        seeLabel={tl("seeColours")}
+        hideLabel={tl("hideColours")}
+      />
     </div>
   );
 }
