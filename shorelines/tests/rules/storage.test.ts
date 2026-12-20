@@ -32,86 +32,111 @@ beforeEach(async () => {
   await testEnv.clearStorage();
 });
 
-describe("photos/{eventId}/{ownerUid}/{fileId}", () => {
-  it("is readable only by the couple — not by another guest, a coordinator, or a signed-out visitor", async () => {
-    const ownerStorage = testEnv.authenticatedContext("guest-1").storage();
+describe("gallery/{ownerUid}/{photoId} — the single wedding gallery", () => {
+  // A fresh id per test: the functions emulator's trigger also reacts to these
+  // uploads, so no test should depend on another's object being gone.
+  let PHOTO_ID = "";
+  let seq = 0;
+  beforeEach(() => {
+    seq += 1;
+    PHOTO_ID = `rules${Date.now().toString(36)}-${seq}`;
+  });
+
+  it("lets a guest upload an image under their own uid", async () => {
+    const guest = testEnv.authenticatedContext("guest-1").storage();
     await assertSucceeds(
-      uploadBytes(ref(ownerStorage, "photos/wedding/guest-1/f1.jpg"), SMALL_IMAGE, {
-        contentType: "image/jpeg",
-      })
+      uploadBytes(ref(guest, `gallery/guest-1/${PHOTO_ID}`), SMALL_IMAGE, { contentType: "image/jpeg" })
     );
+  });
 
-    const otherStorage = testEnv.authenticatedContext("guest-2").storage();
-    await assertFails(getBytes(ref(otherStorage, "photos/wedding/guest-1/f1.jpg")));
-
-    const coordinatorStorage = testEnv
-      .authenticatedContext("coordinator-1", { role: "coordinator" })
-      .storage();
-    await assertFails(getBytes(ref(coordinatorStorage, "photos/wedding/guest-1/f1.jpg")));
-
+  it("refuses another uid's folder, a signed-out visitor, a non-image and an oversized file", async () => {
+    const guest = testEnv.authenticatedContext("guest-1").storage();
+    await assertFails(
+      uploadBytes(ref(guest, `gallery/guest-2/${PHOTO_ID}`), SMALL_IMAGE, { contentType: "image/jpeg" })
+    );
     const anon = testEnv.unauthenticatedContext().storage();
-    await assertFails(getBytes(ref(anon, "photos/wedding/guest-1/f1.jpg")));
-
-    const coupleStorage = testEnv
-      .authenticatedContext("couple-1", { role: "couple" })
-      .storage();
-    await assertSucceeds(getBytes(ref(coupleStorage, "photos/wedding/guest-1/f1.jpg")));
+    await assertFails(
+      uploadBytes(ref(anon, `gallery/guest-1/${PHOTO_ID}`), SMALL_IMAGE, { contentType: "image/jpeg" })
+    );
+    await assertFails(
+      uploadBytes(ref(guest, `gallery/guest-1/${PHOTO_ID}`), SMALL_AUDIO, { contentType: "audio/mpeg" })
+    );
+    await assertFails(
+      uploadBytes(ref(guest, `gallery/guest-1/${PHOTO_ID}`), OVER_25MB, { contentType: "image/jpeg" })
+    );
   });
 
-  it("lets a guest write only under their own uid segment", async () => {
-    const ownerStorage = testEnv.authenticatedContext("guest-1").storage();
+  it("accepts a file between 15 and 25 MB, which the old per-event path refused", async () => {
+    const guest = testEnv.authenticatedContext("guest-1").storage();
     await assertSucceeds(
-      uploadBytes(ref(ownerStorage, "photos/wedding/guest-1/f1.jpg"), SMALL_IMAGE, {
-        contentType: "image/jpeg",
-      })
-    );
-
-    await assertFails(
-      uploadBytes(ref(ownerStorage, "photos/wedding/guest-2/f2.jpg"), SMALL_IMAGE, {
-        contentType: "image/jpeg",
-      })
+      uploadBytes(ref(guest, `gallery/guest-1/${PHOTO_ID}`), OVER_15MB, { contentType: "image/jpeg" })
     );
   });
 
-  it("refuses an oversized upload", async () => {
-    const ownerStorage = testEnv.authenticatedContext("guest-1").storage();
+  it("refuses a malformed photo id", async () => {
+    const guest = testEnv.authenticatedContext("guest-1").storage();
     await assertFails(
-      uploadBytes(ref(ownerStorage, "photos/wedding/guest-1/big.jpg"), OVER_15MB, {
-        contentType: "image/jpeg",
-      })
+      uploadBytes(ref(guest, "gallery/guest-1/short"), SMALL_IMAGE, { contentType: "image/jpeg" })
+    );
+    await assertFails(
+      uploadBytes(ref(guest, "gallery/guest-1/has.dots.in.it"), SMALL_IMAGE, { contentType: "image/jpeg" })
     );
   });
 
-  it("refuses a non-image content type", async () => {
-    const ownerStorage = testEnv.authenticatedContext("guest-1").storage();
-    await assertFails(
-      uploadBytes(ref(ownerStorage, "photos/wedding/guest-1/f1.pdf"), SMALL_IMAGE, {
-        contentType: "application/pdf",
-      })
+  it("is create-only: an uploaded photo can't be overwritten or deleted by its owner", async () => {
+    const guest = testEnv.authenticatedContext("guest-1").storage();
+    await assertSucceeds(
+      uploadBytes(ref(guest, `gallery/guest-1/${PHOTO_ID}`), SMALL_IMAGE, { contentType: "image/jpeg" })
     );
+    await assertFails(
+      uploadBytes(ref(guest, `gallery/guest-1/${PHOTO_ID}`), SMALL_IMAGE, { contentType: "image/jpeg" })
+    );
+    await assertFails(deleteObject(ref(guest, `gallery/guest-1/${PHOTO_ID}`)));
   });
 
-  it("can only be deleted by the couple, not the uploader or a coordinator", async () => {
-    await testEnv.withSecurityRulesDisabled(async (ctx) => {
-      await uploadBytes(
-        ref(ctx.storage(), "photos/wedding/guest-1/f1.jpg"),
-        SMALL_IMAGE,
-        { contentType: "image/jpeg" }
+  it("lets only the couple read an original", async () => {
+    const guest = testEnv.authenticatedContext("guest-1").storage();
+    await assertSucceeds(
+      uploadBytes(ref(guest, `gallery/guest-1/${PHOTO_ID}`), SMALL_IMAGE, { contentType: "image/jpeg" })
+    );
+    await assertFails(getBytes(ref(guest, `gallery/guest-1/${PHOTO_ID}`)));
+    const coordinator = testEnv.authenticatedContext("coord-1", { role: "coordinator" }).storage();
+    await assertFails(getBytes(ref(coordinator, `gallery/guest-1/${PHOTO_ID}`)));
+    const photographer = testEnv.authenticatedContext("photog-1", { role: "photographer" }).storage();
+    await assertFails(getBytes(ref(photographer, `gallery/guest-1/${PHOTO_ID}`)));
+    const couple = testEnv.authenticatedContext("couple-1", { role: "couple" }).storage();
+    await assertSucceeds(getBytes(ref(couple, `gallery/guest-1/${PHOTO_ID}`)));
+  });
+
+  it("closes gallery-derived/ to every client — copies are served by token URL only", async () => {
+    const couple = testEnv.authenticatedContext("couple-1", { role: "couple" }).storage();
+    await assertFails(
+      uploadBytes(ref(couple, `gallery-derived/${PHOTO_ID}/display.jpg`), SMALL_IMAGE, { contentType: "image/jpeg" })
+    );
+    await assertFails(getBytes(ref(couple, `gallery-derived/${PHOTO_ID}/display.jpg`)));
+  });
+});
+
+describe("official photographers — official-proxies/ and official- gallery folders", () => {
+  it("closes official-proxies/ to every client — previews are served by token URL only", async () => {
+    for (const role of ["admin", "couple", "photographer"]) {
+      const db = testEnv.authenticatedContext(`${role}-1`, { role }).storage();
+      await assertFails(getBytes(ref(db, "official-proxies/abc.jpg")));
+      await assertFails(
+        uploadBytes(ref(db, "official-proxies/abc.jpg"), SMALL_IMAGE, { contentType: "image/jpeg" })
       );
-    });
+    }
+  });
 
-    const ownerStorage = testEnv.authenticatedContext("guest-1").storage();
-    await assertFails(deleteObject(ref(ownerStorage, "photos/wedding/guest-1/f1.jpg")));
-
-    const coordinatorStorage = testEnv
-      .authenticatedContext("coordinator-1", { role: "coordinator" })
-      .storage();
-    await assertFails(deleteObject(ref(coordinatorStorage, "photos/wedding/guest-1/f1.jpg")));
-
-    const coupleStorage = testEnv
-      .authenticatedContext("couple-1", { role: "couple" })
-      .storage();
-    await assertSucceeds(deleteObject(ref(coupleStorage, "photos/wedding/guest-1/f1.jpg")));
+  it("refuses a client writing into an official- gallery folder, even under its own uid", async () => {
+    // Only reachable with a uid that starts official-, which Firebase Auth
+    // never issues — the rule is there in case one ever is.
+    const sneaky = testEnv.authenticatedContext("official-photog1").storage();
+    await assertFails(
+      uploadBytes(ref(sneaky, "gallery/official-photog1/abcdefgh1234"), SMALL_IMAGE, {
+        contentType: "image/jpeg",
+      })
+    );
   });
 });
 

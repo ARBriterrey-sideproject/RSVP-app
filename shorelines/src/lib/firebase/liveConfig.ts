@@ -46,6 +46,20 @@ export interface LiveConfigUpdate {
   stream?: { videoId: string } | null;
   /** Whether guests may post in chat. Couple rank. */
   chatOpen?: boolean;
+  /** The single gallery's switch. Couple rank. */
+  galleryOpen?: boolean;
+  /** ISO 8601 with offset; `null` puts the compiled close date back. */
+  photoUploadsCloseAt?: string | null;
+  /** An https:// link; `null` or `""` removes it. */
+  photographerGalleryUrl?: string | null;
+  /** Face search's kill switch. Couple rank. */
+  faceSearchEnabled?: boolean;
+  /** Gallery downloads' kill switch. Couple rank. */
+  downloadsEnabled?: boolean;
+  /** Full-size gallery downloads. Couple rank. */
+  originalDownloads?: boolean;
+  /** YYYY-MM-DD the gallery stays online until; `null` restores the compiled date. Admin rank. */
+  galleryKeepUntil?: string | null;
 }
 
 /**

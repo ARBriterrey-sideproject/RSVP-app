@@ -1,49 +1,46 @@
-import { randomBytes, randomUUID } from "node:crypto";
-import { initializeApp } from "firebase-admin/app";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { getAuth } from "firebase-admin/auth";
-import { FieldValue, Timestamp, getFirestore } from "firebase-admin/firestore";
+import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
+import { onObjectFinalized } from "firebase-functions/v2/storage";
 import { logger } from "firebase-functions/v2";
+import { parse as parseExif } from "exifr";
+import sharp from "sharp";
 import { isProfane } from "./profanity";
-
-initializeApp();
-const db = getFirestore();
-
-// asia-south1 (Mumbai) — guests and the couple are in India; this is the
-// nearest region and it must match getFunctions(app, region) on the client.
-const REGION = "asia-south1";
-
-// Set by the Functions emulator itself (firebase-tools), not something this
-// repo configures. App Check is enforced everywhere except under the
-// emulator, since there is no App Check emulator wired up (see
-// firebase.json) and the client skips initializeAppCheck for the same
-// reason — see the USE_EMULATOR branch in src/lib/firebase/client.ts.
-const ENFORCE_APP_CHECK = process.env.FUNCTIONS_EMULATOR !== "true";
+import { officialUploadFor, readPhotoLimits } from "./cameraRelay";
+import { creditFor } from "./galleryCredits";
+import { CAPTURE_TAGS, captureFromExif } from "./galleryExif";
+import { eventAt, liveWindows } from "./gallerySort";
+import {
+  ENFORCE_APP_CHECK,
+  EVENT_IDS,
+  EVENT_START_TIMES,
+  GALLERY_PHOTO_ID,
+  RANK,
+  REGION,
+  STAFF_ROLES,
+  type StaffRole,
+  assert,
+  db,
+  CAMERA_SLUG,
+  MAX_CAMERAS_PER_ACCOUNT,
+  camerasOf,
+  claimsFor,
+  effectiveHiddenIds,
+  hasPhotoAccess,
+  parseHttpsUrl,
+  parseInstant,
+  rankOf,
+  rejectPhotographer,
+  rosterIdentity,
+  rotateDownloadToken,
+  saveDerivedCopy,
+  storageTokenUrl,
+} from "./shared";
 
 const TIERS = ["full", "wedding_only", "reception_only"] as const;
 type Tier = (typeof TIERS)[number];
-
-const EVENT_IDS = [
-  "engagement",
-  "mehendi",
-  "haldi",
-  "sangeet",
-  "wedding",
-  "reception",
-] as const;
-
-/**
- * Events hidden from guests until a `hiddenEventIds` saved to `config/live`
- * replaces this list. Mirrors `hiddenEventIds` in src/content/wedding.config.ts
- * — functions don't import the config, so change both together.
- */
-const DEFAULT_HIDDEN_EVENT_IDS: readonly string[] = ["mehendi"];
-
-/** The overlay's saved list when there is one, else the compiled default. */
-function effectiveHiddenIds(saved: unknown): readonly unknown[] {
-  return Array.isArray(saved) ? saved : DEFAULT_HIDDEN_EVENT_IDS;
-}
 
 const DIETARY = ["vegetarian", "non_vegetarian"] as const;
 
@@ -51,25 +48,6 @@ const TRANSPORT_MODES = ["airplane", "train", "self"] as const;
 type TransportMode = (typeof TRANSPORT_MODES)[number];
 
 const LOCALES = ["en", "hi", "kn", "or"] as const;
-
-/**
- * Staff roles. Nested, not overlapping — see src/lib/auth/roles.ts, which holds
- * the same table for the client, and roleRank() in firestore.rules.
- */
-const STAFF_ROLES = ["coordinator", "couple", "admin"] as const;
-type StaffRole = (typeof STAFF_ROLES)[number];
-
-const RANK: Record<StaffRole, number> = {
-  coordinator: 1,
-  couple: 2,
-  admin: 3,
-};
-
-function rankOf(role: unknown): number {
-  return (STAFF_ROLES as readonly string[]).includes(role as string)
-    ? RANK[role as StaffRole]
-    : 0;
-}
 
 /**
  * Who gets which role, keyed by email address.
@@ -163,37 +141,6 @@ function staffPhoneRoster(): Record<string, StaffRole> {
 }
 
 /**
- * One identity string per person, whichever way they sign in:
- * `email:<lowercased>` or `phone:<e164>`. Both rosters above, the approval
- * collection below, and `staffPhotoAccess` all key off this same space, so a
- * coordinator who switches from a password to Google keeps everything.
- *
- * Email is preferred over phone when a token carries both, matching the branch
- * order in `syncRole`.
- */
-function rosterIdentity(
-  auth: { token: { email?: unknown; phone_number?: unknown } } | undefined
-): string | null {
-  const email = String(auth?.token.email ?? "").trim().toLowerCase();
-  if (email) return `email:${email}`;
-  const phone = String(auth?.token.phone_number ?? "").trim();
-  if (phone) return `phone:${phone}`;
-  return null;
-}
-
-/**
- * A coordinator has no photo access by default (see the tightened `photos/`
- * rule in storage.rules) — the couple opts specific people in, one at a time,
- * via `setStaffPhotoAccess`. Couple and admin never need an entry: they pass
- * by rank.
- */
-async function hasPhotoAccess(identity: string | null): Promise<boolean> {
-  if (!identity) return false;
-  const snap = await db.collection("staffPhotoAccess").doc(identity).get();
-  return snap.get("allowed") === true;
-}
-
-/**
  * ── The approval roster ──────────────────────────────────────────────────
  *
  * `staffAccess/{identity}` is the day-to-day way someone gets a role: they
@@ -230,6 +177,8 @@ const MAX_PENDING_STAFF_REQUESTS = 50;
 interface StaffAccessRecord {
   status: StaffAccessStatus;
   role: StaffRole | null;
+  /** A photographer's cameras; empty for everyone else. */
+  cameras: string[];
 }
 
 /**
@@ -250,7 +199,20 @@ async function readStaffAccess(
     role: (STAFF_ROLES as readonly string[]).includes(role as string)
       ? (role as StaffRole)
       : null,
+    cameras: normaliseCameras(snap.get("cameras")),
   };
+}
+
+/** A stored camera list, cleaned: valid slugs only, deduped, capped. */
+function normaliseCameras(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const ok = raw.filter((c): c is string => typeof c === "string" && CAMERA_SLUG.test(c));
+  return [...new Set(ok)].slice(0, MAX_CAMERAS_PER_ACCOUNT);
+}
+
+/** Same cameras, order-insensitive. */
+function sameCameras(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && [...a].sort().join(",") === [...b].sort().join(",");
 }
 
 /** Whether this identity is pinned by a deploy-time roster entry. */
@@ -304,10 +266,6 @@ interface SubmitRsvpPayload {
   travel?: unknown;
   phone?: unknown;
   wantsUpdates?: unknown;
-}
-
-function assert(condition: boolean, message: string): asserts condition {
-  if (!condition) throw new HttpsError("invalid-argument", message);
 }
 
 /**
@@ -567,6 +525,7 @@ export const submitRsvp = onCall(
         "Sign in before submitting an RSVP."
       );
     }
+    rejectPhotographer(request.auth);
 
     const payload = (request.data ?? {}) as SubmitRsvpPayload;
 
@@ -974,6 +933,7 @@ export const getMyPrivateEvents = onCall(
     if (!uid) {
       throw new HttpsError("unauthenticated", "Sign in first.");
     }
+    rejectPhotographer(request.auth);
 
     const guest = await db.collection("rsvps").doc(uid).get();
     const ids = guest.get("invitedPrivateEventIds");
@@ -1136,11 +1096,15 @@ export const syncRole = onCall(
       const assigned = pinned ?? (record?.status === "approved" ? record.role : null);
       const access: StaffAccessStatus | null = pinned ? "approved" : record?.status ?? null;
       const photoAccess = assigned
-        ? rankOf(assigned) >= RANK.couple || (await hasPhotoAccess(identity))
+        ? rankOf(assigned) >= RANK.couple ||
+          (rankOf(assigned) >= RANK.coordinator && (await hasPhotoAccess(identity)))
         : false;
-      if (assigned === current) return { role: assigned, changed: false, photoAccess, access };
+      const cameras = assigned === "photographer" ? record?.cameras ?? [] : [];
+      if (assigned === current && sameCameras(cameras, camerasOf(auth.token as Record<string, unknown>))) {
+        return { role: assigned, changed: false, photoAccess, access };
+      }
 
-      await getAuth().setCustomUserClaims(auth.uid, assigned ? { role: assigned } : {});
+      await getAuth().setCustomUserClaims(auth.uid, claimsFor(assigned, cameras));
 
       logger.info("staff role updated (phone)", {
         uid: auth.uid,
@@ -1173,14 +1137,18 @@ export const syncRole = onCall(
     // — the client can't read `staffAccess` itself, the rules deny it.
     const access: StaffAccessStatus | null = pinned ? "approved" : record?.status ?? null;
     const photoAccess = assigned
-      ? rankOf(assigned) >= RANK.couple || (await hasPhotoAccess(identity))
+      ? rankOf(assigned) >= RANK.couple ||
+          (rankOf(assigned) >= RANK.coordinator && (await hasPhotoAccess(identity)))
       : false;
 
-    if (assigned === current) return { role: assigned, changed: false, photoAccess, access };
+    const cameras = assigned === "photographer" ? record?.cameras ?? [] : [];
+    if (assigned === current && sameCameras(cameras, camerasOf(auth.token as Record<string, unknown>))) {
+      return { role: assigned, changed: false, photoAccess, access };
+    }
 
     // Replacing the whole claim object, not merging: dropping off the roster
     // has to actually remove the role, not leave a stale one behind.
-    await getAuth().setCustomUserClaims(auth.uid, assigned ? { role: assigned } : {});
+    await getAuth().setCustomUserClaims(auth.uid, claimsFor(assigned, cameras));
 
     logger.info("staff role updated", {
       uid: auth.uid,
@@ -1208,10 +1176,12 @@ export const syncRole = onCall(
 export const getStaffRoster = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK, secrets: ["STAFF_ROSTER", "STAFF_PHONE_ROSTER"] },
   async (request) => {
-    if (rankOf(request.auth?.token.role) < RANK.admin) {
+    // manageStaff = couple (3): the couple see the panel to decide requests
+    // for the roles below them. Keep in sync with src/lib/auth/roles.ts.
+    if (rankOf(request.auth?.token.role) < RANK.couple) {
       throw new HttpsError(
         "permission-denied",
-        "Only an admin can view the staff roster."
+        "Only the couple or an admin can view the staff roster."
       );
     }
 
@@ -1240,6 +1210,7 @@ export const getStaffRoster = onCall(
         role: (STAFF_ROLES as readonly string[]).includes(doc.get("role"))
           ? (doc.get("role") as StaffRole)
           : null,
+        cameras: normaliseCameras(doc.get("cameras")),
         displayName: doc.get("displayName") ?? null,
         requestedAt: isoOrNull(doc.get("requestedAt")),
         decidedAt: isoOrNull(doc.get("decidedAt")),
@@ -1367,16 +1338,21 @@ export const requestStaffAccess = onCall(
 export const decideStaffAccess = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK, secrets: ["STAFF_ROSTER", "STAFF_PHONE_ROSTER"] },
   async (request) => {
-    if (rankOf(request.auth?.token.role) < RANK.admin) {
+    // Couple rank may decide, but only below itself: an admin decides couple
+    // and admin requests. Keep in sync with grantableRoles() in
+    // src/lib/auth/roles.ts.
+    const callerRank = rankOf(request.auth?.token.role);
+    if (callerRank < RANK.couple) {
       throw new HttpsError(
         "permission-denied",
-        "Only an admin can decide staff access."
+        "Only the couple or an admin can decide staff access."
       );
     }
 
-    const { identity, role } = (request.data ?? {}) as {
+    const { identity, role, cameras: rawCameras } = (request.data ?? {}) as {
       identity?: unknown;
       role?: unknown;
+      cameras?: unknown;
     };
     assert(
       typeof identity === "string" && /^(email|phone):.+$/.test(identity),
@@ -1388,6 +1364,15 @@ export const decideStaffAccess = onCall(
       "role must be a staff role or null"
     );
     const decided = (role as StaffRole | null) ?? null;
+    // Cameras only mean something for a photographer; anyone else stores none.
+    assert(
+      rawCameras === undefined ||
+        (Array.isArray(rawCameras) &&
+          rawCameras.length <= MAX_CAMERAS_PER_ACCOUNT &&
+          rawCameras.every((c) => typeof c === "string" && CAMERA_SLUG.test(c))),
+      "cameras must be a short list of camera folder names"
+    );
+    const cameras = decided === "photographer" ? normaliseCameras(rawCameras) : [];
 
     const callerIdentity = rosterIdentity(request.auth);
     if (identity === callerIdentity) {
@@ -1409,9 +1394,23 @@ export const decideStaffAccess = onCall(
       throw new HttpsError("not-found", "No such access request.");
     }
 
+    // Below admin, both the role being given and the role being taken away
+    // must sit under the caller's rank — so the couple can't grant couple or
+    // admin, nor deny or demote someone an admin has already made one.
+    if (callerRank < RANK.admin) {
+      const current = snap.get("status") === "approved" ? snap.get("role") : null;
+      if (rankOf(decided) >= callerRank || rankOf(current) >= callerRank) {
+        throw new HttpsError(
+          "permission-denied",
+          "Only an admin can grant or change couple or admin access."
+        );
+      }
+    }
+
     await ref.update({
       status: decided ? "approved" : "denied",
       role: decided,
+      cameras,
       decidedAt: FieldValue.serverTimestamp(),
       decidedBy: request.auth?.uid ?? null,
       decidedByIdentity: callerIdentity,
@@ -1429,7 +1428,7 @@ export const decideStaffAccess = onCall(
           : await getAuth().getUserByPhoneNumber(value);
       const verified = identity.startsWith("phone:") || user.emailVerified;
       if (verified || !decided) {
-        await getAuth().setCustomUserClaims(user.uid, decided ? { role: decided } : {});
+        await getAuth().setCustomUserClaims(user.uid, claimsFor(decided, cameras));
         applied = true;
       }
     } catch (error) {
@@ -1445,15 +1444,15 @@ export const decideStaffAccess = onCall(
       applied,
     });
 
-    return { ok: true, identity, role: decided, applied };
+    return { ok: true, identity, role: decided, cameras, applied };
   }
 );
 
 /**
  * Grants or revokes one specific coordinator's photo-view access. Admin-only,
- * same as `setAlbumVisibility` — this shapes who gets access rather than just
- * using it. Couple and admin identities never need an entry here since they
- * pass the rank check in `listEventPhotos` regardless; writing or deleting a
+ * because this shapes who gets access rather than just using it. Couple and
+ * admin identities never need an entry here since they pass the rank checks
+ * in the firestore rules and `getGalleryOriginal` regardless; writing or deleting a
  * grant for one of them would be accepted but is simply never read.
  */
 export const setStaffPhotoAccess = onCall(
@@ -1500,83 +1499,6 @@ export const setStaffPhotoAccess = onCall(
 );
 
 /**
- * Server-side photo listing so a granted coordinator can browse an event's
- * uploads without direct Storage SDK access — storage.rules' `photos/` read
- * is couple-rank-only, so this callable (Admin SDK, bypasses those rules) is
- * the only way a granted coordinator sees them. Couple/admin call this too,
- * for one consistent code path on the client, even though the rules would
- * also let them read directly.
- */
-export const listEventPhotos = onCall(
-  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
-  async (request) => {
-    const rank = rankOf(request.auth?.token.role);
-    if (rank < RANK.coordinator) {
-      throw new HttpsError(
-        "permission-denied",
-        "You need a staff account to view photos."
-      );
-    }
-    if (rank < RANK.couple) {
-      const identity = rosterIdentity(request.auth);
-      if (!(await hasPhotoAccess(identity))) {
-        throw new HttpsError(
-          "permission-denied",
-          "You don't have access to this event's photos."
-        );
-      }
-    }
-
-    const { eventId } = (request.data ?? {}) as { eventId?: unknown };
-    assert(
-      typeof eventId === "string" &&
-        Object.prototype.hasOwnProperty.call(EVENT_START_TIMES, eventId),
-      "eventId is not a recognised event"
-    );
-
-    const bucket = getStorage().bucket();
-    const [files] = await bucket.getFiles({ prefix: `photos/${eventId}/` });
-
-    // Firebase download-token URLs, not getSignedUrl(): signing needs a
-    // service-account private key or IAM signBlob permission on the
-    // function's own runtime service account, neither of which exists
-    // against the Storage emulator and neither of which Cloud Functions
-    // Gen2 grants by default — getSignedUrl() throws SigningError in both
-    // places. A download token is plain Storage object metadata, served by
-    // the same /v0/b/.../o/... REST endpoint the client SDK's
-    // getDownloadURL() uses, so it needs no signing and works identically
-    // against the emulator and in production.
-    const emulatorHost = process.env.STORAGE_EMULATOR_HOST;
-    const base = emulatorHost
-      ? `${emulatorHost.replace(/\/$/, "")}/v0`
-      : "https://firebasestorage.googleapis.com/v0";
-
-    const photos = await Promise.all(
-      files.map(async (file) => {
-        const [metadata] = await file.getMetadata();
-        let token = metadata.metadata?.firebaseStorageDownloadTokens
-          ?.toString()
-          .split(",")[0];
-        if (!token) {
-          token = randomUUID();
-          await file.setMetadata({
-            metadata: { firebaseStorageDownloadTokens: token },
-          });
-        }
-        const url = `${base}/b/${encodeURIComponent(bucket.name)}/o/${encodeURIComponent(file.name)}?alt=media&token=${token}`;
-        return {
-          fullPath: file.name,
-          name: file.name.split("/").pop() ?? file.name,
-          url,
-        };
-      })
-    );
-
-    return { photos };
-  }
-);
-
-/**
  * The QR/share code. 10 chars from an unambiguous alphabet (no O/0, I/1) —
  * ~50 bits, which is far past guessable, and still readable if someone has to
  * type it off a printed card.
@@ -1606,30 +1528,11 @@ function newRecoveryCode(): string {
  * v2 guest features: chat, memories, polls, song requests, photo albums.
  * ---------------------------------------------------------------------- */
 
-/**
- * Fallback event windows, duplicated from wedding.config.ts because Functions
- * is a separate npm package with no import path into src/content — same
- * precedent as RANK/STAFF_ROLES above, which duplicate src/lib/auth/roles.ts
- * for the same reason. Overridden by config/live's events.{eventId} when the
- * couple has moved a time, same overlay-first-then-literal order the client
- * reads through. A schedule change in wedding.config.ts needs a matching edit
- * here or the song-request cutoff silently desyncs from what guests see.
- */
-const EVENT_START_TIMES: Record<string, { startsAt: string; endsAt: string }> = {
-  engagement: { startsAt: "2026-12-28T17:00:00+05:30", endsAt: "2026-12-28T18:30:00+05:30" },
-  mehendi: { startsAt: "2026-12-29T13:00:00+05:30", endsAt: "2026-12-29T15:00:00+05:30" },
-  haldi: { startsAt: "2026-12-29T08:00:00+05:30", endsAt: "2026-12-29T10:00:00+05:30" },
-  sangeet: { startsAt: "2026-12-29T18:30:00+05:30", endsAt: "2026-12-29T21:30:00+05:30" },
-  wedding: { startsAt: "2026-12-30T10:00:00+05:30", endsAt: "2026-12-30T14:00:00+05:30" },
-  reception: { startsAt: "2026-12-30T18:30:00+05:30", endsAt: "2026-12-30T21:00:00+05:30" },
-};
-
 const CHAT_COOLDOWN_MS = 3_000;
 const MAX_CHAT_LEN = 500;
 const MAX_SONG_LEN = 120;
 const MAX_ARTIST_LEN = 120;
 const SONG_REQUEST_CUTOFF_MS = 60 * 60 * 1000;
-const ALBUM_VISIBILITIES = ["shared", "private"] as const;
 
 /**
  * Whether the caller proved a phone number — what the RSVP gate requires and
@@ -1666,6 +1569,7 @@ export const sendChatMessage = onCall(
     if (!uid) {
       throw new HttpsError("unauthenticated", "Sign in before sending a message.");
     }
+    rejectPhotographer(request.auth);
 
     const rank = rankOf(request.auth?.token.role);
     const isStaffCaller = rank >= RANK.coordinator;
@@ -1893,6 +1797,7 @@ export const castVote = onCall(
     if (!uid) {
       throw new HttpsError("unauthenticated", "Sign in before voting.");
     }
+    rejectPhotographer(request.auth);
 
     const { pollId, optionId } = (request.data ?? {}) as {
       pollId?: unknown;
@@ -1947,6 +1852,7 @@ export const submitSongRequest = onCall(
     if (!uid) {
       throw new HttpsError("unauthenticated", "Sign in before requesting a song.");
     }
+    rejectPhotographer(request.auth);
 
     const { eventId, title, artist, note } = (request.data ?? {}) as {
       eventId?: unknown;
@@ -2000,72 +1906,12 @@ export const submitSongRequest = onCall(
   }
 );
 
-/**
- * Per-event shared/private toggle for uploaded photos. Admin-only
- * (`manageAlbums`) — the couple decides that per role in
- * src/lib/auth/roles.ts, kept in sync here.
- */
-export const setAlbumVisibility = onCall(
-  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
-  async (request) => {
-    if (rankOf(request.auth?.token.role) < RANK.admin) {
-      throw new HttpsError(
-        "permission-denied",
-        "Only an admin can change album visibility."
-      );
-    }
-
-    const { eventId, visibility } = (request.data ?? {}) as {
-      eventId?: unknown;
-      visibility?: unknown;
-    };
-    assert(
-      typeof eventId === "string" &&
-        Object.prototype.hasOwnProperty.call(EVENT_START_TIMES, eventId),
-      "eventId is not a recognised event"
-    );
-    assert(
-      typeof visibility === "string" &&
-        (ALBUM_VISIBILITIES as readonly string[]).includes(visibility),
-      'visibility must be "shared" or "private"'
-    );
-
-    await db
-      .collection("albumSettings")
-      .doc(eventId)
-      .set({
-        visibility,
-        updatedAt: FieldValue.serverTimestamp(),
-        updatedBy: request.auth?.uid ?? null,
-      });
-
-    return { ok: true, eventId, visibility };
-  }
-);
-
 /* -------------------------------------------------------------------------
  * The runtime overlay — config/live.
  * ---------------------------------------------------------------------- */
 
-/**
- * ISO 8601 instant with an explicit offset, e.g. 2026-12-29T11:28:00+05:30.
- *
- * `Date.parse` alone is far too permissive — it accepts "December 29" and
- * resolves it against the current year in the *server's* zone, so a half-typed
- * value would be stored as a real timestamp in the wrong place instead of being
- * rejected. The shape has to be checked before the value is.
- */
-const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?([+-]\d{2}:\d{2}|Z)$/;
-
 const MAX_SCHEDULE_KEYS = 40;
 const MAX_CONTACTS = 20;
-
-function parseInstant(value: unknown, field: string): string {
-  assert(typeof value === "string", `${field} must be a string`);
-  assert(INSTANT.test(value as string), `${field} must be an ISO 8601 instant`);
-  assert(!Number.isNaN(Date.parse(value as string)), `${field} is not a real date`);
-  return value as string;
-}
 
 /**
  * Writes the couple's runtime edits to `config/live`.
@@ -2107,6 +1953,13 @@ export const updateWeddingLive = onCall(
       hiddenEventIds,
       stream,
       chatOpen,
+      galleryOpen,
+      photoUploadsCloseAt,
+      photographerGalleryUrl,
+      faceSearchEnabled,
+      downloadsEnabled,
+      originalDownloads,
+      galleryKeepUntil,
     } = (request.data ?? {}) as {
       events?: unknown;
       schedule?: unknown;
@@ -2115,6 +1968,13 @@ export const updateWeddingLive = onCall(
       hiddenEventIds?: unknown;
       stream?: unknown;
       chatOpen?: unknown;
+      galleryOpen?: unknown;
+      photoUploadsCloseAt?: unknown;
+      photographerGalleryUrl?: unknown;
+      faceSearchEnabled?: unknown;
+      downloadsEnabled?: unknown;
+      originalDownloads?: unknown;
+      galleryKeepUntil?: unknown;
     };
 
     const touchesTimes = events !== undefined || schedule !== undefined;
@@ -2123,17 +1983,26 @@ export const updateWeddingLive = onCall(
     const touchesHidden = hiddenEventIds !== undefined;
     const touchesStream = stream !== undefined;
     const touchesChatOpen = chatOpen !== undefined;
+    const touchesGallery =
+      galleryOpen !== undefined ||
+      photoUploadsCloseAt !== undefined ||
+      photographerGalleryUrl !== undefined ||
+      faceSearchEnabled !== undefined ||
+      downloadsEnabled !== undefined ||
+      originalDownloads !== undefined ||
+      galleryKeepUntil !== undefined;
     assert(
       touchesTimes ||
         touchesContacts ||
         touchesSongOverride ||
         touchesHidden ||
         touchesStream ||
-        touchesChatOpen,
+        touchesChatOpen ||
+        touchesGallery,
       "Nothing to update."
     );
 
-    // Stream and chat gating: couple (2), like the schedule. Keep in sync
+    // Stream and chat gating: couple (3), like the schedule. Keep in sync
     // with CAPABILITIES in src/lib/auth/roles.ts.
     if ((touchesStream || touchesChatOpen) && rank < RANK.couple) {
       throw new HttpsError(
@@ -2142,7 +2011,16 @@ export const updateWeddingLive = onCall(
       );
     }
 
-    // editSchedule = couple (2). Keep in sync with CAPABILITIES in
+    // manageGallery = couple (3). Keep in sync with CAPABILITIES in
+    // src/lib/auth/roles.ts.
+    if (touchesGallery && rank < RANK.couple) {
+      throw new HttpsError(
+        "permission-denied",
+        "Only the couple can change the gallery settings."
+      );
+    }
+
+    // editSchedule = couple (3). Keep in sync with CAPABILITIES in
     // src/lib/auth/roles.ts.
     if ((touchesTimes || touchesHidden) && rank < RANK.couple) {
       throw new HttpsError(
@@ -2151,12 +2029,12 @@ export const updateWeddingLive = onCall(
       );
     }
 
-    // overrideSongDeadline = admin (3). Keep in sync with CAPABILITIES in
+    // overrideSongDeadline = couple (3). Keep in sync with CAPABILITIES in
     // src/lib/auth/roles.ts.
-    if (touchesSongOverride && rank < RANK.admin) {
+    if (touchesSongOverride && rank < RANK.couple) {
       throw new HttpsError(
         "permission-denied",
-        "Only an admin can change the song-request cutoff."
+        "Only the couple can change the song-request cutoff."
       );
     }
 
@@ -2343,6 +2221,66 @@ export const updateWeddingLive = onCall(
       update.chatOpen = chatOpen;
     }
 
+    /*
+     * The single gallery's three runtime settings (docs/Single_Gallery_Plan.md).
+     * Flat scalars, so none of the merge-mask traps above apply. `null` on the
+     * two optional ones clears the override: the close date falls back to
+     * DEFAULT_PHOTO_UPLOADS_CLOSE_AT, the photographer link disappears.
+     */
+    if (galleryOpen !== undefined) {
+      assert(typeof galleryOpen === "boolean", "galleryOpen must be a boolean");
+      update.galleryOpen = galleryOpen;
+    }
+    if (faceSearchEnabled !== undefined) {
+      assert(
+        typeof faceSearchEnabled === "boolean",
+        "faceSearchEnabled must be a boolean"
+      );
+      update.faceSearchEnabled = faceSearchEnabled;
+    }
+    // Gallery downloads (docs/face-search/Gallery_Extras.md). Read with these
+    // defaults by getGalleryDownload and src/content/overlay.ts: downloads on,
+    // full size off.
+    if (downloadsEnabled !== undefined) {
+      assert(typeof downloadsEnabled === "boolean", "downloadsEnabled must be a boolean");
+      update.downloadsEnabled = downloadsEnabled;
+    }
+    if (originalDownloads !== undefined) {
+      assert(typeof originalDownloads === "boolean", "originalDownloads must be a boolean");
+      update.originalDownloads = originalDownloads;
+    }
+    // How long the gallery stays online: a 3-month base, extended for a fee.
+    // Admin only — the couple can't extend their own hosting. `null` returns
+    // to the compiled date.
+    if (galleryKeepUntil !== undefined) {
+      if (rank < RANK.admin) {
+        throw new HttpsError("permission-denied", "Only an admin can change how long photos are kept.");
+      }
+      if (galleryKeepUntil === null) {
+        update.galleryKeepUntil = FieldValue.delete();
+      } else {
+        assert(
+          typeof galleryKeepUntil === "string" &&
+            /^\d{4}-\d{2}-\d{2}$/.test(galleryKeepUntil) &&
+            !Number.isNaN(Date.parse(`${galleryKeepUntil}T00:00:00+05:30`)),
+          "galleryKeepUntil must be a date, YYYY-MM-DD"
+        );
+        update.galleryKeepUntil = galleryKeepUntil;
+      }
+    }
+    if (photoUploadsCloseAt !== undefined) {
+      update.photoUploadsCloseAt =
+        photoUploadsCloseAt === null
+          ? FieldValue.delete()
+          : parseInstant(photoUploadsCloseAt, "photoUploadsCloseAt");
+    }
+    if (photographerGalleryUrl !== undefined) {
+      update.photographerGalleryUrl =
+        photographerGalleryUrl === null || photographerGalleryUrl === ""
+          ? FieldValue.delete()
+          : parseHttpsUrl(photographerGalleryUrl, "photographerGalleryUrl");
+    }
+
     await db.collection("config").doc("live").set(update, { merge: true });
 
     logger.info("wedding live config updated", {
@@ -2412,6 +2350,13 @@ export const getWeddingLive = onRequest(
         hiddenEventIds: data.hiddenEventIds,
         stream: data.stream,
         chatOpen: data.chatOpen,
+        galleryOpen: data.galleryOpen,
+        photoUploadsCloseAt: data.photoUploadsCloseAt,
+        photographerGalleryUrl: data.photographerGalleryUrl,
+        faceSearchEnabled: data.faceSearchEnabled,
+        downloadsEnabled: data.downloadsEnabled,
+        originalDownloads: data.originalDownloads,
+        galleryKeepUntil: data.galleryKeepUntil,
         updatedAt: data.updatedAt,
         updatedBy: data.updatedBy,
       });
@@ -2437,3 +2382,450 @@ function assertPlainObject(value: unknown, field: string): void {
     `${field} must be an object`
   );
 }
+
+/* -------------------------------------------------------------------------
+ * The single wedding gallery — docs/Single_Gallery_Plan.md.
+ *
+ * One gallery for the whole weekend instead of per-event albums. Guests upload
+ * originals to `gallery/{ownerUid}/{photoId}`; `processGalleryPhoto` reads the
+ * capture time, makes the display and thumbnail copies and writes
+ * `galleryPhotos/{photoId}`. Which event a photo belongs to is never stored —
+ * the client derives it from `capturedAt` and the live event times
+ * (src/lib/gallery/sections.ts), so a moved ceremony takes its photos with it,
+ * unless staff named one on approval (`eventOverride`).
+ *
+ * Approval-first: `visible` starts false and only `moderateGalleryPhoto`'s
+ * "approve" sets it, which refuses a photo with no event. The older per-event
+ * albums (`photos/{eventId}/…`, `listEventPhotos`, `setAlbumVisibility`,
+ * `albumSettings`) were retired with this.
+ * ---------------------------------------------------------------------- */
+
+/**
+ * A Storage trigger must run in a region compatible with the bucket's own
+ * location, which is not necessarily asia-south1 like the callables. CHECK the
+ * production bucket's location before deploying; the emulator doesn't care.
+ */
+const GALLERY_TRIGGER_REGION = REGION;
+
+/**
+ * Uploads after this are refused, unless `config/live.photoUploadsCloseAt`
+ * says otherwise. Mirrors `photos.uploadsCloseAt` in
+ * src/content/wedding.config.ts — Functions can't import it, so change both.
+ */
+const DEFAULT_PHOTO_UPLOADS_CLOSE_AT = "2027-01-15T23:59:59+05:30";
+
+// Per-uploader count and file sizes are editable: see readPhotoLimits
+// (config/photoLimits). The guest size can't exceed storage.rules' 25 MB.
+
+const GALLERY_ORIGINAL = /^gallery\/([^/]+)\/([A-Za-z0-9_-]{8,64})$/;
+
+/** Sharp on a phone, a 1080p projector, and a TV across a room. */
+const GALLERY_DISPLAY_EDGE = 2048;
+const GALLERY_THUMB_EDGE = 480;
+
+/**
+ * Runs once per uploaded original. Writes `galleryPhotos/{photoId}`, which is
+ * what every screen reads; nothing lists the bucket.
+ *
+ * Order matters: the cheap refusals (closed, too large, over the per-uploader
+ * cap) run before the 25 MB download. A refused upload has its original
+ * deleted and its doc marked `rejected`, so the guest's "My uploads" can say
+ * why rather than spin forever.
+ *
+ * Re-delivery is safe: a doc that has left `processing` is never redone. The
+ * storage rules allow `create` only, so a photoId can't be overwritten with
+ * new bytes; a client retry uses a fresh photoId and, if the first attempt had
+ * in fact landed, the sha256 check below catches the second copy.
+ */
+export const processGalleryPhoto = onObjectFinalized(
+  {
+    region: GALLERY_TRIGGER_REGION,
+    memory: "2GiB",
+    cpu: 1,
+    // A 48 MP decode is a few hundred MB; four at once stays well inside 2 GiB.
+    concurrency: 4,
+    maxInstances: 10,
+    timeoutSeconds: 120,
+  },
+  async (event) => {
+    const object = event.data;
+    const name = object.name ?? "";
+    const match = GALLERY_ORIGINAL.exec(name);
+    if (!match) return;
+    const [, ownerUid, photoId] = match;
+    // An official photographer's original, published by the relay after a
+    // human approved its preview (cameraRelay.ts). Null for every guest.
+    const official = await officialUploadFor(ownerUid, photoId);
+    const credit = await creditFor(ownerUid, official);
+
+    const bucket = getStorage().bucket(object.bucket);
+    const file = bucket.file(name);
+    const ref = db.collection("galleryPhotos").doc(photoId);
+
+    const existing = await ref.get();
+    if (existing.exists) {
+      if (existing.get("ownerUid") !== ownerUid) {
+        // The photoId is the doc id, so two uploaders can't share one. The
+        // first keeps it; the newcomer's bytes are refused.
+        logger.warn("gallery photoId collision", { photoId, ownerUid });
+        await file.delete().catch(() => {});
+        return;
+      }
+      if (existing.get("status") !== "processing") return;
+    }
+
+    const uploadedAt = Timestamp.fromDate(
+      object.timeCreated ? new Date(object.timeCreated) : new Date()
+    );
+    const base = {
+      ownerUid,
+      originalPath: name,
+      contentType: object.contentType ?? null,
+      bytes: Number(object.size) || null,
+      uploadedAt,
+      sourceGeneration: String(object.generation ?? ""),
+      source: official ? "official" : "guest",
+      ...(official ? { photographer: official.photographer } : {}),
+      ...(credit ? { credit } : {}),
+    };
+
+    const reject = async (reason: "closed" | "limit" | "too-large") => {
+      await file.delete().catch(() => {});
+      await ref.set({
+        ...base,
+        status: "rejected",
+        rejectedReason: reason,
+        visible: false,
+        slideshow: false,
+        processedAt: FieldValue.serverTimestamp(),
+      });
+      logger.info("gallery upload refused", { photoId, ownerUid, reason });
+    };
+
+    const live = (await db.collection("config").doc("live").get()).data() ?? {};
+    const closeAt = Date.parse(
+      typeof live.photoUploadsCloseAt === "string"
+        ? live.photoUploadsCloseAt
+        : DEFAULT_PHOTO_UPLOADS_CLOSE_AT
+    );
+    // The close date and per-uploader cap are for open guest uploads; an
+    // official shot was approved by a person and may arrive days later.
+    if (!official && Number.isFinite(closeAt) && Date.now() > closeAt) return reject("closed");
+    const limits = await readPhotoLimits();
+    const maxBytes = (official ? limits.maxOfficialMb : limits.maxOriginalMb) * 1024 * 1024;
+    if (Number(object.size) > maxBytes) return reject("too-large");
+
+    if (!official) {
+      const prior = await db
+        .collection("galleryPhotos")
+        .where("ownerUid", "==", ownerUid)
+        .count()
+        .get();
+      // `existing` (a crashed earlier run) is already counted in `prior`.
+      const others = prior.data().count - (existing.exists ? 1 : 0);
+      if (others >= limits.maxPerUploader) return reject("limit");
+    }
+
+    await ref.set({ ...base, status: "processing", visible: false, slideshow: false });
+
+    const [buffer] = await file.download();
+
+    // reviveValues: false keeps "YYYY:MM:DD HH:MM:SS" as written; see
+    // galleryExif.ts for why a revived Date would be wrong here.
+    const tags = await parseExif(buffer, {
+      pick: [...CAPTURE_TAGS],
+      reviveValues: false,
+      translateValues: false,
+    }).catch(() => null);
+    const capture = captureFromExif(tags);
+
+    const sha256 = createHash("sha256").update(buffer).digest("hex");
+    const twins = await db
+      .collection("galleryPhotos")
+      .where("sha256", "==", sha256)
+      .limit(5)
+      .get();
+    const twin = twins.docs.find(
+      (doc) => doc.id !== photoId && doc.get("status") !== "rejected"
+    );
+
+    let derived: {
+      displayPath: string;
+      thumbPath: string;
+      displayUrl: string;
+      thumbUrl: string;
+      width: number;
+      height: number;
+    } | null = null;
+    try {
+      // `rotate()` with no angle applies the EXIF orientation, so the copies
+      // stand upright with no metadata left to say otherwise. Sharp writes no
+      // metadata unless asked, so GPS and the rest stay in the original only.
+      const display = await sharp(buffer, { failOn: "none" })
+        .rotate()
+        .resize({
+          width: GALLERY_DISPLAY_EDGE,
+          height: GALLERY_DISPLAY_EDGE,
+          fit: "inside",
+          withoutEnlargement: true,
+        })
+        .jpeg({ quality: 85, mozjpeg: true })
+        .toBuffer({ resolveWithObject: true });
+      // From the display copy, not the original: one full decode per photo.
+      const thumb = await sharp(display.data)
+        .resize({
+          width: GALLERY_THUMB_EDGE,
+          height: GALLERY_THUMB_EDGE,
+          fit: "inside",
+          withoutEnlargement: true,
+        })
+        .jpeg({ quality: 75, mozjpeg: true })
+        .toBuffer();
+
+      const displayPath = `gallery-derived/${photoId}/display.jpg`;
+      const thumbPath = `gallery-derived/${photoId}/thumb.jpg`;
+      const [displayUrl, thumbUrl] = await Promise.all([
+        saveDerivedCopy(bucket, displayPath, display.data),
+        saveDerivedCopy(bucket, thumbPath, thumb),
+      ]);
+      derived = {
+        displayPath,
+        thumbPath,
+        displayUrl,
+        thumbUrl,
+        width: display.info.width,
+        height: display.info.height,
+      };
+    } catch (error) {
+      // Most likely HEIC, which the sharp build on Cloud Functions can't
+      // decode. The original is kept for the couple, and the capture time
+      // above was still read (exifr handles HEIC).
+      logger.warn("gallery preview failed", {
+        photoId,
+        contentType: object.contentType,
+        error: String(error),
+      });
+    }
+
+    // A human already approved an official shot's preview, so it goes straight
+    // into the gallery when its camera time places it in an event. Otherwise
+    // (no event, a duplicate, no preview) it waits in the Gallery panel like a
+    // guest's photo.
+    const autoEvent =
+      official && !official.retracted && derived && !twin
+        ? eventAt(capture.capturedAt, liveWindows(live, EVENT_START_TIMES))
+        : null;
+
+    await ref.set({
+      ...base,
+      status: derived ? "ready" : "failed",
+      capturedAt: capture.capturedAt ? Timestamp.fromDate(capture.capturedAt) : null,
+      capturedAtOffset: capture.offsetSource,
+      camera: capture.camera,
+      sha256,
+      duplicateOf: twin?.id ?? null,
+      // Approval-first: nothing reaches other guests until staff approve it
+      // (moderateGalleryPhoto "approve"), and approval needs an event, so an
+      // Uncategorized photo is never shown to guests.
+      visible: autoEvent !== null,
+      ...(autoEvent !== null
+        ? { moderatedAt: FieldValue.serverTimestamp(), moderatedBy: "review" }
+        : {}),
+      eventOverride: null,
+      slideshow: false,
+      displayPath: derived?.displayPath ?? null,
+      thumbPath: derived?.thumbPath ?? null,
+      displayUrl: derived?.displayUrl ?? null,
+      thumbUrl: derived?.thumbUrl ?? null,
+      width: derived?.width ?? null,
+      height: derived?.height ?? null,
+      processedAt: FieldValue.serverTimestamp(),
+    });
+  }
+);
+
+const GALLERY_ACTIONS = ["approve", "hide", "star", "unstar", "delete"] as const;
+type GalleryAction = (typeof GALLERY_ACTIONS)[number];
+
+/**
+ * Approve, hide, star for the slideshow, or delete one photo. Couple rank
+ * (`manageGallery`, decision D4): hiding a bad photo at 10pm can't wait for
+ * whoever has the admin laptop. The rules deny every client write to
+ * `galleryPhotos`, so this is the only way to change one.
+ */
+export const moderateGalleryPhoto = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    // manageGallery = couple (3). Keep in sync with CAPABILITIES in
+    // src/lib/auth/roles.ts.
+    if (rankOf(request.auth?.token.role) < RANK.couple) {
+      throw new HttpsError(
+        "permission-denied",
+        "Only the couple can change the gallery."
+      );
+    }
+
+    const { photoId, action, eventId } = (request.data ?? {}) as {
+      photoId?: unknown;
+      action?: unknown;
+      eventId?: unknown;
+    };
+    assert(
+      typeof photoId === "string" && GALLERY_PHOTO_ID.test(photoId),
+      "photoId is not valid"
+    );
+    assert(
+      eventId === undefined ||
+        eventId === null ||
+        (typeof eventId === "string" &&
+          (EVENT_IDS as readonly string[]).includes(eventId)),
+      "eventId is not a recognised event"
+    );
+    assert(
+      typeof action === "string" &&
+        (GALLERY_ACTIONS as readonly string[]).includes(action),
+      "action is not valid"
+    );
+
+    const ref = db.collection("galleryPhotos").doc(photoId as string);
+    const snap = await ref.get();
+    if (!snap.exists) {
+      throw new HttpsError("not-found", "That photo no longer exists.");
+    }
+    const photo = snap.data() ?? {};
+    const bucket = getStorage().bucket();
+    const audit = {
+      moderatedAt: FieldValue.serverTimestamp(),
+      moderatedBy: request.auth?.uid ?? null,
+    };
+
+    switch (action as GalleryAction) {
+      case "hide": {
+        const [displayUrl, thumbUrl] = await Promise.all([
+          rotateDownloadToken(bucket, photo.displayPath),
+          rotateDownloadToken(bucket, photo.thumbPath),
+        ]);
+        await ref.update({
+          visible: false,
+          slideshow: false,
+          ...(displayUrl ? { displayUrl } : {}),
+          ...(thumbUrl ? { thumbUrl } : {}),
+          ...audit,
+        });
+        break;
+      }
+      case "approve": {
+        // Guests see an approved photo only under an event, never under
+        // Uncategorized. So approval needs one: the event staff name now,
+        // one named earlier, or the one the camera's own time places it in.
+        assert(photo.status === "ready", "Only a processed photo can be approved.");
+        assert(
+          !photo.duplicateOf,
+          "That photo is marked as a duplicate. Hide it, or clear the duplicate mark first."
+        );
+        const live = (await db.collection("config").doc("live").get()).data() ?? {};
+        const captured =
+          photo.capturedAt instanceof Timestamp ? photo.capturedAt.toDate() : null;
+        const named =
+          typeof eventId === "string"
+            ? eventId
+            : typeof photo.eventOverride === "string"
+              ? photo.eventOverride
+              : null;
+        const placed = named ?? eventAt(captured, liveWindows(live, EVENT_START_TIMES));
+        assert(
+          placed !== null,
+          "Pick the event this photo is from before approving it."
+        );
+        await ref.update({
+          visible: true,
+          ...(typeof eventId === "string" ? { eventOverride: eventId } : {}),
+          ...audit,
+        });
+        break;
+      }
+      case "star":
+        assert(
+          photo.status === "ready" && photo.visible === true,
+          "Show the photo before adding it to the slideshow."
+        );
+        await ref.update({ slideshow: true, ...audit });
+        break;
+      case "unstar":
+        await ref.update({ slideshow: false, ...audit });
+        break;
+      case "delete":
+        await Promise.all(
+          [photo.originalPath, photo.displayPath, photo.thumbPath]
+            .filter((path): path is string => typeof path === "string" && path !== "")
+            .map((path) => bucket.file(path).delete().catch(() => {}))
+        );
+        await ref.delete();
+        break;
+    }
+
+    logger.info("gallery photo moderated", {
+      uid: request.auth?.uid,
+      photoId,
+      action,
+    });
+    return { ok: true, photoId, action };
+  }
+);
+
+/**
+ * A link to one untouched original — full resolution, EXIF and all, which is
+ * why it is never stored where guests can read it. Couple and admin by rank; a
+ * coordinator only with a live `staffPhotoAccess` grant.
+ */
+export const getGalleryOriginal = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const rank = rankOf(request.auth?.token.role);
+    if (rank < RANK.coordinator) {
+      throw new HttpsError(
+        "permission-denied",
+        "You need a staff account to view photos."
+      );
+    }
+    if (rank < RANK.couple && !(await hasPhotoAccess(rosterIdentity(request.auth)))) {
+      throw new HttpsError(
+        "permission-denied",
+        "You don't have access to guests' photos."
+      );
+    }
+
+    const { photoId } = (request.data ?? {}) as { photoId?: unknown };
+    assert(
+      typeof photoId === "string" && GALLERY_PHOTO_ID.test(photoId),
+      "photoId is not valid"
+    );
+    const snap = await db.collection("galleryPhotos").doc(photoId as string).get();
+    const path = snap.get("originalPath");
+    if (!snap.exists || typeof path !== "string" || snap.get("status") === "rejected") {
+      throw new HttpsError("not-found", "That photo no longer exists.");
+    }
+
+    const bucket = getStorage().bucket();
+    const file = bucket.file(path);
+    const [metadata] = await file.getMetadata().catch(() => [null]);
+    if (!metadata) {
+      throw new HttpsError("not-found", "That photo no longer exists.");
+    }
+    let token = metadata.metadata?.firebaseStorageDownloadTokens
+      ?.toString()
+      .split(",")[0];
+    if (!token) {
+      token = randomUUID();
+      await file.setMetadata({ metadata: { firebaseStorageDownloadTokens: token } });
+    }
+    return { url: storageTokenUrl(bucket.name, path, token) };
+  }
+);
+export * from "./faceSearch";
+
+export * from "./galleryExtras";
+
+export * from "./cameraRelay";
+
+export * from "./galleryCredits";

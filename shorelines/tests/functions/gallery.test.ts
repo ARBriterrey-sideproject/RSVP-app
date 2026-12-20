@@ -1,0 +1,770 @@
+import { createRequire } from "node:module";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { getStorage } from "firebase-admin/storage";
+import { adminApp, adminDb, callFunction, forgedToken, freshUid, PROJECT_ID } from "./env";
+
+/**
+ * The single gallery's server side, end to end against the emulators
+ * (docs/Single_Gallery_Plan.md): a real JPEG lands in `gallery/`, the
+ * Storage trigger reads its capture time and makes the copies, and the
+ * callables moderate it. Fixtures are generated with sharp — the same library
+ * the trigger uses — so each one carries exactly the EXIF a case needs.
+ */
+
+// sharp lives in the functions package, not the app's.
+const functionsRequire = createRequire(
+  path.join(__dirname, "..", "..", "functions", "package.json")
+);
+const sharp = functionsRequire("sharp") as typeof import("../../functions/node_modules/sharp")["default"];
+const exifr = functionsRequire("exifr") as typeof import("../../functions/node_modules/exifr");
+
+process.env.FIREBASE_STORAGE_EMULATOR_HOST ??= `127.0.0.1:${
+  process.env.STORAGE_EMULATOR_PORT ?? 9199
+}`;
+const BUCKET = process.env.GALLERY_TEST_BUCKET ?? `${PROJECT_ID}.appspot.com`;
+const bucket = () => getStorage(adminApp()).bucket(BUCKET);
+
+async function jpeg(
+  exif: { make?: string; model?: string; taken?: string; offset?: string } | null,
+  size = { width: 3000, height: 2000 },
+  color = "#3a8fb0"
+): Promise<Buffer> {
+  const image = sharp({
+    create: { ...size, channels: 3, background: color },
+  }).jpeg({ quality: 80 });
+  if (!exif) return image.toBuffer();
+  return image
+    .withExif({
+      IFD0: {
+        ...(exif.make ? { Make: exif.make } : {}),
+        ...(exif.model ? { Model: exif.model } : {}),
+      },
+      IFD2: {
+        ...(exif.taken ? { DateTimeOriginal: exif.taken } : {}),
+        ...(exif.offset ? { OffsetTimeOriginal: exif.offset } : {}),
+      },
+    })
+    .toBuffer();
+}
+
+let idSeq = 0;
+function photoId(): string {
+  idSeq += 1;
+  return `t${Date.now().toString(36)}-${idSeq}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+async function upload(
+  ownerUid: string,
+  id: string,
+  data: Buffer,
+  contentType = "image/jpeg"
+): Promise<void> {
+  await bucket().file(`gallery/${ownerUid}/${id}`).save(data, { contentType, resumable: false });
+}
+
+/** Waits for the trigger to finish with a photo. */
+async function settled(id: string, timeoutMs = 25_000): Promise<FirebaseFirestore.DocumentData> {
+  const ref = adminDb().collection("galleryPhotos").doc(id);
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const snap = await ref.get();
+    const status = snap.get("status");
+    if (snap.exists && status !== "processing") return snap.data()!;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+  throw new Error(`galleryPhotos/${id} never settled`);
+}
+
+async function exists(objectPath: string): Promise<boolean> {
+  const [found] = await bucket().file(objectPath).exists();
+  return found;
+}
+
+const couple = () => forgedToken(freshUid("couple"), { role: "couple" });
+const coordinator = () => forgedToken(freshUid("coord"), { role: "coordinator" });
+
+beforeAll(async () => {
+  await adminDb().collection("config").doc("live").delete().catch(() => {});
+});
+
+afterAll(async () => {
+  await adminDb().collection("config").doc("live").delete().catch(() => {});
+});
+
+describe("processGalleryPhoto", { timeout: 60_000 }, () => {
+  it("reads a camera photo's capture time and makes metadata-free copies", async () => {
+    const owner = freshUid("guest");
+    const id = photoId();
+    await upload(
+      owner,
+      id,
+      await jpeg({ make: "Apple", model: "iPhone 15 Pro", taken: "2026:12:29 19:42:10", offset: "+05:30" })
+    );
+
+    const doc = await settled(id);
+    expect(doc.status).toBe("ready");
+    expect(doc.ownerUid).toBe(owner);
+    expect(doc.capturedAt.toDate().toISOString()).toBe("2026-12-29T14:12:10.000Z");
+    expect(doc.capturedAtOffset).toBe("exif");
+    expect(doc.camera).toEqual({ make: "Apple", model: "iPhone 15 Pro" });
+    // Approval-first: nobody else sees it until staff approve it.
+    expect(doc.visible).toBe(false);
+    expect(doc.eventOverride).toBeNull();
+    expect(doc.slideshow).toBe(false);
+    expect(doc.duplicateOf).toBeNull();
+    expect(Math.max(doc.width, doc.height)).toBe(2048);
+
+    const [display] = await bucket().file(doc.displayPath).download();
+    const [thumb] = await bucket().file(doc.thumbPath).download();
+    expect((await sharp(thumb).metadata()).width).toBe(480);
+    // The copies guests see carry no EXIF at all — nothing to leak.
+    expect(await exifr.parse(display)).toBeUndefined();
+    expect(await exifr.parse(thumb)).toBeUndefined();
+
+    // The stored URL serves the display copy.
+    const res = await fetch(doc.displayUrl);
+    expect(res.status).toBe(200);
+  });
+
+  it("leaves a stripped photo (a WhatsApp copy) without a capture time", async () => {
+    const id = photoId();
+    await upload(freshUid("guest"), id, await jpeg(null, { width: 800, height: 600 }, "#c08040"));
+    const doc = await settled(id);
+    expect(doc.status).toBe("ready");
+    expect(doc.capturedAt).toBeNull();
+    expect(doc.capturedAtOffset).toBeNull();
+    // Smaller than the display edge: never enlarged.
+    expect(doc.width).toBe(800);
+  });
+
+  it("assumes India time when the camera wrote no offset, and ignores a time with no camera", async () => {
+    const withCamera = photoId();
+    const withoutCamera = photoId();
+    await upload(
+      freshUid("guest"),
+      withCamera,
+      await jpeg({ make: "Canon", taken: "2026:12:30 10:15:00" }, { width: 400, height: 300 }, "#204060")
+    );
+    await upload(
+      freshUid("guest"),
+      withoutCamera,
+      await jpeg({ taken: "2026:12:30 10:15:00" }, { width: 400, height: 300 }, "#602040")
+    );
+    const a = await settled(withCamera);
+    expect(a.capturedAt.toDate().toISOString()).toBe("2026-12-30T04:45:00.000Z");
+    expect(a.capturedAtOffset).toBe("assumed-ist");
+    const b = await settled(withoutCamera);
+    expect(b.capturedAt).toBeNull();
+  });
+
+  it("marks a second copy of the same file as a duplicate and keeps it out of the gallery", async () => {
+    const bytes = await jpeg(null, { width: 300, height: 300 }, "#7a6350");
+    const first = photoId();
+    const second = photoId();
+    await upload(freshUid("guest"), first, bytes);
+    await settled(first);
+    await upload(freshUid("guest"), second, bytes);
+    const doc = await settled(second);
+    expect(doc.duplicateOf).toBe(first);
+    expect(doc.visible).toBe(false);
+  });
+
+  it("keeps an undecodable original and marks it failed rather than losing it", async () => {
+    const owner = freshUid("guest");
+    const id = photoId();
+    await upload(owner, id, Buffer.from("not really a jpeg"), "image/heic");
+    const doc = await settled(id);
+    expect(doc.status).toBe("failed");
+    expect(doc.visible).toBe(false);
+    expect(await exists(`gallery/${owner}/${id}`)).toBe(true);
+  });
+
+  it("refuses uploads after the close date, deleting the original", async () => {
+    await adminDb()
+      .collection("config")
+      .doc("live")
+      .set({ photoUploadsCloseAt: "2020-01-01T00:00:00+05:30" }, { merge: true });
+    try {
+      const owner = freshUid("guest");
+      const id = photoId();
+      await upload(owner, id, await jpeg(null, { width: 200, height: 200 }, "#111111"));
+      const doc = await settled(id);
+      expect(doc.status).toBe("rejected");
+      expect(doc.rejectedReason).toBe("closed");
+      expect(await exists(`gallery/${owner}/${id}`)).toBe(false);
+    } finally {
+      await adminDb().collection("config").doc("live").delete();
+    }
+  });
+});
+
+describe("moderateGalleryPhoto", { timeout: 60_000 }, () => {
+  async function readyPhoto(color: string) {
+    const owner = freshUid("guest");
+    const id = photoId();
+    await upload(owner, id, await jpeg(null, { width: 320, height: 240 }, color));
+    return { id, owner, doc: await settled(id) };
+  }
+
+  it("refuses a guest and a coordinator", async () => {
+    const { id, owner } = await readyPhoto("#0a0a50");
+    const asGuest = await callFunction("moderateGalleryPhoto", { photoId: id, action: "hide" }, forgedToken(owner));
+    expect(asGuest.error?.status).toBe("PERMISSION_DENIED");
+    const asCoordinator = await callFunction("moderateGalleryPhoto", { photoId: id, action: "hide" }, coordinator());
+    expect(asCoordinator.error?.status).toBe("PERMISSION_DENIED");
+  });
+
+  it("hides a photo and replaces its links, so URLs already handed out stop working", async () => {
+    const { id, doc } = await readyPhoto("#0a5050");
+    const res = await callFunction("moderateGalleryPhoto", { photoId: id, action: "hide" }, couple());
+    expect(res.status).toBe(200);
+
+    const after = (await adminDb().collection("galleryPhotos").doc(id).get()).data()!;
+    expect(after.visible).toBe(false);
+    expect(after.thumbUrl).not.toBe(doc.thumbUrl);
+    expect(after.displayUrl).not.toBe(doc.displayUrl);
+    expect((await fetch(after.displayUrl)).status).toBe(200);
+    expect((await fetch(doc.displayUrl)).status).not.toBe(200);
+  });
+
+  it("won't approve a photo marked as a duplicate", async () => {
+    const { id } = await readyPhoto("#4a2a60");
+    await adminDb().collection("galleryPhotos").doc(id).update({ duplicateOf: "some-original" });
+    const refused = await callFunction(
+      "moderateGalleryPhoto",
+      { photoId: id, action: "approve", eventId: "sangeet" },
+      couple()
+    );
+    expect(refused.error?.status).toBe("INVALID_ARGUMENT");
+    expect((await adminDb().collection("galleryPhotos").doc(id).get()).get("visible")).toBe(false);
+  });
+
+  it("stars only a shown photo", async () => {
+    const { id } = await readyPhoto("#505000");
+    await callFunction("moderateGalleryPhoto", { photoId: id, action: "hide" }, couple());
+    const refused = await callFunction("moderateGalleryPhoto", { photoId: id, action: "star" }, couple());
+    expect(refused.error?.status).toBe("INVALID_ARGUMENT");
+
+    await callFunction(
+      "moderateGalleryPhoto",
+      { photoId: id, action: "approve", eventId: "sangeet" },
+      couple()
+    );
+    const starred = await callFunction("moderateGalleryPhoto", { photoId: id, action: "star" }, couple());
+    expect(starred.status).toBe(200);
+    expect((await adminDb().collection("galleryPhotos").doc(id).get()).get("slideshow")).toBe(true);
+
+    // Hiding also takes it off the projector.
+    await callFunction("moderateGalleryPhoto", { photoId: id, action: "hide" }, couple());
+    expect((await adminDb().collection("galleryPhotos").doc(id).get()).get("slideshow")).toBe(false);
+  });
+
+  it("approves only with an event: the camera time's, or one staff name", async () => {
+    // No capture time: Uncategorized, so approval needs an event named.
+    const { id } = await readyPhoto("#3a3a10");
+    const bare = await callFunction("moderateGalleryPhoto", { photoId: id, action: "approve" }, couple());
+    expect(bare.error?.status).toBe("INVALID_ARGUMENT");
+    expect((await adminDb().collection("galleryPhotos").doc(id).get()).get("visible")).toBe(false);
+
+    const unknown = await callFunction(
+      "moderateGalleryPhoto",
+      { photoId: id, action: "approve", eventId: "afterparty" },
+      couple()
+    );
+    expect(unknown.error?.status).toBe("INVALID_ARGUMENT");
+
+    const named = await callFunction(
+      "moderateGalleryPhoto",
+      { photoId: id, action: "approve", eventId: "wedding" },
+      couple()
+    );
+    expect(named.status).toBe(200);
+    const after = (await adminDb().collection("galleryPhotos").doc(id).get()).data()!;
+    expect(after.visible).toBe(true);
+    expect(after.eventOverride).toBe("wedding");
+
+    // A camera time inside the Sangeet (18:30–21:30 IST on the 29th) is enough
+    // on its own; one between events is not.
+    const during = photoId();
+    const between = photoId();
+    await upload(
+      freshUid("guest"),
+      during,
+      await jpeg({ make: "Apple", taken: "2026:12:29 20:05:00", offset: "+05:30" }, { width: 300, height: 200 }, "#2b5d3a")
+    );
+    await upload(
+      freshUid("guest"),
+      between,
+      await jpeg({ make: "Apple", taken: "2026:12:29 16:30:00", offset: "+05:30" }, { width: 300, height: 200 }, "#5d2b3a")
+    );
+    await settled(during);
+    await settled(between);
+    const byCamera = await callFunction("moderateGalleryPhoto", { photoId: during, action: "approve" }, couple());
+    expect(byCamera.status).toBe(200);
+    const notPlaced = await callFunction("moderateGalleryPhoto", { photoId: between, action: "approve" }, couple());
+    expect(notPlaced.error?.status).toBe("INVALID_ARGUMENT");
+
+    // The couple moving a ceremony moves what the camera time places.
+    await adminDb()
+      .collection("config")
+      .doc("live")
+      .set({
+        events: {
+          mehendi: { startsAt: "2026-12-29T15:45:00+05:30", endsAt: "2026-12-29T17:00:00+05:30" },
+        },
+      });
+    try {
+      const nowPlaced = await callFunction("moderateGalleryPhoto", { photoId: between, action: "approve" }, couple());
+      expect(nowPlaced.status).toBe(200);
+    } finally {
+      await adminDb().collection("config").doc("live").delete();
+    }
+  });
+
+  it("deletes the doc, the original and both copies", async () => {
+    const { id, owner, doc } = await readyPhoto("#500050");
+    const res = await callFunction("moderateGalleryPhoto", { photoId: id, action: "delete" }, couple());
+    expect(res.status).toBe(200);
+    expect((await adminDb().collection("galleryPhotos").doc(id).get()).exists).toBe(false);
+    expect(await exists(`gallery/${owner}/${id}`)).toBe(false);
+    expect(await exists(doc.displayPath)).toBe(false);
+    expect(await exists(doc.thumbPath)).toBe(false);
+  });
+
+  it("rejects an unknown action and a malformed id", async () => {
+    const bad = await callFunction("moderateGalleryPhoto", { photoId: "x", action: "hide" }, couple());
+    expect(bad.error?.status).toBe("INVALID_ARGUMENT");
+    const { id } = await readyPhoto("#005000");
+    const weird = await callFunction("moderateGalleryPhoto", { photoId: id, action: "publish" }, couple());
+    expect(weird.error?.status).toBe("INVALID_ARGUMENT");
+  });
+});
+
+describe("getGalleryOriginal", { timeout: 60_000 }, () => {
+  it("hands the couple the untouched original, EXIF and all, and refuses everyone else", async () => {
+    const owner = freshUid("guest");
+    const id = photoId();
+    const original = await jpeg(
+      { make: "Apple", model: "iPhone 15", taken: "2026:12:28 17:20:00", offset: "+05:30" },
+      { width: 640, height: 480 },
+      "#2a8a8c"
+    );
+    await upload(owner, id, original);
+    await settled(id);
+
+    const asGuest = await callFunction("getGalleryOriginal", { photoId: id }, forgedToken(owner));
+    expect(asGuest.error?.status).toBe("PERMISSION_DENIED");
+    const asCoordinator = await callFunction("getGalleryOriginal", { photoId: id }, coordinator());
+    expect(asCoordinator.error?.status).toBe("PERMISSION_DENIED");
+
+    const res = await callFunction<{ url: string }>("getGalleryOriginal", { photoId: id }, couple());
+    expect(res.status).toBe(200);
+    const bytes = Buffer.from(await (await fetch(res.result!.url)).arrayBuffer());
+    expect(bytes.equals(original)).toBe(true);
+  });
+});
+
+describe("updateWeddingLive — gallery settings", () => {
+  afterAll(async () => {
+    await adminDb().collection("config").doc("live").delete().catch(() => {});
+  });
+
+  it("refuses a coordinator", async () => {
+    const res = await callFunction("updateWeddingLive", { galleryOpen: true }, coordinator());
+    expect(res.error?.status).toBe("PERMISSION_DENIED");
+  });
+
+  it("lets the couple open the gallery, move the close date and set the photographer link", async () => {
+    const res = await callFunction(
+      "updateWeddingLive",
+      {
+        galleryOpen: true,
+        photoUploadsCloseAt: "2027-01-20T23:59:00+05:30",
+        photographerGalleryUrl: "https://photos.example.com/amruta-shubham",
+      },
+      couple()
+    );
+    expect(res.status).toBe(200);
+    const live = (await adminDb().collection("config").doc("live").get()).data()!;
+    expect(live.galleryOpen).toBe(true);
+    expect(live.photoUploadsCloseAt).toBe("2027-01-20T23:59:00+05:30");
+    expect(live.photographerGalleryUrl).toBe("https://photos.example.com/amruta-shubham");
+
+    const cleared = await callFunction(
+      "updateWeddingLive",
+      { photoUploadsCloseAt: null, photographerGalleryUrl: "" },
+      couple()
+    );
+    expect(cleared.status).toBe(200);
+    const after = (await adminDb().collection("config").doc("live").get()).data()!;
+    expect(after.photoUploadsCloseAt).toBeUndefined();
+    expect(after.photographerGalleryUrl).toBeUndefined();
+    expect(after.galleryOpen).toBe(true);
+  });
+
+  it("refuses a non-boolean switch, a loose date and a non-https link", async () => {
+    for (const data of [
+      { galleryOpen: "yes" },
+      { photoUploadsCloseAt: "January 20" },
+      { photographerGalleryUrl: "http://photos.example.com" },
+      { photographerGalleryUrl: "javascript:alert(1)" },
+    ]) {
+      const res = await callFunction("updateWeddingLive", data, couple());
+      expect(res.error?.status, JSON.stringify(data)).toBe("INVALID_ARGUMENT");
+    }
+  });
+});
+
+/* -------------------------------------------------------------------------
+ * Face search (functions/src/faceSearch.ts). Under the emulator the face
+ * index is FakeFaceIndex: one "face" per image, matched by average colour,
+ * so each case uses its own colour far (> 40 units) from every other one.
+ * ---------------------------------------------------------------------- */
+
+describe("face search", { timeout: 90_000 }, () => {
+  const verified = () => {
+    const uid = freshUid("guest");
+    return { uid, token: forgedToken(uid, { firebase: { sign_in_provider: "phone", identities: {} } }) };
+  };
+  const anonymous = () =>
+    forgedToken(freshUid("anon"), { firebase: { sign_in_provider: "anonymous", identities: {} } });
+
+  async function selfie(color: string): Promise<string> {
+    const data = await sharp({ create: { width: 640, height: 480, channels: 3, background: color } })
+      .jpeg({ quality: 90 })
+      .toBuffer();
+    return data.toString("base64");
+  }
+
+  async function faceSettled(id: string, timeoutMs = 25_000): Promise<FirebaseFirestore.DocumentData> {
+    const ref = adminDb().collection("galleryPhotos").doc(id);
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const data = (await ref.get()).data();
+      const status = data?.faceStatus;
+      if (status && status !== "indexing" && status !== "pending") return data!;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+    throw new Error(`galleryPhotos/${id} was never face-indexed`);
+  }
+
+  /** An approved, face-indexed photo of one colour. */
+  async function approvedPhoto(color: string, eventId = "wedding") {
+    const owner = freshUid("guest");
+    const id = photoId();
+    await upload(owner, id, await jpeg(null, { width: 320, height: 240 }, color));
+    await settled(id);
+    // Same-coloured fixtures are flagged as duplicates, and a duplicate can't be approved.
+    await adminDb().collection("galleryPhotos").doc(id).update({ duplicateOf: null });
+    const res = await callFunction("moderateGalleryPhoto", { photoId: id, action: "approve", eventId }, couple());
+    expect(res.status).toBe(200);
+    return { id, owner, doc: await faceSettled(id) };
+  }
+
+  async function openSearch(extra: Record<string, unknown> = {}) {
+    await adminDb()
+      .collection("config")
+      .doc("live")
+      .set({ galleryOpen: true, faceSearchEnabled: true, hiddenEventIds: ["mehendi"], ...extra });
+  }
+
+  async function consent(token: string) {
+    const res = await callFunction("acceptFaceSearchConsent", { version: "v1" }, token);
+    expect(res.status).toBe(200);
+  }
+
+  type Found = { confident: { id: string }[]; possible: { id: string }[] };
+  const reasonOf = (res: { error?: unknown }) =>
+    (res.error as { details?: { reason?: string } } | undefined)?.details?.reason;
+
+  beforeAll(async () => {
+    // FakeFaceIndex is one shared collection; earlier runs' faces would match.
+    const old = await adminDb().collection("_fakeFaceIndex").get();
+    await Promise.all(old.docs.map((doc) => doc.ref.delete()));
+    await openSearch();
+  });
+
+  afterAll(async () => {
+    await adminDb().collection("config").doc("live").delete().catch(() => {});
+  });
+
+  it("indexes a photo's faces only once it is approved", async () => {
+    const owner = freshUid("guest");
+    const id = photoId();
+    await upload(owner, id, await jpeg(null, { width: 320, height: 240 }, "#c81e64"));
+    const waiting = await settled(id);
+    expect(waiting.faceStatus).toBeUndefined();
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect((await adminDb().collection("galleryFaces").doc(id).get()).exists).toBe(false);
+
+    await callFunction("moderateGalleryPhoto", { photoId: id, action: "approve", eventId: "wedding" }, couple());
+    const indexed = await faceSettled(id);
+    expect(indexed.faceStatus).toBe("indexed");
+    expect(indexed.faceCount).toBe(1);
+    const faces = (await adminDb().collection("galleryFaces").doc(id).get()).get("faceIds");
+    expect(faces).toHaveLength(1);
+
+    // A photo with no usable face is recorded as such, not retried forever.
+    const blank = await approvedPhoto("#fafafa");
+    expect(blank.doc.faceStatus).toBe("no_faces");
+    expect(blank.doc.faceCount).toBe(0);
+  });
+
+  it("indexes nothing while the switch is off, and catches up when it goes on", async () => {
+    await openSearch({ faceSearchEnabled: false });
+    const owner = freshUid("guest");
+    const id = photoId();
+    await upload(owner, id, await jpeg(null, { width: 320, height: 240 }, "#64c81e"));
+    await settled(id);
+    await callFunction("moderateGalleryPhoto", { photoId: id, action: "approve", eventId: "wedding" }, couple());
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    expect((await adminDb().collection("galleryPhotos").doc(id).get()).get("faceStatus")).toBeUndefined();
+
+    await openSearch();
+    expect((await faceSettled(id)).faceStatus).toBe("indexed");
+  });
+
+  it("refuses anonymous guests, a closed switch and a guest who hasn't consented", async () => {
+    const image = await selfie("#c81e64");
+    expect((await callFunction("findMyPhotos", { image })).error?.status).toBe("UNAUTHENTICATED");
+    const anon = await callFunction("findMyPhotos", { image }, anonymous());
+    expect(anon.error?.status).toBe("UNAUTHENTICATED");
+    expect(reasonOf(anon)).toBe("verify_phone");
+    expect((await callFunction("acceptFaceSearchConsent", { version: "v1" }, anonymous())).error?.status).toBe(
+      "UNAUTHENTICATED"
+    );
+
+    const guest = verified();
+    await openSearch({ faceSearchEnabled: false });
+    const paused = await callFunction("findMyPhotos", { image }, guest.token);
+    expect(reasonOf(paused)).toBe("paused");
+
+    await openSearch();
+    const noConsent = await callFunction("findMyPhotos", { image }, guest.token);
+    expect(noConsent.error?.status).toBe("FAILED_PRECONDITION");
+    expect(reasonOf(noConsent)).toBe("consent_required");
+
+    const stale = await callFunction("acceptFaceSearchConsent", { version: "v0" }, guest.token);
+    expect(stale.error?.status).toBe("INVALID_ARGUMENT");
+  });
+
+  it("finds approved photos in two confidence tiers, and nothing hidden", async () => {
+    const shown = await approvedPhoto("#1ec8b4");
+    const hidden = await approvedPhoto("#1ec8b4");
+    await callFunction("moderateGalleryPhoto", { photoId: hidden.id, action: "hide" }, couple());
+    const atHiddenEvent = await approvedPhoto("#1ec8b4", "mehendi");
+
+    const guest = verified();
+    await openSearch();
+    await consent(guest.token);
+
+    const exact = await callFunction<Found>("findMyPhotos", { image: await selfie("#1ec8b4") }, guest.token);
+    expect(exact.status).toBe(200);
+    const confident = exact.result!.confident.map((photo) => photo.id);
+    expect(confident).toContain(shown.id);
+    expect(confident).not.toContain(hidden.id);
+    expect(confident).not.toContain(atHiddenEvent.id);
+    expect(exact.result!.possible.map((photo) => photo.id)).not.toContain(shown.id);
+    // Never anything that identifies a face or a score.
+    expect(Object.keys(exact.result!.confident[0]).sort()).toEqual(
+      ["capturedAt", "credit", "displayUrl", "eventId", "height", "id", "thumbUrl", "width"].sort()
+    );
+
+    // ~30 units off: below the confident threshold, above the floor.
+    const near = await callFunction<Found>("findMyPhotos", { image: await selfie("#1ec8d2") }, guest.token);
+    expect(near.result!.confident.map((photo) => photo.id)).not.toContain(shown.id);
+    expect(near.result!.possible.map((photo) => photo.id)).toContain(shown.id);
+
+    // A blank selfie: "no face", and it doesn't use up a search.
+    const before = (await adminDb().collection("faceSearchQuota").doc(guest.uid).get()).get("searches");
+    const blank = await callFunction("findMyPhotos", { image: await selfie("#ffffff") }, guest.token);
+    expect(blank.error?.status).toBe("INVALID_ARGUMENT");
+    expect(reasonOf(blank)).toBe("no_face");
+    expect((await adminDb().collection("faceSearchQuota").doc(guest.uid).get()).get("searches")).toBe(before);
+
+    // The log carries counts only.
+    const logs = await adminDb().collection("faceSearchLog").where("uid", "==", guest.uid).get();
+    expect(logs.size).toBe(2);
+    expect(Object.keys(logs.docs[0].data()).sort()).toEqual(["createdAt", "matches", "threshold", "uid"]);
+  });
+
+  it("stops a guest at the hourly limit", async () => {
+    const guest = verified();
+    await openSearch();
+    await consent(guest.token);
+    await adminDb()
+      .collection("faceSearchQuota")
+      .doc(guest.uid)
+      .set({ windowStart: new Date(), searches: 10, attempts: 10 });
+    const limited = await callFunction("findMyPhotos", { image: await selfie("#1ec8b4") }, guest.token);
+    expect(limited.error?.status).toBe("RESOURCE_EXHAUSTED");
+
+    // An hour on, the window starts again.
+    await adminDb()
+      .collection("faceSearchQuota")
+      .doc(guest.uid)
+      .set({ windowStart: new Date(Date.now() - 61 * 60 * 1000), searches: 10, attempts: 10 });
+    await openSearch();
+    const again = await callFunction("findMyPhotos", { image: await selfie("#1ec8b4") }, guest.token);
+    expect(again.status).toBe(200);
+  });
+
+  it("lets a verified guest hide a photo of themselves, rotating its links", async () => {
+    const { id, doc } = await approvedPhoto("#7832c8");
+    const anon = await callFunction("hidePhotoOfMe", { photoId: id }, anonymous());
+    expect(anon.error?.status).toBe("UNAUTHENTICATED");
+
+    const guest = verified();
+    const res = await callFunction("hidePhotoOfMe", { photoId: id }, guest.token);
+    expect(res.status).toBe(200);
+    const after = (await adminDb().collection("galleryPhotos").doc(id).get()).data()!;
+    expect(after.visible).toBe(false);
+    expect(after.hiddenByGuest).toBe(guest.uid);
+    expect(after.displayUrl).not.toBe(doc.displayUrl);
+    expect((await fetch(doc.displayUrl)).status).not.toBe(200);
+  });
+
+  it("deletes a photo's faces with the photo, and lets the couple re-index", async () => {
+    const { id } = await approvedPhoto("#c8a01e");
+    const [faceId] = (await adminDb().collection("galleryFaces").doc(id).get()).get("faceIds") as string[];
+
+    expect((await callFunction("reindexGalleryFaces", { photoId: id }, coordinator())).error?.status).toBe(
+      "PERMISSION_DENIED"
+    );
+    expect((await callFunction("reindexGalleryFaces", { photoId: id }, couple())).status).toBe(200);
+    const redone = await faceSettled(id);
+    expect(redone.faceStatus).toBe("indexed");
+    const [newFaceId] = (await adminDb().collection("galleryFaces").doc(id).get()).get("faceIds") as string[];
+    expect(newFaceId).not.toBe(faceId);
+    expect((await adminDb().collection("_fakeFaceIndex").doc(faceId).get()).exists).toBe(false);
+
+    await callFunction("moderateGalleryPhoto", { photoId: id, action: "delete" }, couple());
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline && (await adminDb().collection("galleryFaces").doc(id).get()).exists) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+    expect((await adminDb().collection("galleryFaces").doc(id).get()).exists).toBe(false);
+    expect((await adminDb().collection("_fakeFaceIndex").doc(newFaceId).get()).exists).toBe(false);
+  });
+});
+
+/* -------------------------------------------------------------------------
+ * "by <name>" (functions/src/galleryCredits.ts) and how long the photos are
+ * kept (config/live.galleryKeepUntil).
+ * ---------------------------------------------------------------------- */
+
+describe("photo credits", { timeout: 60_000 }, () => {
+  const photoDoc = async (id: string) =>
+    (await adminDb().collection("galleryPhotos").doc(id).get()).data()!;
+  const creditDoc = (uid: string) => adminDb().collection("galleryCredits").doc(uid).get();
+  const share = async (owner: string, color: string) => {
+    const id = photoId();
+    await upload(owner, id, await jpeg(null, { width: 320, height: 240 }, color));
+    return { id, doc: await settled(id) };
+  };
+
+  it("needs a signed-in guest and a short name", async () => {
+    expect((await callFunction("setGalleryCredit", { name: "Asha" })).error?.status).toBe(
+      "UNAUTHENTICATED"
+    );
+    const token = forgedToken(freshUid("guest"));
+    for (const data of [{}, { name: 7 }, { name: "x".repeat(41) }, { name: "​​" }]) {
+      const res = await callFunction("setGalleryCredit", data, token);
+      expect(res.error?.status, JSON.stringify(data)).toBe("INVALID_ARGUMENT");
+    }
+  });
+
+  it("cleans the name, rewrites photos already shared, stamps new ones, and clears", async () => {
+    const owner = freshUid("guest");
+    const token = forgedToken(owner);
+    const first = await share(owner, "#102030");
+    expect(first.doc.credit ?? null).toBeNull();
+
+    const res = await callFunction<{ name: string | null; photos: number }>(
+      "setGalleryCredit",
+      { name: "  Asha‮ \n  Rao  " },
+      token
+    );
+    expect(res.result).toEqual({ name: "Asha Rao", photos: 1 });
+    expect((await creditDoc(owner)).get("name")).toBe("Asha Rao");
+    expect((await photoDoc(first.id)).credit).toBe("Asha Rao");
+
+    const second = await share(owner, "#304050");
+    expect(second.doc.credit).toBe("Asha Rao");
+
+    const cleared = await callFunction("setGalleryCredit", { name: "   " }, token);
+    expect(cleared.result).toEqual({ name: null, photos: 2 });
+    expect((await creditDoc(owner)).exists).toBe(false);
+    expect((await photoDoc(first.id)).credit).toBeUndefined();
+    expect((await photoDoc(second.id)).credit).toBeUndefined();
+  });
+
+  it("renames only the caller's own photos", async () => {
+    const [mine, theirs] = [freshUid("guest"), freshUid("guest")];
+    await callFunction("setGalleryCredit", { name: "Theirs" }, forgedToken(theirs));
+    const other = await share(theirs, "#506070");
+    await callFunction("setGalleryCredit", { name: "Mine" }, forgedToken(mine));
+    expect((await photoDoc(other.id)).credit).toBe("Theirs");
+  });
+});
+
+describe("how long the gallery is kept", () => {
+  const liveRef = () => adminDb().collection("config").doc("live");
+  const admin = () => forgedToken(freshUid("admin"), { role: "admin" });
+
+  afterAll(async () => {
+    await liveRef().delete().catch(() => {});
+  });
+
+  it("only an admin moves the date, and only to a real one", async () => {
+    const data = { galleryKeepUntil: "2027-06-30" };
+    expect((await callFunction("updateWeddingLive", data, couple())).error?.status).toBe(
+      "PERMISSION_DENIED"
+    );
+    for (const bad of ["30 June 2027", "2027-13-01", 2027]) {
+      const res = await callFunction("updateWeddingLive", { galleryKeepUntil: bad }, admin());
+      expect(res.error?.status, String(bad)).toBe("INVALID_ARGUMENT");
+    }
+
+    expect((await callFunction("updateWeddingLive", data, admin())).error).toBeUndefined();
+    expect((await liveRef().get()).get("galleryKeepUntil")).toBe("2027-06-30");
+    const origin = `http://127.0.0.1:${process.env.FUNCTIONS_EMULATOR_PORT ?? 5001}`;
+    const body = await (await fetch(`${origin}/${PROJECT_ID}/asia-south1/getWeddingLive`)).json();
+    expect(body.galleryKeepUntil).toBe("2027-06-30");
+
+    await callFunction("updateWeddingLive", { galleryKeepUntil: null }, admin());
+    expect((await liveRef().get()).get("galleryKeepUntil")).toBeUndefined();
+  });
+
+  it("closes photo search and downloads to guests once the date has passed", async () => {
+    await liveRef().set({
+      galleryOpen: true,
+      faceSearchEnabled: true,
+      downloadsEnabled: true,
+      originalDownloads: true,
+      galleryKeepUntil: "2020-01-01",
+    });
+    const guest = forgedToken(freshUid("guest"), {
+      firebase: { sign_in_provider: "phone", identities: {} },
+    });
+    const search = await callFunction("findMyPhotos", { image: "aGVsbG8=" }, guest);
+    expect(search.error?.status).toBe("FAILED_PRECONDITION");
+    expect((search.error as { details?: { reason?: string } }).details?.reason).toBe("paused");
+
+    const id = photoId();
+    await adminDb().collection("galleryPhotos").doc(id).set({
+      ownerUid: freshUid("other"),
+      status: "ready",
+      visible: true,
+      originalPath: `test-originals/${id}`,
+    });
+    const download = await callFunction(
+      "getGalleryDownload",
+      { photoId: id },
+      forgedToken(freshUid("guest"))
+    );
+    expect(download.error?.status).toBe("NOT_FOUND");
+    await adminDb().collection("galleryPhotos").doc(id).delete();
+  });
+});

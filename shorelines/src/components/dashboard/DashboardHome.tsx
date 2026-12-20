@@ -11,7 +11,9 @@ import { InviteLinksPanel } from "./InviteLinksPanel";
 import { LivestreamPanel } from "./LivestreamPanel";
 import { LiveChatPanel } from "./LiveChatPanel";
 import { MemoriesPanel } from "./MemoriesPanel";
-import { PhotoAlbumsPanel } from "./PhotoAlbumsPanel";
+import { GalleryPanel } from "./GalleryPanel";
+import { GalleryActivityPanel } from "./GalleryActivityPanel";
+import { PhotographerReviewPanel } from "./PhotographerReviewPanel";
 import { PollsPanel } from "./PollsPanel";
 import { PrivateEventsPanel } from "./PrivateEventsPanel";
 import { RepliesPanel } from "./RepliesPanel";
@@ -143,11 +145,31 @@ const PANELS = [
     ),
   },
   {
-    capability: "manageAlbums",
-    title: "Photo albums",
-    description: "Toggle shared vs. private per event, and browse uploads.",
+    // Its own capability, held from the photographer role up: whoever sits at
+    // the venue laptop sees this panel and nothing else.
+    id: "photographerReview",
+    capability: "reviewOfficialShots",
+    title: "Photographer review",
+    description: "Approve the official photographers' shots before they reach the gallery.",
     group: "Live & engagement",
-    render: ({ config }) => <PhotoAlbumsPanel config={config} canManage />,
+    icon: "M4 7h4l2-3h4l2 3h4v12H4V7Zm8 9a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm5-6h.01",
+    render: () => <PhotographerReviewPanel />,
+  },
+  {
+    capability: "manageGallery",
+    title: "Gallery",
+    description: "Every guest photo in one place. Open it to guests, hide, star for the slideshow.",
+    group: "Live & engagement",
+    render: ({ config, overlay }) => (
+      <GalleryPanel config={config} overlay={overlay} canManage />
+    ),
+  },
+  {
+    capability: "viewGalleryAnalytics",
+    title: "Gallery activity",
+    description: "QR scans, downloads, favourites and face searches, counted. Plus the table-card QR.",
+    group: "Live & engagement",
+    render: () => <GalleryActivityPanel />,
   },
   {
     capability: "manageStaff",
@@ -164,18 +186,22 @@ const PANELS = [
     render: () => <HelpPanel />,
   },
 ] satisfies {
+  /** Only needed when two panels share a capability. */
+  id?: string;
   capability: Capability;
   title: string;
   description: string;
   group: PanelGroup;
   render?: (context: PanelContext) => React.ReactNode;
+  /** Overrides the capability's icon path. */
+  icon?: string;
 }[];
 
 /**
  * One small line icon per panel, hand-drawn to the identity's stroke weight
  * rather than pulling in an icon package for twelve glyphs. Keyed by
  * capability so the read-only "Photo albums" variant (see below) picks up
- * the same icon as the manageAlbums entry without repeating the markup.
+ * the same icon as the manageGallery entry without repeating the markup.
  */
 const PANEL_ICON_PATHS: Record<(typeof PANELS)[number]["capability"], string> = {
   viewResponses:
@@ -197,17 +223,22 @@ const PANEL_ICON_PATHS: Record<(typeof PANELS)[number]["capability"], string> = 
   managePolls: "M5 20V10m6 10V4m6 16v-7",
   viewSongRequests:
     "M9 18V6l11-2v12M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm11-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
-  manageAlbums:
+  reviewOfficialShots:
+    "M4 7h4l2-3h4l2 3h4v12H4V7Zm8 9a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm5-6h.01",
+  manageGallery:
     "M4 8h3l1.5-2h7L17 8h3v11H4V8Zm8 8a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z",
   viewHelp: "M12 17v.01M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 1-1 1.7M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z",
+  viewGalleryAnalytics: "M4 20V4m0 16h16M8 16v-4m4 4V8m4 8v-6",
   manageStaff:
     "M12 3l7 3v5c0 4.5-3 7.7-7 10-4-2.3-7-5.5-7-10V6l7-3Z",
 };
 
 function PanelIcon({
   capability,
+  path,
 }: {
   capability: (typeof PANELS)[number]["capability"];
+  path?: string;
 }) {
   return (
     <svg
@@ -220,7 +251,7 @@ function PanelIcon({
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      <path d={PANEL_ICON_PATHS[capability]} />
+      <path d={path ?? PANEL_ICON_PATHS[capability]} />
     </svg>
   );
 }
@@ -244,29 +275,28 @@ function ChevronIcon({ open }: { open: boolean }) {
 
 export function DashboardHome({ config, overlay }: PanelContext) {
   const { state, allows, signOut } = useStaffAuth();
-  const [open, setOpen] = useState<Capability | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
 
   if (state.status !== "ready") return null;
 
   const { user, role, photoAccess } = state;
   const visible = PANELS.filter((panel) => allows(panel.capability));
 
-  // A coordinator with no `manageAlbums` rank still gets a read-only "Photo
-  // albums" entry when the admin has granted them individual photo access
-  // (see setStaffPhotoAccess) — manageAlbums stays admin-only for the
-  // toggle/delete controls, this is a separate per-individual grant with its
-  // own view-only panel.
+  // A coordinator below `manageGallery` still gets a read-only "Gallery"
+  // entry when an admin has granted them individual photo access (see
+  // setStaffPhotoAccess) — a per-person grant, not a rank, so it is injected
+  // here rather than gated through CAPABILITIES.
   const panels =
-    !allows("manageAlbums") && photoAccess
+    !allows("manageGallery") && photoAccess
       ? [
           ...visible,
           {
-            capability: "manageAlbums" as const,
-            title: "Photo albums",
-            description: "Browse what guests have uploaded, per event.",
+            capability: "manageGallery" as const,
+            title: "Gallery",
+            description: "Browse every photo guests have shared.",
             group: "Live & engagement" as const,
-            render: ({ config }: PanelContext) => (
-              <PhotoAlbumsPanel config={config} canManage={false} />
+            render: ({ config, overlay }: PanelContext) => (
+              <GalleryPanel config={config} overlay={overlay} canManage={false} />
             ),
           },
         ]
@@ -329,12 +359,13 @@ export function DashboardHome({ config, overlay }: PanelContext) {
           </h2>
           <ul className="flex flex-col gap-2.5">
             {section.panels.map((panel) => {
-              const expanded = open === panel.capability;
+              const key = ("id" in panel && panel.id) || panel.capability;
+              const expanded = open === key;
               const built = Boolean(panel.render);
 
               return (
                 <li
-                  key={panel.capability}
+                  key={key}
                   className={
                     built
                       ? `rounded-card bg-card p-4 transition-shadow ${
@@ -348,7 +379,7 @@ export function DashboardHome({ config, overlay }: PanelContext) {
                     disabled={!built}
                     aria-expanded={built ? expanded : undefined}
                     onClick={() =>
-                      setOpen(expanded ? null : panel.capability)
+                      setOpen(expanded ? null : key)
                     }
                     className="flex w-full items-start gap-3 text-left disabled:cursor-default"
                   >
@@ -359,7 +390,10 @@ export function DashboardHome({ config, overlay }: PanelContext) {
                           : "bg-shell text-driftwood-soft"
                       }`}
                     >
-                      <PanelIcon capability={panel.capability} />
+                      <PanelIcon
+                        capability={panel.capability}
+                        path={"icon" in panel ? panel.icon : undefined}
+                      />
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="flex items-baseline justify-between gap-3">

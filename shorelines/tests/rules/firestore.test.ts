@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, it } from "vitest";
 import { assertFails, assertSucceeds, type RulesTestEnvironment } from "@firebase/rules-unit-testing";
-import { collection, collectionGroup, doc, getDoc, getDocs, query, setDoc, updateDoc, deleteDoc, where, type Firestore } from "firebase/firestore";
+import { addDoc, collection, collectionGroup, doc, getDoc, getDocs, query, serverTimestamp, setDoc, Timestamp, updateDoc, deleteDoc, where, type Firestore } from "firebase/firestore";
 import { makeFirestoreTestEnv } from "./env";
 
 /**
@@ -436,6 +436,333 @@ describe("chats/{roomId}/messages — the group room and the concierge threads",
   });
 });
 
+describe("galleryPhotos/{photoId} — the single wedding gallery", () => {
+  const photo = (ownerUid: string, extra: Record<string, unknown> = {}) => ({
+    ownerUid,
+    status: "ready",
+    visible: true,
+    slideshow: false,
+    thumbUrl: "https://example.test/t.jpg",
+    displayUrl: "https://example.test/d.jpg",
+    ...extra,
+  });
+
+  beforeEach(async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "galleryPhotos", "shown"), photo("guest-1"));
+      await setDoc(doc(db, "galleryPhotos", "hidden"), photo("guest-1", { visible: false }));
+      await setDoc(doc(db, "galleryPhotos", "starred"), photo("guest-2", { slideshow: true }));
+      await setDoc(doc(db, "galleryPhotos", "processing"), photo("guest-2", { status: "processing", visible: false }));
+    });
+  });
+
+  // rules-unit-testing types its contexts as the compat Firestore; at runtime
+  // it is the modular instance, as `seed` above notes.
+  const guestFeed = (db: unknown) =>
+    getDocs(
+      query(
+        collection(db as Firestore, "galleryPhotos"),
+        where("visible", "==", true),
+        where("status", "==", "ready")
+      )
+    );
+
+  it("keeps the guest feed shut until the couple open the gallery", async () => {
+    const guest = testEnv.authenticatedContext("guest-3").firestore();
+    await assertFails(guestFeed(guest));
+    await assertFails(getDoc(doc(guest, "galleryPhotos", "shown")));
+
+    await seed(async (db) => {
+      await setDoc(doc(db, "config", "live"), { galleryOpen: true });
+    });
+    await assertSucceeds(guestFeed(guest));
+    await assertSucceeds(getDoc(doc(guest, "galleryPhotos", "shown")));
+  });
+
+  it("never shows a guest a hidden or unprocessed photo, even with the gallery open", async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "config", "live"), { galleryOpen: true });
+    });
+    const guest = testEnv.authenticatedContext("guest-3").firestore();
+    await assertFails(getDoc(doc(guest, "galleryPhotos", "hidden")));
+    await assertFails(getDoc(doc(guest, "galleryPhotos", "processing")));
+    // An unfiltered list can't be proved safe, so it is refused whole.
+    await assertFails(getDocs(collection(guest, "galleryPhotos")));
+  });
+
+  it("closes the guest feed once the keep date has passed, and an extension reopens it", async () => {
+    const guest = testEnv.authenticatedContext("guest-3").firestore();
+    await seed(async (db) => {
+      await setDoc(doc(db, "config", "live"), { galleryOpen: true, galleryKeepUntil: "2020-01-31" });
+    });
+    await assertFails(guestFeed(guest));
+    await assertFails(getDoc(doc(guest, "galleryPhotos", "shown")));
+
+    await seed(async (db) => {
+      await setDoc(doc(db, "config", "live"), { galleryOpen: true, galleryKeepUntil: "2099-01-31" });
+    });
+    await assertSucceeds(guestFeed(guest));
+  });
+
+  it("refuses a signed-out visitor even when the gallery is open", async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "config", "live"), { galleryOpen: true });
+    });
+    const anon = testEnv.unauthenticatedContext().firestore();
+    await assertFails(guestFeed(anon));
+  });
+
+  it("lets an uploader see all of their own photos, hidden ones included, and only theirs", async () => {
+    const owner = testEnv.authenticatedContext("guest-1").firestore();
+    await assertSucceeds(getDocs(query(collection(owner, "galleryPhotos"), where("ownerUid", "==", "guest-1"))));
+    await assertSucceeds(getDoc(doc(owner, "galleryPhotos", "hidden")));
+    await assertFails(getDocs(query(collection(owner, "galleryPhotos"), where("ownerUid", "==", "guest-2"))));
+  });
+
+  it("lets the couple read everything", async () => {
+    const couple = testEnv.authenticatedContext("couple-1", { role: "couple" }).firestore();
+    await assertSucceeds(getDocs(collection(couple, "galleryPhotos")));
+  });
+
+  it("gives a coordinator the slideshow only, unless they hold a photo grant", async () => {
+    const coordinator = testEnv
+      .authenticatedContext("coord-1", { role: "coordinator", email: "Coord@Example.com" })
+      .firestore();
+    const slideshow = () =>
+      getDocs(
+        query(
+          collection(coordinator, "galleryPhotos"),
+          where("slideshow", "==", true),
+          where("visible", "==", true),
+          where("status", "==", "ready")
+        )
+      );
+    await assertSucceeds(slideshow());
+    await assertFails(getDocs(collection(coordinator, "galleryPhotos")));
+    await assertFails(getDoc(doc(coordinator, "galleryPhotos", "hidden")));
+
+    // Keyed exactly as rosterIdentity() keys it: lowercased email.
+    await seed(async (db) => {
+      await setDoc(doc(db, "staffPhotoAccess", "email:coord@example.com"), { allowed: true });
+    });
+    await assertSucceeds(getDocs(collection(coordinator, "galleryPhotos")));
+  });
+
+  it("refuses every client write, admin included", async () => {
+    const admin = testEnv.authenticatedContext("admin-1", { role: "admin" }).firestore();
+    const owner = testEnv.authenticatedContext("guest-1").firestore();
+    await assertFails(setDoc(doc(admin, "galleryPhotos", "new"), photo("admin-1")));
+    await assertFails(updateDoc(doc(owner, "galleryPhotos", "hidden"), { visible: true }));
+    await assertFails(updateDoc(doc(admin, "galleryPhotos", "shown"), { slideshow: true }));
+    await assertFails(deleteDoc(doc(owner, "galleryPhotos", "shown")));
+  });
+});
+
+describe("officialShots, officialPhotographers, config/relay — photographer review", () => {
+  beforeEach(async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "officialShots", "a".repeat(40)), {
+        sha1: "a".repeat(40),
+        photographer: "photog1",
+        status: "proxy",
+        suggested: "best",
+        proxyUrl: "https://example.test/p.jpg",
+      });
+      await setDoc(doc(db, "officialPhotographers", "photog1"), { shots: 1 });
+      await setDoc(doc(db, "config", "relay"), { autoApprove: false, afterMinutes: 60 });
+    });
+  });
+
+  it("lets every reviewer rank read and list them: photographer, coordinator, couple, admin", async () => {
+    // reviewOfficialShots is the photographer lane, or coordinator and up, so a
+    // coordinator holds it too.
+    for (const role of ["photographer", "coordinator", "couple", "admin"]) {
+      // A photographer reads only its own cameras; the others read all.
+      const claims = role === "photographer" ? { role, cameras: ["photog1"] } : { role };
+      const db = testEnv.authenticatedContext(`${role}-1`, claims).firestore();
+      const shots = collection(db, "officialShots");
+      await assertSucceeds(
+        getDocs(
+          role === "photographer"
+            ? query(shots, where("photographer", "in", ["photog1"]), where("status", "==", "proxy"))
+            : query(shots, where("status", "==", "proxy"))
+        )
+      );
+      await assertSucceeds(getDoc(doc(db, "officialShots", "a".repeat(40))));
+      await assertSucceeds(getDoc(doc(db, "officialPhotographers", "photog1")));
+      await assertSucceeds(getDoc(doc(db, "config", "relay")));
+      await assertSucceeds(getDoc(doc(db, "config", "photoLimits")));
+    }
+  });
+
+  it("scopes a photographer to the cameras on its claim — other cameras and an empty claim read nothing", async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "officialShots", "b".repeat(40)), {
+        sha1: "b".repeat(40),
+        photographer: "photog2",
+        status: "proxy",
+      });
+      await setDoc(doc(db, "officialPhotographers", "photog2"), { shots: 1 });
+    });
+    const mine = testEnv
+      .authenticatedContext("p-1", { role: "photographer", cameras: ["photog1"] })
+      .firestore();
+    await assertSucceeds(getDoc(doc(mine, "officialShots", "a".repeat(40))));
+    await assertFails(getDoc(doc(mine, "officialShots", "b".repeat(40))));
+    await assertFails(getDoc(doc(mine, "officialPhotographers", "photog2")));
+    // An unfiltered list can't be proven to stay inside the claim.
+    await assertFails(getDocs(collection(mine, "officialShots")));
+    await assertFails(getDocs(collection(mine, "officialPhotographers")));
+    // Asking for a camera it doesn't hold is refused outright.
+    await assertFails(
+      getDocs(query(collection(mine, "officialShots"), where("photographer", "in", ["photog1", "photog2"])))
+    );
+    // Not assigned any camera: sees nothing at all.
+    const none = testEnv.authenticatedContext("p-2", { role: "photographer" }).firestore();
+    await assertFails(getDoc(doc(none, "officialShots", "a".repeat(40))));
+    await assertFails(
+      getDocs(query(collection(none, "officialShots"), where("photographer", "in", ["photog1"])))
+    );
+  });
+
+  it("refuses a guest, an unknown role and a signed-out visitor", async () => {
+    const contexts = [
+      testEnv.authenticatedContext("dj-1", { role: "dj" }).firestore(),
+      testEnv.authenticatedContext("guest-1").firestore(),
+      testEnv.unauthenticatedContext().firestore(),
+    ];
+    for (const db of contexts) {
+      await assertFails(getDoc(doc(db, "officialShots", "a".repeat(40))));
+      await assertFails(getDocs(collection(db, "officialShots")));
+      await assertFails(getDocs(collection(db, "officialPhotographers")));
+      await assertFails(getDoc(doc(db, "config", "relay")));
+      await assertFails(getDoc(doc(db, "config", "photoLimits")));
+    }
+  });
+
+  it("refuses every client write, admin included — the relay and the callables own them", async () => {
+    const admin = testEnv.authenticatedContext("admin-1", { role: "admin" }).firestore();
+    await assertFails(updateDoc(doc(admin, "officialShots", "a".repeat(40)), { status: "approved" }));
+    await assertFails(setDoc(doc(admin, "officialShots", "b".repeat(40)), { status: "approved" }));
+    await assertFails(deleteDoc(doc(admin, "officialShots", "a".repeat(40))));
+    await assertFails(setDoc(doc(admin, "officialPhotographers", "x"), { shots: 1 }));
+    await assertFails(setDoc(doc(admin, "config", "relay"), { autoApprove: true }));
+    await assertFails(setDoc(doc(admin, "config", "photoLimits"), { maxPerUploader: 1 }));
+    const photographer = testEnv
+      .authenticatedContext("photog-1", { role: "photographer" })
+      .firestore();
+    await assertFails(updateDoc(doc(photographer, "officialShots", "a".repeat(40)), { status: "approved" }));
+    await assertFails(setDoc(doc(photographer, "officialPhotographers", "photog1"), { displayName: "Me" }));
+  });
+});
+
+/*
+ * The photographer role (a lane beside the ladder, rank 0) exists for the venue laptop: the review
+ * screen and the projector slideshow, nothing else. Everything a coordinator reads by rank must stay
+ * shut to it. What it can still read is only what any signed-in guest can
+ * (the group chat room, polls) — those rules ask for a session, not a role.
+ */
+describe("the photographer role sees the review and nothing staff-only", () => {
+  beforeEach(async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "rsvps", "guest-1"), { ownerUid: "guest-1", tier: "full" });
+      await setDoc(doc(db, "privateEvents", "e1"), { name: "Late swim" });
+      await setDoc(doc(db, "songRequests", "r1"), { title: "x" });
+      await setDoc(doc(db, "memories", "m1"), { ownerUid: "guest-1", text: "congrats" });
+      await setDoc(doc(db, "chats", "dm_guest-1", "messages", "m2"), { text: "hi" });
+      await setDoc(doc(db, "aggregates", "a1"), { count: 1 });
+      await setDoc(doc(db, "galleryPhotos", "hidden1"), {
+        ownerUid: "guest-1",
+        status: "ready",
+        visible: false,
+        slideshow: true,
+      });
+      await setDoc(doc(db, "staffAccess", "email:x@example.com"), { status: "pending" });
+    });
+  });
+
+  const photographer = () =>
+    testEnv
+      .authenticatedContext("photog-1", { role: "photographer", email: "p@example.com" })
+      .firestore();
+
+  it("refuses replies, contacts, private events, song requests and aggregates", async () => {
+    const db = photographer();
+    await assertFails(getDoc(doc(db, "rsvps", "guest-1")));
+    await assertFails(getDocs(collection(db, "rsvps")));
+    await assertFails(getDoc(doc(db, "privateEvents", "e1")));
+    await assertFails(getDocs(collection(db, "privateEvents")));
+    await assertFails(getDoc(doc(db, "songRequests", "r1")));
+    await assertFails(getDoc(doc(db, "aggregates", "a1")));
+    await assertFails(getDoc(doc(db, "staffAccess", "email:x@example.com")));
+  });
+
+  it("refuses memories, other guests' concierge threads and the all-rooms chat query", async () => {
+    const db = photographer();
+    await assertFails(getDoc(doc(db, "memories", "m1")));
+    await assertFails(getDocs(collection(db, "memories")));
+    await assertFails(getDoc(doc(db, "chats", "dm_guest-1", "messages", "m2")));
+    await assertFails(getDocs(collectionGroup(db, "messages")));
+  });
+
+  it("gets the slideshow's starred photos and no other staff view of the gallery", async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "galleryPhotos", "starred1"), {
+        ownerUid: "guest-1",
+        status: "ready",
+        visible: true,
+        slideshow: true,
+      });
+    });
+    const db = photographer();
+    await assertSucceeds(
+      getDocs(
+        query(
+          collection(db, "galleryPhotos"),
+          where("slideshow", "==", true),
+          where("visible", "==", true),
+          where("status", "==", "ready")
+        )
+      )
+    );
+    // A starred photo the couple have since hidden stays shut.
+    await assertFails(getDoc(doc(db, "galleryPhotos", "hidden1")));
+    await assertFails(
+      getDocs(query(collection(db, "galleryPhotos"), where("slideshow", "==", true)))
+    );
+  });
+
+  it("is not a guest either: no votes, chat, memories or gallery reads", async () => {
+    const db = photographer();
+    await assertFails(
+      setDoc(doc(db, "memories", "m9"), { ownerUid: "photog-1", text: "hi" })
+    );
+    await assertFails(
+      setDoc(doc(db, "chats", "group", "messages", "x"), { authorUid: "photog-1", text: "hi" })
+    );
+    await assertFails(setDoc(doc(db, "pollVotes", "p1_photog-1"), { ownerUid: "photog-1" }));
+    await assertFails(getDocs(collection(db, "galleryPhotos")));
+  });
+
+  it("can't write polls or the overlay", async () => {
+    const db = photographer();
+    await assertFails(setDoc(doc(db, "polls", "p1"), { question: "?" }));
+    await assertFails(setDoc(doc(db, "config", "live"), { galleryOpen: true }));
+  });
+
+  it("leaves a coordinator's existing reads exactly as they were", async () => {
+    const db = testEnv.authenticatedContext("coord-1", { role: "coordinator" }).firestore();
+    await assertSucceeds(getDoc(doc(db, "rsvps", "guest-1")));
+    await assertSucceeds(getDocs(collection(db, "rsvps")));
+    await assertSucceeds(getDoc(doc(db, "privateEvents", "e1")));
+    await assertSucceeds(getDoc(doc(db, "songRequests", "r1")));
+    await assertSucceeds(getDoc(doc(db, "aggregates", "a1")));
+    await assertSucceeds(getDocs(collectionGroup(db, "messages")));
+    await assertFails(getDoc(doc(db, "memories", "m1")));
+    await assertFails(setDoc(doc(db, "polls", "p1"), { question: "?" }));
+  });
+});
+
 describe("aggregates/{docId}", () => {
   it("is readable by staff, not by a guest, and never client-writable", async () => {
     await seed(async (db) => {
@@ -460,5 +787,178 @@ describe("catch-all", () => {
       .firestore();
     await assertFails(getDoc(doc(adminDb, "somethingElse", "x")));
     await assertFails(setDoc(doc(adminDb, "somethingElse", "x"), { a: 1 }));
+  });
+});
+
+describe("face search collections", () => {
+  const SEALED = ["galleryFaces", "faceSearchConsents", "faceSearchQuota", "faceSearchLog", "_fakeFaceIndex"];
+
+  beforeEach(async () => {
+    await seed(async (db) => {
+      for (const name of SEALED) await setDoc(doc(db, name, "guest-1"), { a: 1 });
+    });
+  });
+
+  /**
+   * A guest who could write their own consent or quota row could skip the
+   * consent screen or their rate limit; face ids are biometric pointers.
+   * functions/src/faceSearch.ts is the only reader and writer.
+   */
+  it("are sealed to everyone, admin and the row's own guest included", async () => {
+    const guestDb = testEnv.authenticatedContext("guest-1").firestore();
+    const adminDb = testEnv.authenticatedContext("admin-1", { role: "admin" }).firestore();
+    for (const name of SEALED) {
+      for (const db of [guestDb, adminDb]) {
+        await assertFails(getDoc(doc(db, name, "guest-1")));
+        await assertFails(getDocs(collection(db, name)));
+        await assertFails(setDoc(doc(db, name, "guest-1"), { a: 2 }));
+      }
+    }
+  });
+});
+
+// ---- Gallery extras (docs/face-search/Gallery_Extras.md) -------------------
+// Kept in this file rather than their own: every suite here clears the one
+// emulator database before each case, and a second file running in parallel
+// would have its seed wiped mid-test.
+
+describe("galleryEvents/{id} — the gallery activity log", () => {
+  const event = (uid: string, extra: Record<string, unknown> = {}) => ({
+    uid,
+    kind: "download",
+    photoId: "photo-0001",
+    meta: { size: "web" },
+    createdAt: serverTimestamp(),
+    ...extra,
+  });
+  const guestDb = (uid = "guest-1") => testEnv.authenticatedContext(uid).firestore();
+
+  it("lets a signed-in guest append their own well-formed event", async () => {
+    const db = guestDb();
+    await assertSucceeds(addDoc(collection(db, "galleryEvents"), event("guest-1")));
+    await assertSucceeds(
+      addDoc(collection(db, "galleryEvents"), event("guest-1", { kind: "qr_open", photoId: null, meta: { src: "qr" } }))
+    );
+    await assertSucceeds(
+      addDoc(collection(db, "galleryEvents"), { uid: "guest-1", kind: "gallery_open", createdAt: serverTimestamp() })
+    );
+  });
+
+  it("refuses an event signed with someone else's uid, or signed out", async () => {
+    await assertFails(addDoc(collection(guestDb(), "galleryEvents"), event("guest-2")));
+    const anon = testEnv.unauthenticatedContext().firestore();
+    await assertFails(addDoc(collection(anon, "galleryEvents"), event("guest-1")));
+  });
+
+  it("refuses an unknown kind, a client clock, extra keys or a fat meta", async () => {
+    const db = guestDb();
+    const add = (data: Record<string, unknown>) => addDoc(collection(db, "galleryEvents"), data);
+    await assertFails(add(event("guest-1", { kind: "selfie" })));
+    await assertFails(add(event("guest-1", { createdAt: Timestamp.fromMillis(0) })));
+    await assertFails(add(event("guest-1", { userAgent: "Mozilla/5.0" })));
+    await assertFails(add(event("guest-1", { meta: { size: "web", ip: "10.0.0.1" } })));
+    await assertFails(add(event("guest-1", { meta: { src: "x".repeat(200) } })));
+    await assertFails(add(event("guest-1", { photoId: "../../etc" })));
+  });
+
+  it("refuses a client claiming a full-size download (the server logs those)", async () => {
+    await assertFails(
+      addDoc(collection(guestDb(), "galleryEvents"), event("guest-1", { meta: { size: "original" } }))
+    );
+  });
+
+  it("is append-only and unreadable from any client, admin included", async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "galleryEvents", "e1"), { uid: "guest-1", kind: "view", createdAt: Timestamp.now() });
+    });
+    const owner = guestDb();
+    await assertFails(getDoc(doc(owner, "galleryEvents", "e1")));
+    await assertFails(updateDoc(doc(owner, "galleryEvents", "e1"), { kind: "download" }));
+    await assertFails(deleteDoc(doc(owner, "galleryEvents", "e1")));
+    const admin = testEnv.authenticatedContext("admin-1", { role: "admin" }).firestore();
+    await assertFails(getDocs(collection(admin, "galleryEvents")));
+  });
+});
+
+describe("galleryFavourites/{uid_photoId} — a guest's hearts", () => {
+  beforeEach(async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "galleryPhotos", "shown-0001"), { ownerUid: "guest-9", status: "ready", visible: true });
+      await setDoc(doc(db, "galleryPhotos", "hidden-0001"), { ownerUid: "guest-9", status: "ready", visible: false });
+      await setDoc(doc(db, "galleryPhotos", "busy-00001"), { ownerUid: "guest-9", status: "processing", visible: true });
+    });
+  });
+  const heart = (uid: string, photoId: string) => ({ uid, photoId, createdAt: serverTimestamp() });
+
+  it("lets a guest heart a visible, ready photo, read it back and remove it", async () => {
+    const db = testEnv.authenticatedContext("guest-1").firestore();
+    const ref = doc(db, "galleryFavourites", "guest-1_shown-0001");
+    await assertSucceeds(setDoc(ref, heart("guest-1", "shown-0001")));
+    await assertSucceeds(getDoc(ref));
+    await assertSucceeds(
+      getDocs(query(collection(db, "galleryFavourites"), where("uid", "==", "guest-1")))
+    );
+    await assertSucceeds(deleteDoc(ref));
+  });
+
+  it("refuses a heart on a hidden, unprocessed or missing photo", async () => {
+    const db = testEnv.authenticatedContext("guest-1").firestore();
+    await assertFails(setDoc(doc(db, "galleryFavourites", "guest-1_hidden-0001"), heart("guest-1", "hidden-0001")));
+    await assertFails(setDoc(doc(db, "galleryFavourites", "guest-1_busy-00001"), heart("guest-1", "busy-00001")));
+    await assertFails(setDoc(doc(db, "galleryFavourites", "guest-1_nothing-001"), heart("guest-1", "nothing-001")));
+  });
+
+  it("refuses a heart filed under another guest, or under the wrong id", async () => {
+    const db = testEnv.authenticatedContext("guest-1").firestore();
+    await assertFails(setDoc(doc(db, "galleryFavourites", "guest-2_shown-0001"), heart("guest-2", "shown-0001")));
+    await assertFails(setDoc(doc(db, "galleryFavourites", "anything"), heart("guest-1", "shown-0001")));
+    await assertFails(
+      setDoc(doc(db, "galleryFavourites", "guest-1_shown-0001"), { ...heart("guest-1", "shown-0001"), note: "x" })
+    );
+  });
+
+  it("keeps hearts private: no reading, listing or deleting someone else's", async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "galleryFavourites", "guest-2_shown-0001"), {
+        uid: "guest-2",
+        photoId: "shown-0001",
+        createdAt: Timestamp.now(),
+      });
+    });
+    const db = testEnv.authenticatedContext("guest-1").firestore();
+    await assertFails(getDoc(doc(db, "galleryFavourites", "guest-2_shown-0001")));
+    await assertFails(getDocs(collection(db, "galleryFavourites")));
+    await assertFails(deleteDoc(doc(db, "galleryFavourites", "guest-2_shown-0001")));
+    await assertFails(
+      updateDoc(doc(testEnv.authenticatedContext("guest-2").firestore(), "galleryFavourites", "guest-2_shown-0001"), {
+        photoId: "hidden-0001",
+      })
+    );
+  });
+});
+
+describe("galleryCredits/{uid} — the name on a guest's photos", () => {
+  beforeEach(async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "galleryCredits/guest-a"), { name: "Asha" });
+    });
+  });
+
+  it("lets a guest read their own, and nobody else's", async () => {
+    const own = testEnv.authenticatedContext("guest-a").firestore();
+    await assertSucceeds(getDoc(doc(own, "galleryCredits/guest-a")));
+    const other = testEnv.authenticatedContext("guest-b").firestore();
+    await assertFails(getDoc(doc(other, "galleryCredits/guest-a")));
+    const signedOut = testEnv.unauthenticatedContext().firestore();
+    await assertFails(getDoc(doc(signedOut, "galleryCredits/guest-a")));
+  });
+
+  it("refuses listing and every direct write, admin included", async () => {
+    const own = testEnv.authenticatedContext("guest-a").firestore();
+    await assertFails(getDocs(collection(own, "galleryCredits")));
+    await assertFails(setDoc(doc(own, "galleryCredits/guest-a"), { name: "Someone else" }));
+    await assertFails(deleteDoc(doc(own, "galleryCredits/guest-a")));
+    const admin = testEnv.authenticatedContext("boss", { role: "admin" }).firestore();
+    await assertFails(setDoc(doc(admin, "galleryCredits/guest-a"), { name: "x" }));
   });
 });

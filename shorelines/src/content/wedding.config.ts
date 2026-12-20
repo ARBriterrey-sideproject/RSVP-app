@@ -57,6 +57,28 @@ export const weddingConfig: WeddingConfig = {
     timeZone: "Asia/Kolkata",
   },
 
+  /**
+   * Guests post most of their photos in the days after, so uploads stay open
+   * for a fortnight past the Reception. Movable from the dashboard. Mirrored
+   * as DEFAULT_PHOTO_UPLOADS_CLOSE_AT in functions/src/index.ts.
+   */
+  photos: {
+    uploadsCloseAt: "2027-01-15T23:59:59+05:30",
+    // The gallery stays online for a 3-month base after the wedding, then is
+    // extended for a fee (the user's call, 9 Dec 2026). Admins move it from
+    // the dashboard. Mirrored as DEFAULT_GALLERY_KEEP_UNTIL in
+    // functions/src/shared.ts.
+    keepUntil: "2027-03-30",
+    // "Find my photos" consent facts — docs/Face_Search_Build.md. PLACEHOLDERS
+    // until the couple confirm: the retention date (the setup doc suggests 30
+    // days after the event) and a monitored contact for data requests.
+    faceSearch: {
+      consentVersion: "v1",
+      retainUntil: "2027-01-29",
+      contact: "",
+    },
+  },
+
   /** CONFIRMED by the couple. Gopalpur-on-Sea, in Ganjam district. */
   destination: {
     label: "Gopalpur, Odisha, India",

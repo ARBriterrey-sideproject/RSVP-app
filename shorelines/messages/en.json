@@ -86,18 +86,124 @@
   },
   "photos": {
     "title": "Photos",
-    "intro": "Add a photo to the event's album — the couple will see it.",
-    "noEvents": "No events open for uploads yet.",
-    "uploadFor": "Upload to {event}",
-    "choosePhoto": "Choose a photo",
-    "sent": "Added — thank you!",
-    "sendFailed": "That didn’t upload. Try again.",
-    "sharedCount": "{count, plural, =1 {1 photo shared so far} other {# photos shared so far}}",
+    "intro": "Share what you capture. Everything goes into one gallery for the whole wedding.",
     "termsLabel": "I accept the terms for this event",
     "termsLink": "Read the terms",
     "termsSaving": "Saving…",
     "termsFailed": "We couldn’t save that. Check your connection and try again.",
-    "termsNeeded": "Accept the terms above to add photos."
+    "termsNeeded": "Accept the terms above to add photos.",
+    "introClosed": "Every photo guests shared, from the whole weekend.",
+    "keepUntil": "Photos stay here until {date}. Save your favourites before then.",
+    "tabGallery": "Gallery",
+    "tabShare": "Share yours",
+    "tabFind": "Find me",
+    "share": {
+      "choose": "Choose photos",
+      "hint": "Pick as many as you like. We sort them by when they were taken.",
+      "offline": "You're offline. Sending carries on when you're back.",
+      "progress": "{done} of {total} sent",
+      "keepOpen": "Keep this page open while your photos send.",
+      "retryFailed": "Retry failed",
+      "clear": "Clear list",
+      "refusedLarge": "Too large (25 MB at most)",
+      "refusedType": "Not a photo",
+      "status": {
+        "queued": "Waiting",
+        "uploading": "Sending",
+        "waiting": "Trying again shortly",
+        "done": "Sent",
+        "failed": "Didn't send"
+      },
+      "closed": "Sharing has closed. Thank you for every photo.",
+      "galleryLater": "The gallery opens once the couple share it. They choose which photos go in."
+    },
+    "mine": {
+      "title": "Your photos",
+      "preparing": "Preparing…",
+      "noPreview": "Saved, no preview",
+      "duplicate": "Already shared",
+      "awaiting": "Waiting for the couple",
+      "notShown": "Not in the gallery",
+      "rejected": {
+        "closed": "Sharing had closed",
+        "limit": "Upload limit reached",
+        "too-large": "Too large"
+      }
+    },
+    "gallery": {
+      "filterAll": "Everyone's",
+      "filterMine": "Your uploads",
+      "count": "{count, plural, =1 {1 photo} other {# photos}}",
+      "loading": "Loading photos…",
+      "empty": "No photos yet.",
+      "emptyMine": "None of your photos are in the gallery yet. The couple add them as they go through.",
+      "loadFailed": "Couldn't load the gallery. Check your connection."
+    },
+    "photographer": {
+      "title": "The photographer's gallery",
+      "body": "The professional photos, all in one place.",
+      "cta": "Open"
+    },
+    "credit": {
+      "title": "Your name on your photos",
+      "intro": "Every photo you share shows your name underneath, so the couple know who to thank. Hearts count too: the couple will see whose photos are loved most.",
+      "label": "Name to show",
+      "preview": "Your photos will show “by {name}”.",
+      "save": "Save and share photos",
+      "saving": "Saving…",
+      "skip": "Share without a name",
+      "remove": "Remove my name",
+      "current": "Your photos show “by {name}”.",
+      "none": "Your photos show no name.",
+      "change": "Change",
+      "error": "That didn’t save. Please try again."
+    },
+    "lightbox": {
+      "label": "Photo",
+      "position": "{index} of {total}",
+      "close": "Close",
+      "previous": "Previous",
+      "next": "Next",
+      "openFull": "Open full size",
+      "credit": "by {name}"
+    },
+    "find": {
+      "loading": "Loading…",
+      "phoneTitle": "Find your photos",
+      "phoneIntro": "Verify your mobile number first — the same one you replied with. It keeps your searches yours.",
+      "consentTitle": "Find my photos with a selfie",
+      "consentBody": "To show you the photos you appear in, we compare your selfie with faces detected in this wedding’s photos. Your selfie is used once for this search and is not saved. The wedding photos are processed so that faces can be matched; this face data is kept only until {retainUntil} and then deleted. You can hide any photo of you, or ask us to delete your data, by contacting {contact}.",
+      "contactFallback": "the couple",
+      "agree": "Agree and continue",
+      "declineNote": "Not comfortable? Skip this — the whole gallery is still yours to browse.",
+      "selfieTitle": "Take a selfie",
+      "tipLight": "Face the light.",
+      "tipAlone": "Only you in the frame.",
+      "tipGlasses": "Sunglasses and masks off.",
+      "takeSelfie": "Take a selfie",
+      "notSaved": "Used once for this search, never saved.",
+      "searching": "Looking through the gallery…",
+      "foundTitle": "{count, plural, one {# photo of you} other {# photos of you}}",
+      "possibleTitle": "Might be you",
+      "possibleIntro": "Less certain matches. Have a look.",
+      "none": "We couldn’t find you yet. Photos join the gallery as the couple approve them — try again later, or with a clearer selfie.",
+      "again": "Try another selfie",
+      "hide": "Hide this photo of me",
+      "hideConfirm": "Take this photo out of the gallery for everyone?",
+      "hideYes": "Hide it",
+      "hideNo": "Cancel",
+      "hiddenNote": "{count, plural, one {# photo hidden} other {# photos hidden}}. The couple can see that you asked.",
+      "withdraw": "Withdraw my consent",
+      "errors": {
+        "verify_phone": "Verify your mobile number to search.",
+        "consent_required": "Please read and agree to the note above first.",
+        "paused": "Photo search is paused right now. Try again later.",
+        "no_face": "We couldn’t see a face. Retake the selfie with only your face in frame, in good light.",
+        "unreadable": "We couldn’t read that picture. Try taking the selfie again.",
+        "rate_limited": "Too many tries. Please wait a little and try again.",
+        "generic": "Something went wrong. Please try again."
+      }
+    }
   },
   "terms": {
     "title": "Terms for this event",
@@ -447,5 +553,17 @@
       "body": "Follow the wedding live from wherever you are.",
       "cta": "Watch"
     }
+  },
+  "galleryExtras": {
+    "filterFavourites": "Favourites",
+    "emptyFavourites": "Tap the heart on any photo to keep it here.",
+    "favourite": "Add to favourites",
+    "unfavourite": "Remove from favourites",
+    "download": "Download",
+    "downloadFull": "Full size",
+    "downloading": "Saving…",
+    "downloadsPaused": "Downloads are paused by the hosts.",
+    "fullSizeUnavailable": "The full-size photo isn't available, so we saved the standard size.",
+    "openInstead": "Open the photo to save it"
   }
 }

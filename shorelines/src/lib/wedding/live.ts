@@ -165,6 +165,22 @@ function decodeOverlay(raw: unknown): WeddingOverlay | null {
     hiddenEventIds: asKnownEventIds(raw.hiddenEventIds),
     stream: asStream(raw.stream),
     chatOpen: typeof raw.chatOpen === "boolean" ? raw.chatOpen : true,
+    galleryOpen: typeof raw.galleryOpen === "boolean" ? raw.galleryOpen : undefined,
+    faceSearchEnabled:
+      typeof raw.faceSearchEnabled === "boolean" ? raw.faceSearchEnabled : undefined,
+    downloadsEnabled:
+      typeof raw.downloadsEnabled === "boolean" ? raw.downloadsEnabled : undefined,
+    originalDownloads:
+      typeof raw.originalDownloads === "boolean" ? raw.originalDownloads : undefined,
+    galleryKeepUntil:
+      typeof raw.galleryKeepUntil === "string" ? raw.galleryKeepUntil : undefined,
+    photoUploadsCloseAt:
+      typeof raw.photoUploadsCloseAt === "string" ? raw.photoUploadsCloseAt : undefined,
+    photographerGalleryUrl:
+      typeof raw.photographerGalleryUrl === "string" &&
+      raw.photographerGalleryUrl.startsWith("https://")
+        ? raw.photographerGalleryUrl
+        : undefined,
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : undefined,
     updatedBy: typeof raw.updatedBy === "string" ? raw.updatedBy : undefined,
   };

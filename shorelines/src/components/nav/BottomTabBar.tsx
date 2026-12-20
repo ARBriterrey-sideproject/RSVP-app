@@ -142,20 +142,31 @@ const TABS: {
 /**
  * `live` is the RSVP-mode/Event-mode switch — default `true` so the call
  * sites that only ever render once the wedding is confirmed live (TodayScreen,
- * ChatScreen, PhotoUploadScreen) need no change. RsvpFlow and ScheduleScreen
+ * ChatScreen, PhotosScreen) need no change. RsvpFlow and ScheduleScreen
  * render in both modes, so they pass the computed value through explicitly.
  */
 export function BottomTabBar({
   active,
   tier,
   live = true,
+  photosTab,
 }: {
   active: Tab;
   tier: Tier;
   live?: boolean;
+  /**
+   * Photos is open for longer than the wedding: uploads run for a fortnight
+   * after it and the gallery for as long as the couple leave it open
+   * (`isPhotosTabOpen`). Defaults to `live`, so screens that don't pass it
+   * behave as before.
+   */
+  photosTab?: boolean;
 }) {
   const t = useTranslations("nav");
-  const visibleTabs = TABS.filter((tab) => live || !tab.eventOnly);
+  const showPhotos = photosTab ?? live;
+  const visibleTabs = TABS.filter((tab) =>
+    tab.id === "photos" ? showPhotos : live || !tab.eventOnly
+  );
   const label = visibleTabs.map(({ id }) => t(id)).join(" / ");
 
   return (

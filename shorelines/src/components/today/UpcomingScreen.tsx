@@ -25,6 +25,7 @@ import { useTranslations } from "next-intl";
 import {
   dayKey,
   eventsForTier,
+  isPhotosTabOpen,
   mapsUrl,
   rsvpHref,
   tierCode,
@@ -95,7 +96,12 @@ export function UpcomingScreen({
     : 0;
 
   return (
-    <AppShell tab="today" tier={effectiveTier} live={false}>
+    <AppShell
+      tab="today"
+      tier={effectiveTier}
+      live={false}
+      photosTab={isPhotosTabOpen(config, now)}
+    >
       <div
         className="flex-1 overflow-y-auto overflow-x-hidden"
         style={{ paddingBottom: BOTTOM_TAB_BAR_HEIGHT + 24 }}

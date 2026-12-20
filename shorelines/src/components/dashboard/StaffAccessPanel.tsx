@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { STAFF_ROLES, type StaffRole } from "@/lib/auth/roles";
+import { grantableRoles, type StaffRole } from "@/lib/auth/roles";
 import {
   decideStaffAccess,
   getStaffRoster,
@@ -10,14 +10,15 @@ import {
   type StaffRosterResult,
 } from "@/lib/firebase/staffRoster";
 import { PanelNote } from "./panelKit";
+import { useStaffAuth } from "./StaffAuthProvider";
 
 /**
  * WHO HAS ACCESS — and, for everyone but the break-glass admin, who decides.
  *
  * Two lists, and the split between them is the security model in miniature:
  *
- *  - **Requests.** Staff sign in, ask for access, and an admin picks their role
- *    here. This is the everyday path, and the only one that doesn't need a
+ *  - **Requests.** Staff sign in, ask for access, and an admin — or the
+ *    couple, for the roles below their own — picks their role here. This is the everyday path, and the only one that doesn't need a
  *    deploy. Rows are read-only once decided, but a decision can be changed —
  *    approving a denied row or demoting an approved one both work, and both
  *    take effect on that person's next dashboard load.
@@ -31,17 +32,23 @@ import { PanelNote } from "./panelKit";
  * Photo access is a third thing again: a per-individual grant in
  * `staffPhotoAccess/{identity}`, flipped inline on any coordinator row from
  * either list. Couple and admin rows don't show the toggle — they already pass
- * by rank in `listEventPhotos`, so a grant for them would be written and never
- * read.
+ * by rank (the galleryPhotos rule and `getGalleryOriginal`), so a grant for
+ * them would be written and never read.
  */
 
 const ROLE_LABEL: Record<string, string> = {
   admin: "Admin",
   couple: "Couple",
   coordinator: "Coordinator",
+  photographer: "Photographer (review only)",
 };
 
 export function StaffAccessPanel() {
+  const { state } = useStaffAuth();
+  const viewerRole = state.status === "ready" ? state.role : null;
+  // The couple decide coordinator and photographer requests; couple and admin
+  // stay with an admin. decideStaffAccess enforces the same line server-side.
+  const grantable = grantableRoles(viewerRole);
   const [roster, setRoster] = useState<StaffRosterResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -55,7 +62,7 @@ export function StaffAccessPanel() {
       setError(
         cause instanceof Error && cause.message
           ? cause.message
-          : "Couldn't load the roster. Check your connection and try again."
+          : "Couldn't load the roster. Check your connection and try again.",
       );
     }
   }
@@ -96,7 +103,7 @@ export function StaffAccessPanel() {
   async function togglePhotoAccess(
     kind: "email" | "phone",
     identity: string,
-    next: boolean
+    next: boolean,
   ) {
     const key = `${kind}:${identity}`;
     setBusyKey(`photo:${key}`);
@@ -105,24 +112,28 @@ export function StaffAccessPanel() {
       setRoster((current) =>
         current
           ? { ...current, photoAccess: { ...current.photoAccess, [key]: next } }
-          : current
+          : current,
       );
     } catch (cause) {
       setError(
         cause instanceof Error && cause.message
           ? cause.message
-          : "Couldn't update photo access. Try again."
+          : "Couldn't update photo access. Try again.",
       );
     } finally {
       setBusyKey(null);
     }
   }
 
-  async function decide(identity: string, role: StaffRole | null) {
+  async function decide(
+    identity: string,
+    role: StaffRole | null,
+    cameras: string[] = [],
+  ) {
     setBusyKey(`decide:${identity}`);
     setError(null);
     try {
-      await decideStaffAccess(identity, role);
+      await decideStaffAccess(identity, role, cameras);
       // Re-read rather than patching locally: the decision also stamps who and
       // when, and those come from the server.
       await load();
@@ -130,7 +141,7 @@ export function StaffAccessPanel() {
       setError(
         cause instanceof Error && cause.message
           ? cause.message
-          : "Couldn't save that decision. Try again."
+          : "Couldn't save that decision. Try again.",
       );
     } finally {
       setBusyKey(null);
@@ -143,7 +154,9 @@ export function StaffAccessPanel() {
     const granted = roster?.photoAccess[key] === true;
     return (
       <div className="flex items-center justify-between gap-3 border-t border-hairline/50 pt-2.5">
-        <p className="font-sans text-[12px] text-driftwood-soft">Photo access</p>
+        <p className="font-sans text-[12px] text-driftwood-soft">
+          Photo access
+        </p>
         <button
           type="button"
           disabled={busyKey === `photo:${key}`}
@@ -194,6 +207,7 @@ export function StaffAccessPanel() {
             busy={busyKey === `decide:${entry.identity}`}
             onDecide={decide}
             photoToggle={photoToggle}
+            grantable={grantable}
           />
         ))}
       </div>
@@ -219,7 +233,9 @@ export function StaffAccessPanel() {
             className="flex flex-col gap-2.5 rounded-card bg-white p-3.5 ring-1 ring-hairline/50"
           >
             <div className="flex items-center justify-between gap-3">
-              <p className="font-sans text-[13px] text-driftwood">{row.identity}</p>
+              <p className="font-sans text-[13px] text-driftwood">
+                {row.identity}
+              </p>
               <span className="rounded-pill bg-card px-3 py-1 font-sans text-[12px] font-medium text-driftwood-soft ring-1 ring-hairline/50">
                 {ROLE_LABEL[row.role] ?? row.role}
               </span>
@@ -237,20 +253,42 @@ function RequestRow({
   busy,
   onDecide,
   photoToggle,
+  grantable,
 }: {
   entry: StaffAccessRequest;
   busy: boolean;
-  onDecide: (identity: string, role: StaffRole | null) => Promise<void>;
+  onDecide: (
+    identity: string,
+    role: StaffRole | null,
+    cameras?: string[],
+  ) => Promise<void>;
   photoToggle: (
     kind: "email" | "phone",
     value: string,
-    role: string
+    role: string,
   ) => React.ReactNode;
+  grantable: StaffRole[];
 }) {
   // Defaults to the least access that's useful. Admin is in the list but has to
   // be chosen deliberately — it's the one role that can grant more admins.
-  const [choice, setChoice] = useState<StaffRole>(entry.role ?? "coordinator");
+  const [choice, setChoice] = useState<StaffRole>(
+    entry.role && grantable.includes(entry.role) ? entry.role : "coordinator",
+  );
   const decided = entry.status !== "pending";
+  // A row already approved above what this viewer may grant (the couple looking
+  // at an admin) is shown but not actionable — they can't demote it either.
+  const locked =
+    entry.status === "approved" &&
+    entry.role !== null &&
+    entry.role !== undefined &&
+    !grantable.includes(entry.role);
+  const [camerasText, setCamerasText] = useState(
+    (entry.cameras ?? []).join(", "),
+  );
+  const cameras = camerasText
+    .split(/[\s,]+/)
+    .map((c) => c.trim().toLowerCase())
+    .filter(Boolean);
 
   return (
     <div className="flex flex-col gap-2.5 rounded-card bg-white p-3.5 ring-1 ring-hairline/50">
@@ -268,6 +306,11 @@ function RequestRow({
         <StatusPill entry={entry} />
       </div>
 
+      {locked ? (
+        <p className="border-t border-hairline/50 pt-2.5 font-sans text-[12px] text-driftwood-faint">
+          Only an admin can change this one.
+        </p>
+      ) : (
       <div className="flex flex-wrap items-center gap-2 border-t border-hairline/50 pt-2.5">
         <select
           value={choice}
@@ -275,7 +318,7 @@ function RequestRow({
           onChange={(event) => setChoice(event.target.value as StaffRole)}
           className="rounded-pill bg-card px-3 py-1.5 font-sans text-[12px] text-driftwood ring-1 ring-hairline/50 disabled:opacity-40"
         >
-          {STAFF_ROLES.map((role) => (
+          {grantable.map((role) => (
             <option key={role} value={role}>
               {ROLE_LABEL[role] ?? role}
             </option>
@@ -285,7 +328,13 @@ function RequestRow({
         <button
           type="button"
           disabled={busy}
-          onClick={() => void onDecide(entry.identity, choice)}
+          onClick={() =>
+            void onDecide(
+              entry.identity,
+              choice,
+              choice === "photographer" ? cameras : [],
+            )
+          }
           className="rounded-pill bg-deeptide px-3.5 py-1.5 font-sans text-[12px] font-medium text-foam transition-colors disabled:opacity-40"
         >
           {busy ? "Saving…" : decided ? "Change role" : "Approve"}
@@ -302,6 +351,25 @@ function RequestRow({
           </button>
         )}
       </div>
+      )}
+
+      {!locked && choice === "photographer" ? (
+        <label className="flex flex-col gap-1 font-sans text-[12px] text-driftwood">
+          Cameras this photographer may see (comma-separated slugs)
+          <input
+            value={camerasText}
+            disabled={busy}
+            onChange={(event) => setCamerasText(event.target.value)}
+            placeholder="photog1, photog2"
+            className="rounded-pill bg-card px-3 py-1.5 ring-1 ring-hairline/50"
+          />
+          {cameras.length === 0 ? (
+            <span className="text-coral-ink">
+              With no cameras they will see nothing.
+            </span>
+          ) : null}
+        </label>
+      ) : null}
 
       {entry.status === "approved" && entry.role
         ? photoToggle(entry.kind, entry.value, entry.role)

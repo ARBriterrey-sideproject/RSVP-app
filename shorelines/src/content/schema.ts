@@ -305,6 +305,62 @@ export interface WeddingConfig {
    * The overlay's own `hiddenEventIds`, when present, replaces this whole.
    */
   hiddenEventIds?: string[];
+  /**
+   * The single guest gallery (docs/Single_Gallery_Plan.md). Optional so a
+   * literal that predates the gallery still satisfies the contract; without it
+   * uploads close when the wedding window does.
+   */
+  photos?: PhotosConfig;
+}
+
+export interface PhotosConfig {
+  /**
+   * The last moment guests can upload, ISO 8601 with offset. Uploads open at
+   * the first event's start. The overlay's `photoUploadsCloseAt` wins, and
+   * functions/src/index.ts carries a copy for its own server-side check.
+   */
+  uploadsCloseAt: string;
+  /**
+   * Runtime-only — merged in from the overlay, never set in a literal.
+   * Whether guests can see the gallery; uploading doesn't depend on it.
+   */
+  galleryOpen?: boolean;
+  /** Runtime-only. The professional photographer's gallery, linked from ours. */
+  photographerGalleryUrl?: string;
+  /**
+   * Runtime-only. "Find my photos with a selfie" (docs/Face_Search_Build.md).
+   * The couple's kill switch; off until flipped, and only ever offered while
+   * the gallery itself is open.
+   */
+  faceSearchEnabled?: boolean;
+  /**
+   * Runtime-only. Whether guests are offered a download button at all — the
+   * couple's kill switch (docs/face-search/Gallery_Extras.md). Absent means on.
+   */
+  downloadsEnabled?: boolean;
+  /** Runtime-only. Whether that button also offers a full-size copy. Absent means off. */
+  originalDownloads?: boolean;
+  /**
+   * The last day (YYYY-MM-DD, India time) the gallery stays online. After it
+   * guests lose the gallery, search and downloads; the photos are deleted by
+   * a script run by hand. The overlay's `galleryKeepUntil` (admin) wins.
+   */
+  keepUntil?: string;
+  /** The face-search consent's facts. Compiled, because guests agree to them. */
+  faceSearch?: FaceSearchConfig;
+}
+
+export interface FaceSearchConfig {
+  /**
+   * Bump when the consent text or these facts change: guests who agreed to an
+   * older version are asked again. Mirrored as FACE_CONSENT_VERSION in
+   * functions/src/faceSearch.ts.
+   */
+  consentVersion: string;
+  /** ISO date. The face data is deleted by then; the consent says so. */
+  retainUntil: string;
+  /** Who guests contact to have their data removed. Empty: "the couple". */
+  contact: string;
 }
 
 /* -------------------------------------------------------------------------
@@ -369,6 +425,22 @@ export interface WeddingOverlay {
   stream?: { videoId: string; event: "wedding" } | null;
   /** Whether guests may post in chat. Absent means open (`true`). */
   chatOpen?: boolean;
+  /**
+   * The gallery's three runtime settings — see `PhotosConfig`. Flat rather
+   * than nested so each is a plain scalar write with no merge mask to get
+   * wrong (see the dotted-key note in `updateWeddingLive`).
+   */
+  galleryOpen?: boolean;
+  photoUploadsCloseAt?: string;
+  photographerGalleryUrl?: string;
+  /** Face search's kill switch. Couple rank. */
+  faceSearchEnabled?: boolean;
+  /** Gallery downloads' kill switch; absent means on. Couple rank. */
+  downloadsEnabled?: boolean;
+  /** Full-size gallery downloads; absent means off. Couple rank. */
+  originalDownloads?: boolean;
+  /** YYYY-MM-DD; how long the gallery stays online. Admin rank (an extension). */
+  galleryKeepUntil?: string;
   /** ISO 8601. Written server-side; shown in the dashboard as "last edited". */
   updatedAt?: string;
   /** The staff uid that last wrote this. Audit only, never rendered to guests. */
