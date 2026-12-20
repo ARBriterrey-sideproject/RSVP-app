@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 
 /**
- * `/photos` terms gate and the `/terms` page.
+ * `/photos` upload onboarding (with its terms card) and the `/terms` page.
  *
  * Guests reach /photos on an anonymous session (no phone verification), so this
  * needs no OTP helper. Each Playwright test gets a fresh browser context, hence
@@ -66,33 +66,64 @@ async function setLocale(page: Page, locale: string) {
   ]);
 }
 
-test.describe("photo upload terms gate", () => {
-  test("picker is disabled until the terms are accepted, and the tick survives a reload", async ({
+/** Steps through the four how-it-works cards to the terms card. */
+async function reachTermsCard(page: Page) {
+  for (let i = 0; i < 4; i += 1) {
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+  }
+  await expect(page.getByRole("checkbox", { name: /accept the terms/i })).toBeVisible();
+}
+
+test.describe("photo upload onboarding and terms", () => {
+  test("the first Upload press shows the cards, then the terms; acceptance survives a reload", async ({
     page,
   }) => {
     await page.goto(LIVE);
 
-    const toggle = page.getByRole("switch", { name: /accept the terms/i });
-    const picker = page.locator('input[type="file"]');
-    await expect(toggle).toBeVisible();
-    await expect(toggle).not.toBeChecked();
+    const upload = page.getByRole("button", { name: "Upload photos" });
+    const picker = page.getByTestId("photo-picker");
+    await expect(upload).toBeEnabled({ timeout: 15_000 });
     await expect(picker).toBeDisabled();
+
+    await upload.click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    for (const line of [
+      "Share photos for the couple",
+      "View all the photos everyone has shared",
+      "Heart the photos that you like",
+      "Try to get the most likes",
+    ]) {
+      await expect(dialog.getByText(line)).toBeVisible();
+      await dialog.getByRole("button", { name: "Next", exact: true }).click();
+    }
+
+    const confirm = dialog.getByRole("button", { name: "Agree and choose photos" });
+    await expect(confirm).toBeDisabled();
 
     const calls: string[] = [];
     page.on("request", (req) => {
       if (req.url().includes("acceptEventTerms")) calls.push(req.method());
     });
 
-    // click, not check(): the box only flips once the callable has answered.
-    await toggle.click();
-    await expect(toggle).toBeChecked();
+    await dialog.getByRole("checkbox", { name: /accept the terms/i }).check();
+    const chooser = page.waitForEvent("filechooser");
+    await confirm.click();
+    // The picker opens from the same click.
+    await chooser;
+    await expect(dialog).toHaveCount(0);
     await expect(picker).toBeEnabled();
-    expect(calls.length).toBeGreaterThan(0);
+    await expect.poll(() => calls.length).toBeGreaterThan(0);
     expect(await page.evaluate(() => localStorage.getItem("terms:v1"))).toBe("1");
 
     await page.reload();
-    await expect(page.getByRole("switch", { name: /accept the terms/i })).toBeChecked();
-    await expect(page.locator('input[type="file"]')).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Upload photos" })).toBeEnabled({
+      timeout: 15_000,
+    });
+    const again = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Upload photos" }).click();
+    await again;
+    await expect(page.getByRole("dialog")).toHaveCount(0);
   });
 
   test("a local tick with no server record is backfilled for the fresh uid", async ({
@@ -104,9 +135,7 @@ test.describe("photo upload terms gate", () => {
     await page.addInitScript(() => localStorage.setItem("terms:v1", "1"));
     await page.goto(LIVE);
 
-    const picker = page.locator('input[type="file"]');
-    await expect(page.getByRole("switch", { name: /accept the terms/i })).toBeChecked();
-    await expect(picker).toBeEnabled();
+    await expect(page.getByTestId("photo-picker")).toBeEnabled();
 
     await expect.poll(() => anonymousUid(page).catch(() => ""), { timeout: 15_000 }).not.toBe("");
     const uid = await anonymousUid(page);
@@ -128,7 +157,7 @@ test.describe("photo upload terms gate", () => {
       .toBe("1");
   });
 
-  test("the accept toggle is disabled until the anonymous session exists", async ({ page }) => {
+  test("the Upload button waits for the anonymous session", async ({ page }) => {
     // Hold the sign-in request so uid stays null, then release it.
     let release: () => void = () => {};
     const gate = new Promise<void>((resolve) => (release = resolve));
@@ -137,25 +166,30 @@ test.describe("photo upload terms gate", () => {
       await route.continue();
     });
     await page.goto(LIVE);
-    const toggle = page.getByRole("switch", { name: /accept the terms/i });
-    await expect(toggle).toBeVisible();
-    await expect(toggle).toBeDisabled();
+    const upload = page.getByRole("button", { name: "Upload photos" });
+    await expect(upload).toBeVisible();
+    await expect(upload).toBeDisabled();
     release();
-    await expect(toggle).toBeEnabled({ timeout: 15_000 });
+    await expect(upload).toBeEnabled({ timeout: 15_000 });
   });
 
-  test("a hint explains the greyed picker until the terms are accepted", async ({ page }) => {
+  test("closing the onboarding leaves the terms unaccepted", async ({ page }) => {
     await page.goto(LIVE);
-    const hint = page.getByText("Accept the terms above to add photos.");
-    await expect(hint).toBeVisible();
-    const toggle = page.getByRole("switch", { name: /accept the terms/i });
-    await expect(toggle).toBeEnabled({ timeout: 15_000 });
-    await toggle.click();
-    await expect(toggle).toBeChecked();
-    await expect(hint).toHaveCount(0);
+    const upload = page.getByRole("button", { name: "Upload photos" });
+    await expect(upload).toBeEnabled({ timeout: 15_000 });
+    await upload.click();
+    await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByTestId("photo-picker")).toBeDisabled();
+    expect(await page.evaluate(() => localStorage.getItem("terms:v1"))).toBeNull();
+    // It comes back on the next press.
+    await upload.click();
+    await expect(page.getByRole("dialog")).toBeVisible();
   });
 
-  test("a failed acceptance keeps the toggle off and says so", async ({ page }) => {
+  test("a failed acceptance still opens the picker; the record is retried next visit", async ({
+    page,
+  }) => {
     await page.route("**/acceptEventTerms", (route) =>
       route.fulfill({
         status: 500,
@@ -164,17 +198,19 @@ test.describe("photo upload terms gate", () => {
       })
     );
     await page.goto(LIVE);
-
-    const toggle = page.getByRole("switch", { name: /accept the terms/i });
-    await toggle.click();
-    await expect(page.getByText(/couldn’t save that/i)).toBeVisible();
-    await expect(toggle).not.toBeChecked();
-    await expect(page.locator('input[type="file"]')).toBeDisabled();
-    expect(await page.evaluate(() => localStorage.getItem("terms:v1"))).toBeNull();
+    await page.getByRole("button", { name: "Upload photos" }).click();
+    await reachTermsCard(page);
+    await page.getByRole("checkbox", { name: /accept the terms/i }).check();
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Agree and choose photos" }).click();
+    await chooser;
+    expect(await page.evaluate(() => localStorage.getItem("terms:v1"))).toBe("1");
   });
 
   test("the terms link opens /terms", async ({ page }) => {
     await page.goto(LIVE);
+    await page.getByRole("button", { name: "Upload photos" }).click();
+    await reachTermsCard(page);
     await page.getByRole("link", { name: /read the terms/i }).click();
     await expect(page).toHaveURL(/\/terms\?tier=f/);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(/terms/i);

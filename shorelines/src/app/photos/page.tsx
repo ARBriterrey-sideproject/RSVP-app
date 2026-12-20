@@ -37,9 +37,6 @@ export default async function PhotosPage({ searchParams }: PageProps<"/photos">)
       uploadsOpen={uploadsOpen}
       galleryOpen={galleryOpen}
       faceSearchOpen={isFaceSearchOpen(config, now)}
-      // During the weekend itself guests are mostly here to share; after it,
-      // to look.
-      initialView={live ? "share" : "gallery"}
       live={live}
       // The printed table-card QR (docs/face-search/Gallery_Extras.md).
       fromQr={params.src === "qr"}

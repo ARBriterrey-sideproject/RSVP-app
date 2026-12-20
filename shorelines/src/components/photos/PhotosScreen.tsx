@@ -14,11 +14,13 @@
  * there is one, never from the URL alone, exactly as the old screen did.
  */
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { doc, getDoc } from "firebase/firestore";
+import { Upload } from "lucide-react";
 import { BOTTOM_TAB_BAR_HEIGHT } from "@/components/nav/BottomTabBar";
 import { AppShell } from "@/components/layout/AppShell";
+import { CARD_SHADOW, SectionHeading } from "@/components/levels";
 import { getFirebase } from "@/lib/firebase/client";
 import { watchGuestSession } from "@/lib/firebase/guestSession";
 import {
@@ -38,11 +40,18 @@ import {
 import type { WeddingConfig } from "@/content/schema";
 import { FindMe } from "./FindMe";
 import { GalleryView } from "./GalleryView";
-import { useFavourites } from "./useFavourites";
+import { HeartButton } from "./PhotoActions";
+import { useFavourites, type Favourites } from "./useFavourites";
 import { useUploadQueue, type QueueItem } from "./useUploadQueue";
-import { TermsToggle, useTermsGate } from "./TermsGate";
+import { useTermsGate } from "./TermsGate";
+import { UploadOnboarding } from "./UploadOnboarding";
 
-type View = "gallery" | "share" | "find";
+/**
+ * One scrolling page, in the order a guest meets it: Upload, then the photos
+ * they just shared (with their optional name above them), then everyone's
+ * photos to heart. "Find me" — the selfie search — is the only other view.
+ */
+type View = "photos" | "find";
 
 export function PhotosScreen({
   tier,
@@ -50,7 +59,6 @@ export function PhotosScreen({
   uploadsOpen,
   galleryOpen,
   faceSearchOpen = false,
-  initialView,
   live,
   fromQr = false,
 }: {
@@ -60,7 +68,6 @@ export function PhotosScreen({
   galleryOpen: boolean;
   /** "Find my photos with a selfie" — only ever while the gallery is open. */
   faceSearchOpen?: boolean;
-  initialView: View;
   /**
    * Whether the wedding window is open. This screen outlives it, so the tab
    * bar can't assume it — Chat must drop out after the weekend.
@@ -74,7 +81,7 @@ export function PhotosScreen({
   const [uid, setUid] = useState<string | null>(null);
   const [storedTier, setStoredTier] = useState<Tier | null>(null);
   const effectiveTier = storedTier ?? tier;
-  // "by …" under their photos: undefined while loading.
+  // The name above their photos: undefined while loading.
   const [credit, setCredit] = useState<string | null | undefined>(undefined);
   const [rsvpName, setRsvpName] = useState<string | null>(null);
 
@@ -96,14 +103,9 @@ export function PhotosScreen({
     });
   }, []);
 
-  const views: View[] = [
-    ...(galleryOpen ? (["gallery"] as const) : []),
-    ...(galleryOpen && faceSearchOpen ? (["find"] as const) : []),
-    ...(uploadsOpen ? (["share"] as const) : []),
-  ];
-  const [view, setView] = useState<View>(
-    !galleryOpen ? "share" : !uploadsOpen ? "gallery" : initialView
-  );
+  const showFind = galleryOpen && faceSearchOpen;
+  const [chosenView, setView] = useState<View>("photos");
+  const view: View = showFind ? chosenView : "photos";
 
   const queue = useUploadQueue(uploadsOpen ? uid : null);
 
@@ -116,7 +118,7 @@ export function PhotosScreen({
   const [everyone, setEveryone] = useState<GalleryPhoto[] | null>(null);
   const [galleryError, setGalleryError] = useState(false);
   useEffect(() => {
-    if (!uid || !galleryOpen || view !== "gallery") return;
+    if (!uid || !galleryOpen || view !== "photos") return;
     return subscribeGallery({ kind: "guest" }, setEveryone, () => setGalleryError(true));
   }, [uid, galleryOpen, view]);
 
@@ -132,7 +134,7 @@ export function PhotosScreen({
     logGalleryEventOnce("qr_open", "qr_open", { meta: { src: "qr" } });
   }, [uid, fromQr]);
   useEffect(() => {
-    if (!uid || !galleryOpen || view !== "gallery") return;
+    if (!uid || !galleryOpen || view !== "photos") return;
     logGalleryEventOnce("gallery_open", "gallery_open", fromQr ? { meta: { src: "qr" } } : {});
   }, [uid, galleryOpen, view, fromQr]);
 
@@ -156,12 +158,14 @@ export function PhotosScreen({
     [effectiveTier, config]
   );
 
+  const hasMine = (mine?.length ?? 0) > 0 || queue.items.length > 0;
+
   return (
     <AppShell tab="photos" tier={effectiveTier} live={live} photosTab>
       <header className="flex-none px-6 pt-8 pb-3">
         <h1 className="font-serif text-2xl text-deeptide">{t("title")}</h1>
         <p className="mt-1 font-sans text-[13px] leading-snug text-driftwood-soft">
-          {uploadsOpen ? t("intro") : t("introClosed")}
+          {uploadsOpen ? (galleryOpen ? t("intro") : t("introUploadsOnly")) : t("introClosed")}
         </p>
         {galleryOpen && keepUntilLabel ? (
           <p className="mt-1 font-sans text-[12px] leading-snug text-driftwood-faint">
@@ -169,9 +173,9 @@ export function PhotosScreen({
           </p>
         ) : null}
 
-        {views.length > 1 ? (
+        {showFind ? (
           <div className="mt-4 inline-flex rounded-pill bg-shell p-1">
-            {views.map((option) => (
+            {(["photos", "find"] as const).map((option) => (
               <button
                 key={option}
                 type="button"
@@ -181,11 +185,7 @@ export function PhotosScreen({
                   view === option ? "bg-deeptide text-foam" : "text-deeptide"
                 }`}
               >
-                {option === "gallery"
-                  ? t("tabGallery")
-                  : option === "find"
-                    ? t("tabFind")
-                    : t("tabShare")}
+                {option === "find" ? t("tabFind") : t("tabPhotos")}
               </button>
             ))}
           </div>
@@ -196,178 +196,199 @@ export function PhotosScreen({
         className="flex-1 overflow-y-auto px-6"
         style={{ paddingBottom: BOTTOM_TAB_BAR_HEIGHT + 24 }}
       >
-        {view === "find" && galleryOpen && faceSearchOpen ? (
+        {view === "find" ? (
           <FindMe
             downloads={downloads}
             consentVersion={config.photos?.faceSearch?.consentVersion ?? "v1"}
             retainUntil={config.photos?.faceSearch?.retainUntil ?? ""}
             contact={config.photos?.faceSearch?.contact ?? ""}
           />
-        ) : view === "gallery" && galleryOpen ? (
-          <GalleryView
-            photos={everyone}
-            events={tierEvents}
-            allEvents={config.events}
-            uid={uid}
-            error={galleryError}
-            photographerUrl={config.photos?.photographerGalleryUrl}
-            favourites={favourites}
-            downloads={downloads}
-          />
         ) : (
-          <SharePanel
-            uploadsOpen={uploadsOpen}
-            galleryOpen={galleryOpen}
-            queue={queue}
-            mine={mine}
-            termsToggle={<TermsToggle gate={terms} uid={uid} tier={effectiveTier} />}
-            termsAccepted={terms.accepted}
-            creditPrompt={
-              uid && uploadsOpen ? (
-                <CreditPrompt
-                  key={uid}
-                  uid={uid}
-                  credit={credit}
-                  suggested={rsvpName}
-                  onSaved={setCredit}
+          <>
+            {uploadsOpen ? (
+              <UploadCard
+                queue={queue}
+                uid={uid}
+                tier={effectiveTier}
+                termsAccepted={terms.accepted}
+                acceptTerms={terms.accept}
+              />
+            ) : (
+              <p className="rounded-card bg-card px-5 py-4 font-sans text-[13px] leading-snug text-driftwood-soft">
+                {t("share.closed")}
+              </p>
+            )}
+
+            {hasMine ? (
+              <section data-testid="my-photos" className="pt-9">
+                <SectionHeading>{t("mine.title")}</SectionHeading>
+                {uid && uploadsOpen ? (
+                  <div className="mb-3">
+                    <CreditPrompt
+                      key={uid}
+                      credit={credit}
+                      suggested={rsvpName}
+                      onSaved={setCredit}
+                    />
+                  </div>
+                ) : null}
+                <MyPhotos mine={mine ?? []} favourites={favourites} />
+              </section>
+            ) : null}
+
+            {galleryOpen ? (
+              <section className="pt-9">
+                <SectionHeading>{t("gallery.title")}</SectionHeading>
+                <p className="-mt-1 mb-3 font-sans text-[12.5px] leading-snug text-driftwood-soft">
+                  {t("gallery.heartHint")}
+                </p>
+                <GalleryView
+                  photos={everyone}
+                  events={tierEvents}
+                  allEvents={config.events}
+                  error={galleryError}
+                  photographerUrl={config.photos?.photographerGalleryUrl}
+                  favourites={favourites}
+                  downloads={downloads}
                 />
-              ) : null
-            }
-          />
+              </section>
+            ) : (
+              <p className="mt-6 text-center font-sans text-[12.5px] leading-snug text-driftwood-faint">
+                {t("share.galleryLater")}
+              </p>
+            )}
+          </>
         )}
       </div>
     </AppShell>
   );
 }
 
-function SharePanel({
-  uploadsOpen,
-  galleryOpen,
+function UploadCard({
   queue,
-  mine,
-  creditPrompt,
-  termsToggle,
+  uid,
+  tier,
   termsAccepted,
+  acceptTerms,
 }: {
-  creditPrompt: ReactNode;
-  termsToggle: ReactNode;
-  termsAccepted: boolean;
-  uploadsOpen: boolean;
-  galleryOpen: boolean;
   queue: ReturnType<typeof useUploadQueue>;
-  mine: GalleryPhoto[] | null;
+  uid: string | null;
+  tier: Tier;
+  termsAccepted: boolean;
+  acceptTerms: () => void;
 }) {
   const t = useTranslations("photos");
   const { items, add, retryFailed, clearFinished, online, pending, counts } = queue;
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [onboarding, setOnboarding] = useState(false);
 
   return (
-    <>
-      {creditPrompt}
-      {uploadsOpen ? (
-        <div className="rounded-card border border-driftwood/[0.08] bg-foam px-5 py-5">
-          {termsToggle}
-          <label
-            aria-disabled={!termsAccepted}
-            className={`flex flex-col items-center justify-center rounded-card border border-dashed border-hairline-dashed px-4 py-8 text-center ${
-              termsAccepted ? "cursor-pointer" : "cursor-not-allowed opacity-50"
-            }`}
-          >
-            <span className="font-sans text-[14px] font-medium text-deeptide">
-              {t("share.choose")}
-            </span>
-            <span className="mt-1.5 font-sans text-[12px] leading-snug text-driftwood-faint">
-              {t("share.hint")}
-            </span>
-            <input
-              type="file"
-              accept="image/*"
-              multiple
-              disabled={!termsAccepted}
-              className="hidden"
-              onChange={(event) => {
-                if (!termsAccepted) return;
-                if (event.target.files?.length) add(event.target.files);
-                event.target.value = "";
-              }}
-            />
-          </label>
-          {!termsAccepted ? (
-            <p className="mt-2 text-center font-sans text-[12.5px] text-driftwood-faint">
-              {t("termsNeeded")}
-            </p>
-          ) : null}
+    <div className={`rounded-card bg-card px-5 py-5 ${CARD_SHADOW}`}>
+      <button
+        type="button"
+        disabled={!uid}
+        onClick={() => {
+          if (termsAccepted) inputRef.current?.click();
+          else setOnboarding(true);
+        }}
+        className="flex w-full items-center justify-center gap-2.5 rounded-pill bg-coral py-4 font-sans text-[16px] font-medium text-foam transition-colors hover:bg-coral-deep disabled:opacity-50"
+      >
+        <Upload className="h-5 w-5" aria-hidden />
+        {t("share.upload")}
+      </button>
+      <p className="mt-2.5 text-center font-sans text-[12px] leading-snug text-driftwood-faint">
+        {t("share.hint")}
+      </p>
+      <input
+        ref={inputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        disabled={!termsAccepted}
+        className="hidden"
+        data-testid="photo-picker"
+        onChange={(event) => {
+          if (event.target.files?.length) add(event.target.files);
+          event.target.value = "";
+        }}
+      />
 
-          {!online ? (
-            <p className="mt-3 font-sans text-[13px] leading-snug text-coral-ink">
-              {t("share.offline")}
-            </p>
-          ) : null}
+      {onboarding ? (
+        <UploadOnboarding
+          tier={tier}
+          ready={uid !== null}
+          onClose={() => setOnboarding(false)}
+          onAccept={() => {
+            acceptTerms();
+            setOnboarding(false);
+            // Still inside the click: the picker opens on iOS too. The input
+            // is enabled by the time React re-renders, but this click lands
+            // first — so lift the attribute directly.
+            const input = inputRef.current;
+            if (input) {
+              input.disabled = false;
+              input.click();
+            }
+          }}
+        />
+      ) : null}
 
-          {items.length > 0 ? (
-            <>
-              <div className="mt-4 flex items-baseline justify-between font-sans text-[13px]">
-                <span className="font-medium text-driftwood">
-                  {t("share.progress", { done: counts.done, total: counts.total })}
-                </span>
-                {counts.failed > 0 ? (
-                  <button
-                    type="button"
-                    onClick={retryFailed}
-                    className="font-medium text-coral-ink underline underline-offset-4"
-                  >
-                    {t("share.retryFailed")}
-                  </button>
-                ) : !pending ? (
-                  <button
-                    type="button"
-                    onClick={clearFinished}
-                    className="text-driftwood-soft underline underline-offset-4"
-                  >
-                    {t("share.clear")}
-                  </button>
-                ) : null}
-              </div>
-              {pending ? (
-                <p className="mt-1 font-sans text-[12px] leading-snug text-driftwood-faint">
-                  {t("share.keepOpen")}
-                </p>
-              ) : null}
-              <ul className="mt-3 flex flex-col gap-2">
-                {items.map((item) => (
-                  <QueueRow key={item.key} item={item} />
-                ))}
-              </ul>
-            </>
-          ) : null}
-        </div>
-      ) : (
-        <p className="rounded-card bg-card px-5 py-4 font-sans text-[13px] leading-snug text-driftwood-soft">
-          {t("share.closed")}
-        </p>
-      )}
-
-      {!galleryOpen ? (
-        <p className="mt-4 text-center font-sans text-[12.5px] leading-snug text-driftwood-faint">
-          {t("share.galleryLater")}
+      {!online ? (
+        <p className="mt-3 font-sans text-[13px] leading-snug text-coral-ink">
+          {t("share.offline")}
         </p>
       ) : null}
 
-      {mine && mine.length > 0 ? (
-        <section className="mt-7">
-          <h2 className="font-serif text-xl text-deeptide">{t("mine.title")}</h2>
-          <ul className="mt-3 grid grid-cols-3 gap-1.5">
-            {[...mine]
-              .sort(
-                (a, b) =>
-                  (b.uploadedAt?.getTime() ?? 0) - (a.uploadedAt?.getTime() ?? 0)
-              )
-              .map((photo) => (
-                <MyPhoto key={photo.id} photo={photo} />
-              ))}
+      {items.length > 0 ? (
+        <>
+          <div className="mt-4 flex items-baseline justify-between font-sans text-[13px]">
+            <span className="font-medium text-driftwood">
+              {t("share.progress", { done: counts.done, total: counts.total })}
+            </span>
+            {counts.failed > 0 ? (
+              <button
+                type="button"
+                onClick={retryFailed}
+                className="font-medium text-coral-ink underline underline-offset-4"
+              >
+                {t("share.retryFailed")}
+              </button>
+            ) : !pending ? (
+              <button
+                type="button"
+                onClick={clearFinished}
+                className="text-driftwood-soft underline underline-offset-4"
+              >
+                {t("share.clear")}
+              </button>
+            ) : null}
+          </div>
+          {pending ? (
+            <p className="mt-1 font-sans text-[12px] leading-snug text-driftwood-faint">
+              {t("share.keepOpen")}
+            </p>
+          ) : null}
+          <ul className="mt-3 flex flex-col gap-2">
+            {items.map((item) => (
+              <QueueRow key={item.key} item={item} />
+            ))}
           </ul>
-        </section>
+        </>
       ) : null}
-    </>
+    </div>
+  );
+}
+
+function MyPhotos({ mine, favourites }: { mine: GalleryPhoto[]; favourites: Favourites }) {
+  if (mine.length === 0) return null;
+  return (
+    <ul className="grid grid-cols-3 gap-1.5">
+      {[...mine]
+        .sort((a, b) => (b.uploadedAt?.getTime() ?? 0) - (a.uploadedAt?.getTime() ?? 0))
+        .map((photo) => (
+          <MyPhoto key={photo.id} photo={photo} favourites={favourites} />
+        ))}
+    </ul>
   );
 }
 
@@ -413,7 +434,7 @@ function QueueRow({ item }: { item: QueueItem }) {
   );
 }
 
-function MyPhoto({ photo }: { photo: GalleryPhoto }) {
+function MyPhoto({ photo, favourites }: { photo: GalleryPhoto; favourites: Favourites }) {
   const t = useTranslations("photos.mine");
   const note =
     photo.status === "processing"
@@ -445,7 +466,16 @@ function MyPhoto({ photo }: { photo: GalleryPhoto }) {
         <span className="absolute inset-x-0 bottom-0 bg-driftwood/70 px-1.5 py-1 text-center font-sans text-[10.5px] leading-tight text-foam">
           {note}
         </span>
-      ) : null}
+      ) : (
+        // In the gallery, so anyone — its owner included — can heart it. The
+        // rules refuse a heart on a photo that isn't visible, hence the gate.
+        <HeartButton
+          tone="tile"
+          on={favourites.isFavourite(photo.id)}
+          onToggle={() => favourites.toggle(photo.id)}
+          className="absolute right-1 bottom-1 h-7 w-7"
+        />
+      )}
     </li>
   );
 }

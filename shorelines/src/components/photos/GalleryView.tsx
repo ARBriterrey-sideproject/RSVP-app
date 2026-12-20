@@ -26,13 +26,12 @@ import { Lightbox } from "./Lightbox";
 import { HeartButton, type DownloadPolicy } from "./PhotoActions";
 import type { Favourites } from "./useFavourites";
 
-type Filter = "all" | "mine" | "favourites";
+type Filter = "all" | "favourites";
 
 export function GalleryView({
   photos,
   events,
   allEvents,
-  uid,
   error,
   photographerUrl,
   favourites,
@@ -44,7 +43,6 @@ export function GalleryView({
   events: WeddingEvent[];
   /** Every visible event: what placement is decided against. */
   allEvents: WeddingEvent[];
-  uid: string | null;
   error: boolean;
   photographerUrl?: string;
   favourites: Favourites;
@@ -52,26 +50,19 @@ export function GalleryView({
 }) {
   const t = useTranslations("photos");
   const tExtras = useTranslations("galleryExtras");
-  const [chosen, setFilter] = useState<Filter>("all");
-  // "Your uploads" is offered only to a guest with an approved photo in the
-  // feed: an empty filter is a dead end, and it outlives the Share yours tab,
-  // which goes when uploads close. Fall back if it disappears mid-visit.
-  const showMine = uid !== null && (photos ?? []).some((p) => p.ownerUid === uid);
-  const filter: Filter = chosen === "mine" && !showMine ? "all" : chosen;
-  const options: Filter[] = showMine ? ["all", "mine", "favourites"] : ["all", "favourites"];
+  // "Your uploads" used to be a filter here; the guest's own photos now sit
+  // in their own section above the gallery (PhotosScreen), so it's gone.
+  const [filter, setFilter] = useState<Filter>("all");
+  const options: Filter[] = ["all", "favourites"];
   const [open, setOpen] = useState<number | null>(null);
 
   const feed = useMemo(() => {
     if (!photos) return [];
     const shown =
-      filter === "mine"
-        ? photos.filter((p) => p.ownerUid === uid)
-        : filter === "favourites"
-          ? photos.filter((p) => favourites.ids.has(p.id))
-          : photos;
+      filter === "favourites" ? photos.filter((p) => favourites.ids.has(p.id)) : photos;
     const allowed = new Set<string>(events.map((e) => e.id));
     return guestGalleryPhotos(shown, allEvents, allowed);
-  }, [photos, filter, uid, favourites.ids, events, allEvents]);
+  }, [photos, filter, favourites.ids, events, allEvents]);
 
   return (
     <div>
@@ -109,11 +100,9 @@ export function GalleryView({
                 : "border border-deeptide/30 text-deeptide"
             }`}
           >
-            {option === "mine"
-              ? t("gallery.filterMine")
-              : option === "favourites"
-                ? tExtras("filterFavourites")
-                : t("gallery.filterAll")}
+            {option === "favourites"
+              ? tExtras("filterFavourites")
+              : t("gallery.filterAll")}
           </button>
         ))}
       </div>
@@ -128,14 +117,10 @@ export function GalleryView({
         </p>
       ) : feed.length === 0 ? (
         <p className="pt-8 text-center font-sans text-sm text-driftwood-faint">
-          {filter === "mine"
-            ? t("gallery.emptyMine")
-            : filter === "favourites"
-              ? tExtras("emptyFavourites")
-              : t("gallery.empty")}
+          {filter === "favourites" ? tExtras("emptyFavourites") : t("gallery.empty")}
         </p>
       ) : (
-        <section data-testid="guest-gallery" className="mt-7">
+        <section data-testid="guest-gallery" className="mt-4">
           <p className="text-right font-sans text-[12px] text-driftwood-faint">
             {t("gallery.count", { count: feed.length })}
           </p>
