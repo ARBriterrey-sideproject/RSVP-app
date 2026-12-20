@@ -1394,3 +1394,168 @@ describe("sendChatMessage — anonymous posts", () => {
     expect((await db().collection("chatAnonAuthors").doc(id).get()).exists).toBe(false);
   });
 });
+
+describe("live polls: castVote, joinPollPool, setPollState", () => {
+  const PHONE = (uid: string) =>
+    forgedToken(uid, { firebase: { sign_in_provider: "phone", identities: {} } });
+  const ANON = (uid: string) =>
+    forgedToken(uid, { firebase: { sign_in_provider: "anonymous", identities: {} } });
+  const COORDINATOR = (uid: string) => forgedToken(uid, { role: "coordinator" });
+  const db = () => adminDb();
+  const OPTIONS = [
+    { id: "a", label: "Bride" },
+    { id: "b", label: "Groom" },
+    { id: "c", label: "Both" },
+  ];
+
+  afterEach(async () => {
+    for (const name of ["polls", "pollTallies", "pollVotes", "rsvps"]) {
+      const docs = await db().collection(name).get();
+      await Promise.all(docs.docs.map((d) => d.ref.delete()));
+    }
+    await db().recursiveDelete(db().collection("pollPools"));
+  });
+
+  /** Households who replied yes to the sangeet. */
+  async function seedRsvps(n: number): Promise<string[]> {
+    const uids = Array.from({ length: n }, () => freshUid("poll-guest"));
+    await Promise.all(
+      uids.map((uid) =>
+        db().collection("rsvps").doc(uid).set({ perEventAttendance: { sangeet: true } })
+      )
+    );
+    return uids;
+  }
+
+  async function seedOpenPoll(settings: Record<string, unknown>, rsvpYes: number) {
+    const ref = db().collection("polls").doc();
+    await ref.set({
+      question: "Who said it first?",
+      options: OPTIONS,
+      eventId: "sangeet",
+      settings,
+      status: "scheduled",
+      createdBy: "staff",
+    });
+    const coordinator = freshUid("coordinator");
+    const opened = await callFunction("setPollState", { pollId: ref.id, action: "open" }, COORDINATOR(coordinator));
+    expect(opened.status).toBe(200);
+    const poll = await ref.get();
+    expect(poll.get("status")).toBe("open");
+    expect(poll.get("eligibleCount")).toBe(rsvpYes);
+    return ref;
+  }
+
+  it("counts an RSVP'd guest's vote once, without revealing it on the poll", async () => {
+    const [guest] = await seedRsvps(5);
+    const poll = await seedOpenPoll({ lockMode: "off" }, 5);
+
+    expect((await callFunction("castVote", { pollId: poll.id, optionId: "a" }, PHONE(guest))).status).toBe(200);
+    const again = await callFunction("castVote", { pollId: poll.id, optionId: "b" }, PHONE(guest));
+    expect(again.error?.status).toBe("ALREADY_EXISTS");
+
+    const doc = await poll.get();
+    expect(doc.get("voteCount")).toBe(1);
+    expect(doc.get("status")).toBe("open");
+    expect(JSON.stringify(doc.data())).not.toContain('"a":');
+    const tally = await db().collection("pollTallies").doc(poll.id).get();
+    expect(tally.get("counts")).toEqual({ a: 1 });
+  });
+
+  it("refuses an anonymous session, and a walk-in when the pool is RSVP-only", async () => {
+    await seedRsvps(3);
+    const poll = await seedOpenPoll({ voterPool: "rsvp" }, 3);
+
+    const anon = await callFunction("castVote", { pollId: poll.id, optionId: "a" }, ANON(freshUid("anon")));
+    expect(anon.status).toBe(401);
+    const walkIn = await callFunction("castVote", { pollId: poll.id, optionId: "a" }, PHONE(freshUid("walk-in")));
+    expect(walkIn.error?.status).toBe("PERMISSION_DENIED");
+  });
+
+  it("grows the pool with walk-ins when it includes them", async () => {
+    await seedRsvps(4);
+    const poll = await seedOpenPoll({ voterPool: "everyone", lockMode: "off" }, 4);
+
+    const walkIn = freshUid("walk-in");
+    expect((await callFunction("joinPollPool", { eventId: "sangeet" }, PHONE(walkIn))).status).toBe(200);
+    // Counted once, however often they open the page.
+    await callFunction("joinPollPool", { eventId: "sangeet" }, PHONE(walkIn));
+    expect((await poll.get()).get("eligibleCount")).toBe(5);
+
+    expect((await callFunction("castVote", { pollId: poll.id, optionId: "b" }, PHONE(walkIn))).status).toBe(200);
+    const second = freshUid("walk-in");
+    expect((await callFunction("castVote", { pollId: poll.id, optionId: "b" }, PHONE(second))).status).toBe(200);
+    const doc = await poll.get();
+    expect(doc.get("eligibleCount")).toBe(6);
+    expect(doc.get("voteCount")).toBe(2);
+  });
+
+  it("closes itself the moment the ranking is settled, and refuses later votes", async () => {
+    const guests = await seedRsvps(6);
+    const poll = await seedOpenPoll({ lockMode: "ranking" }, 6);
+    // a a a b: 2 left; gaps 2 (a/b) and 1 (b/c), not settled.
+    for (const [uid, option] of [
+      [guests[0], "a"],
+      [guests[1], "a"],
+      [guests[2], "a"],
+      [guests[3], "b"],
+    ]) {
+      await callFunction("castVote", { pollId: poll.id, optionId: option }, PHONE(uid));
+    }
+    expect((await poll.get()).get("status")).toBe("open");
+
+    // a a a a b: 1 left; gaps 3 and 1, b/c could still tie.
+    await callFunction("castVote", { pollId: poll.id, optionId: "a" }, PHONE(guests[4]));
+    expect((await poll.get()).get("status")).toBe("open");
+
+    // Last vote in: everyone has voted.
+    await callFunction("castVote", { pollId: poll.id, optionId: "a" }, PHONE(guests[5]));
+    const closed = await poll.get();
+    expect(closed.get("status")).toBe("closed");
+    expect(closed.get("closeReason")).toBe("everyone");
+  });
+
+  it("closes on the winner rule as soon as first place can't be caught", async () => {
+    const guests = await seedRsvps(5);
+    const poll = await seedOpenPoll({ lockMode: "winner" }, 5);
+    // a a a: 2 left, lead of 3 over b.
+    for (const uid of guests.slice(0, 3)) {
+      await callFunction("castVote", { pollId: poll.id, optionId: "a" }, PHONE(uid));
+    }
+    const closed = await poll.get();
+    expect(closed.get("status")).toBe("closed");
+    expect(closed.get("closeReason")).toBe("locked");
+    const late = await callFunction("castVote", { pollId: poll.id, optionId: "b" }, PHONE(guests[3]));
+    expect(late.error?.status).toBe("FAILED_PRECONDITION");
+  });
+
+  it("closes at the turnout percentage", async () => {
+    const guests = await seedRsvps(10);
+    const poll = await seedOpenPoll({ lockMode: "off", closeAtPercent: 30 }, 10);
+    await callFunction("castVote", { pollId: poll.id, optionId: "a" }, PHONE(guests[0]));
+    await callFunction("castVote", { pollId: poll.id, optionId: "b" }, PHONE(guests[1]));
+    expect((await poll.get()).get("status")).toBe("open");
+    await callFunction("castVote", { pollId: poll.id, optionId: "c" }, PHONE(guests[2]));
+    expect((await poll.get()).get("closeReason")).toBe("percent");
+  });
+
+  it("lets only staff open or close a poll", async () => {
+    await seedRsvps(2);
+    const poll = await seedOpenPoll({}, 2);
+    const guest = await callFunction("setPollState", { pollId: poll.id, action: "close" }, PHONE(freshUid("guest")));
+    expect(guest.error?.status).toBe("PERMISSION_DENIED");
+    const dj = await callFunction(
+      "setPollState",
+      { pollId: poll.id, action: "close" },
+      forgedToken(freshUid("dj"), { role: "dj" })
+    );
+    expect(dj.error?.status).toBe("PERMISSION_DENIED");
+
+    expect(
+      (await callFunction("setPollState", { pollId: poll.id, action: "close" }, COORDINATOR(freshUid("c")))).status
+    ).toBe(200);
+    const closed = await poll.get();
+    expect(closed.get("status")).toBe("closed");
+    expect(closed.get("closeReason")).toBe("staff");
+  });
+});

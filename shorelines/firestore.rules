@@ -134,17 +134,43 @@ service cloud.firestore {
     }
 
     // ---- Polls (v2) --------------------------------------------------------
+    // Staff (coordinator and up) write the question, options and settings.
+    // Everything that moves a poll along (status, openedAt, voteCount,
+    // eligibleCount, closedAt, closeReason) is the server's: a new poll must
+    // start "scheduled", and an edit may touch only the authored fields.
+    // See "Live polls" in functions/src/index.ts.
     match /polls/{pollId} {
       allow read: if isSignedIn();
-      allow write: if isCouple();
+      allow create: if isStaff()
+        && request.resource.data.status == 'scheduled'
+        && request.resource.data.keys().hasOnly(
+          ['question', 'options', 'eventId', 'settings', 'status', 'createdAt', 'createdBy']);
+      allow update: if isStaff()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['question', 'options', 'settings']);
+      allow delete: if isStaff();
     }
 
-    // One vote per uid per poll is enforced by the compound doc
-    // id (`{pollId}_{ownerUid}`) plus the castVote callable's `.create()`, which
-    // throws if that id already exists — no transaction needed. Reads are open
-    // to signed-in guests so results render live.
+    // Vote counts. Hidden from guests until the poll closes — that's the
+    // reveal. Staff see them live.
+    match /pollTallies/{pollId} {
+      allow read: if isStaff()
+        || (isSignedIn()
+          && get(/databases/$(database)/documents/polls/$(pollId)).data.status == 'closed');
+      allow write: if false;
+    }
+
+    // One vote per uid per poll: the doc id is `{pollId}_{ownerUid}` and the
+    // castVote callable refuses if it exists. A guest may read only their own
+    // vote (to show "you voted"), so nobody can tally the rest early.
     match /pollVotes/{voteId} {
-      allow read: if isSignedIn();
+      allow get: if isSignedIn() && voteId.matches('.+_' + request.auth.uid);
+      allow write: if false;
+    }
+
+    // Walk-in counts per event, for polls whose voter pool includes them.
+    match /pollPools/{eventId}/{document=**} {
+      allow read: if isStaff();
       allow write: if false;
     }
 

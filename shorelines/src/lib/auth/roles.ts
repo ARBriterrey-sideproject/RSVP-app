@@ -96,8 +96,12 @@ const CAPABILITIES = {
    * in `updateWeddingLive`.
    */
   toggleSongQueue: RANK.admin,
-  /** Poll authoring writes `polls/` directly — the couple's call, like the guest list itself. */
-  managePolls: RANK.couple,
+  /**
+   * Write polls and run them on the night: staff (coordinator and up), since
+   * whoever is running the event opens and closes them. Mirrors the
+   * `polls/{pollId}` rule and the check in `setPollState`.
+   */
+  managePolls: RANK.coordinator,
   /** Per-event shared/private toggle and browsing/deleting uploaded photos. */
   manageAlbums: RANK.admin,
 } as const;

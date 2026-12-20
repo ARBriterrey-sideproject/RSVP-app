@@ -28,10 +28,7 @@ import { InstallBanner } from "@/components/today/InstallBanner";
 import {
   pollFromDoc,
   pollsQuery,
-  pollVoteFromDoc,
-  pollVotesQuery,
   type Poll,
-  type PollVote,
 } from "@/lib/firebase/polls";
 import { NowPlaying, SongQueue } from "@/components/today/SongQueue";
 import {
@@ -151,41 +148,23 @@ function LaterRow({
   );
 }
 
-/** A poll's live results, tallied client-side from its own vote listener. */
+/**
+ * An open poll's turnout, not its answers: results stay hidden until the poll
+ * closes (see "Live polls" in functions/src/index.ts).
+ */
 function PollMiniRow({ poll }: { poll: Poll }) {
-  const [votes, setVotes] = useState<PollVote[]>([]);
-  useEffect(() => {
-    const { db } = getFirebase();
-    return onSnapshot(
-      pollVotesQuery(db, poll.id),
-      (snap) => setVotes(snap.docs.map((d) => pollVoteFromDoc(d))),
-      () => setVotes([])
-    );
-  }, [poll.id]);
-
-  const total = votes.length;
-  const barColors = ["bg-deeptide", "bg-coral", "bg-driftwood/40", "bg-shallows"];
+  const pct =
+    poll.eligibleCount > 0
+      ? Math.min(100, (poll.voteCount / poll.eligibleCount) * 100)
+      : 0;
 
   return (
     <div>
       <p className="font-sans text-[13px] leading-[1.35] text-driftwood">
         {poll.question}
       </p>
-      <div className="mt-1.5 flex h-1.5 overflow-hidden rounded-full bg-driftwood/10">
-        {total > 0
-          ? poll.options.map((option, i) => {
-              const count = votes.filter((v) => v.optionId === option.id).length;
-              const pct = (count / total) * 100;
-              if (pct === 0) return null;
-              return (
-                <div
-                  key={option.id}
-                  className={barColors[i % barColors.length]}
-                  style={{ width: `${pct}%` }}
-                />
-              );
-            })
-          : null}
+      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-driftwood/10">
+        <div className="h-full rounded-full bg-deeptide" style={{ width: `${pct}%` }} />
       </div>
     </div>
   );

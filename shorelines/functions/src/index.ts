@@ -5,6 +5,13 @@ import { FieldValue, Timestamp, getFirestore } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions/v2";
+import { onSchedule } from "firebase-functions/v2/scheduler";
+import {
+  closeReason,
+  parsePollSettings,
+  type CloseReason,
+  type PollSettings,
+} from "./pollRules";
 
 initializeApp();
 const db = getFirestore();
@@ -1799,17 +1806,151 @@ export const moderateChatMessage = onCall(
   }
 );
 
+/*
+ * ---- Live polls --------------------------------------------------------------
+ *
+ * A poll belongs to one event. Staff write the question, options and settings
+ * straight to `polls/{pollId}` (status "scheduled"); everything after that is
+ * the server's:
+ *
+ *   scheduled → open    when the event's real start time passes (sweepPolls),
+ *                       or staff press "Open now" (setPollState)
+ *   open      → closed  when a close rule in pollRules.ts trips (checked on
+ *                       every vote and every minute), or staff close it
+ *
+ * Answers stay hidden until close. Votes sit in `pollVotes` (a guest can read
+ * only their own) and counts in `pollTallies/{pollId}`, which guests can read
+ * only once the poll is closed. The poll doc carries just `voteCount` and
+ * `eligibleCount` so guests can see "23 of 50 have voted" without seeing how.
+ *
+ * The voter pool (pollRules.ts VoterPool) is either the households that RSVP'd
+ * yes to the event, or those plus walk-ins: any other signed-in, non-anonymous
+ * account that opens the polls page or votes. Walk-ins are counted once per
+ * event in `pollPools/{eventId}` (`walkIns`, plus a `members/{uid}` doc each),
+ * so the pool, and with it every percentage, grows as they turn up.
+ */
+
+type PollStatus = "scheduled" | "open" | "closed";
+
+function eventStartMs(
+  overlaySnap: FirebaseFirestore.DocumentSnapshot,
+  eventId: string
+): number {
+  return Date.parse(
+    (overlaySnap.get(`events.${eventId}.startsAt`) as string | undefined) ??
+      EVENT_START_TIMES[eventId].startsAt
+  );
+}
+
+function isKnownEvent(eventId: unknown): eventId is string {
+  return (
+    typeof eventId === "string" &&
+    Object.prototype.hasOwnProperty.call(EVENT_START_TIMES, eventId)
+  );
+}
+
+/** Households that replied yes to this event. A count query: no docs are read. */
+async function rsvpYesCount(eventId: string): Promise<number> {
+  const snap = await db
+    .collection("rsvps")
+    .where(`perEventAttendance.${eventId}`, "==", true)
+    .count()
+    .get();
+  return snap.data().count;
+}
+
+function poolSize(
+  settings: PollSettings,
+  rsvpYes: number,
+  walkIns: number
+): number {
+  return settings.voterPool === "everyone" ? rsvpYes + walkIns : rsvpYes;
+}
+
+function tallyCounts(
+  tally: FirebaseFirestore.DocumentSnapshot,
+  options: { id: string }[]
+): number[] {
+  const counts = (tally.get("counts") ?? {}) as Record<string, number>;
+  return options.map((option) => counts[option.id] ?? 0);
+}
+
+function closeFields(reason: CloseReason | "staff") {
+  return {
+    status: "closed" as PollStatus,
+    closedAt: FieldValue.serverTimestamp(),
+    closeReason: reason,
+  };
+}
+
 /**
- * One vote per guest per poll, enforced without a transaction: the vote doc's
- * id is deterministically `${pollId}_${ownerUid}`, and `.create()` throws
- * `already-exists` if it's already there — the same trick a transaction would
- * buy, for free, because the id collision IS the invariant.
+ * Open a poll inside a transaction: stamps `openedAt` (the time rule counts
+ * from it) and makes sure its tally exists. Reopening a closed poll keeps the
+ * votes already cast but restarts the clock.
+ */
+function openPollInTx(
+  tx: FirebaseFirestore.Transaction,
+  pollRef: FirebaseFirestore.DocumentReference,
+  tallyRef: FirebaseFirestore.DocumentReference,
+  tally: FirebaseFirestore.DocumentSnapshot,
+  eventId: string,
+  rsvpYes: number,
+  walkIns: number,
+  settings: PollSettings
+) {
+  const total = (tally.get("total") as number | undefined) ?? 0;
+  if (!tally.exists) {
+    tx.set(tallyRef, { pollId: pollRef.id, eventId, counts: {}, total: 0, rsvpYes });
+  } else {
+    tx.update(tallyRef, { rsvpYes });
+  }
+  tx.update(pollRef, {
+    status: "open",
+    openedAt: FieldValue.serverTimestamp(),
+    closedAt: null,
+    closeReason: null,
+    voteCount: total,
+    eligibleCount: Math.max(poolSize(settings, rsvpYes, walkIns), total),
+  });
+}
+
+/**
+ * Adds a non-RSVP account to the event's walk-in count, once. Returns whether
+ * it was new. Must run inside the caller's transaction, after its reads.
+ */
+function addWalkInInTx(
+  tx: FirebaseFirestore.Transaction,
+  poolRef: FirebaseFirestore.DocumentReference,
+  memberRef: FirebaseFirestore.DocumentReference,
+  member: FirebaseFirestore.DocumentSnapshot
+): boolean {
+  if (member.exists) return false;
+  tx.set(memberRef, { joinedAt: FieldValue.serverTimestamp() });
+  tx.set(poolRef, { walkIns: FieldValue.increment(1) }, { merge: true });
+  return true;
+}
+
+function isAnonymous(
+  auth: { token: { firebase?: { sign_in_provider?: string } } } | undefined
+): boolean {
+  return auth?.token.firebase?.sign_in_provider === "anonymous";
+}
+
+/**
+ * One vote per guest per poll. The vote doc's id is `${pollId}_${uid}`, and
+ * the transaction refuses if it already exists. The same transaction bumps the
+ * tally and checks the close rules, so the vote that settles a poll is the
+ * one that closes it, and no vote can land after that.
+ *
+ * Who may vote: a household that RSVP'd yes to the poll's event. If the poll's
+ * pool is "everyone", any other signed-in, non-anonymous account may too, and
+ * its first vote (or visit, joinPollPool) adds it to the walk-in count.
  */
 export const castVote = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
     const uid = request.auth?.uid;
-    if (!uid) {
+    if (!uid || isAnonymous(request.auth)) {
       throw new HttpsError("unauthenticated", "Sign in before voting.");
     }
 
@@ -1823,32 +1964,283 @@ export const castVote = onCall(
       "optionId is required"
     );
 
-    const pollSnap = await db.collection("polls").doc(pollId).get();
-    assert(pollSnap.exists, "That poll doesn't exist.");
-    assert(pollSnap.get("status") === "open", "That poll is closed.");
+    const pollRef = db.collection("polls").doc(pollId);
+    const tallyRef = db.collection("pollTallies").doc(pollId);
+    const voteRef = db.collection("pollVotes").doc(`${pollId}_${uid}`);
 
-    const options =
-      (pollSnap.get("options") as { id: string }[] | undefined) ?? [];
-    assert(
-      options.some((option) => option.id === optionId),
-      "That's not an option on this poll."
-    );
+    return db.runTransaction(async (tx) => {
+      const poll = await tx.get(pollRef);
+      assert(poll.exists, "That poll doesn't exist.");
+      if (poll.get("status") !== "open") {
+        throw new HttpsError("failed-precondition", "That poll isn't open.");
+      }
+      const eventId = poll.get("eventId");
+      assert(isKnownEvent(eventId), "That poll has no event.");
+      const options = (poll.get("options") as { id: string }[] | undefined) ?? [];
+      assert(
+        options.some((option) => option.id === optionId),
+        "That's not an option on this poll."
+      );
+      const settings = parsePollSettings(poll.get("settings"));
 
-    try {
-      await db
-        .collection("pollVotes")
-        .doc(`${pollId}_${uid}`)
-        .create({
-          pollId,
-          optionId,
-          ownerUid: uid,
-          createdAt: FieldValue.serverTimestamp(),
-        });
-    } catch {
-      throw new HttpsError("already-exists", "You've already voted on this poll.");
+      const poolRef = db.collection("pollPools").doc(eventId);
+      const memberRef = poolRef.collection("members").doc(uid);
+      const [tally, vote, rsvp, pool, member] = await Promise.all([
+        tx.get(tallyRef),
+        tx.get(voteRef),
+        tx.get(db.collection("rsvps").doc(uid)),
+        tx.get(poolRef),
+        tx.get(memberRef),
+      ]);
+      if (vote.exists) {
+        throw new HttpsError("already-exists", "You've already voted on this poll.");
+      }
+
+      const repliedYes = rsvp.get(`perEventAttendance.${eventId}`) === true;
+      let walkIns = (pool.get("walkIns") as number | undefined) ?? 0;
+      if (!repliedYes) {
+        if (settings.voterPool !== "everyone") {
+          throw new HttpsError(
+            "permission-denied",
+            "This poll is for guests who RSVP'd to this event."
+          );
+        }
+        if (addWalkInInTx(tx, poolRef, memberRef, member)) walkIns += 1;
+      }
+
+      tx.create(voteRef, {
+        pollId,
+        optionId,
+        ownerUid: uid,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+
+      const counts = tallyCounts(tally, options).map((n, i) =>
+        options[i].id === optionId ? n + 1 : n
+      );
+      const total = counts.reduce((sum, n) => sum + n, 0);
+      const rsvpYes = (tally.get("rsvpYes") as number | undefined) ?? 0;
+      const eligible = Math.max(poolSize(settings, rsvpYes, walkIns), total);
+
+      tx.set(
+        tallyRef,
+        { pollId, eventId, counts: { [optionId]: FieldValue.increment(1) }, total },
+        { merge: true }
+      );
+
+      const openedAt = poll.get("openedAt") as Timestamp | null | undefined;
+      const reason = closeReason({
+        counts,
+        eligible,
+        settings,
+        openedAtMs: openedAt ? openedAt.toMillis() : null,
+        nowMs: Date.now(),
+      });
+      tx.update(pollRef, {
+        voteCount: total,
+        eligibleCount: eligible,
+        ...(reason ? closeFields(reason) : {}),
+      });
+
+      return { ok: true, closed: reason !== null };
+    });
+  }
+);
+
+/**
+ * Count a walk-in toward an event's voter pool as soon as they open the polls
+ * page, not only once they vote, so "60% have voted" means 60% of who is
+ * actually there. Does nothing for a household that RSVP'd yes (already
+ * counted) or an anonymous session (can't vote).
+ */
+export const joinPollPool = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const uid = request.auth?.uid;
+    if (!uid || isAnonymous(request.auth)) return { counted: false };
+    const { eventId } = (request.data ?? {}) as { eventId?: unknown };
+    assert(isKnownEvent(eventId), "eventId is not a recognised event");
+
+    const poolRef = db.collection("pollPools").doc(eventId);
+    const memberRef = poolRef.collection("members").doc(uid);
+    const counted = await db.runTransaction(async (tx) => {
+      const [rsvp, member] = await Promise.all([
+        tx.get(db.collection("rsvps").doc(uid)),
+        tx.get(memberRef),
+      ]);
+      if (rsvp.get(`perEventAttendance.${eventId}`) === true) return false;
+      return addWalkInInTx(tx, poolRef, memberRef, member);
+    });
+    if (counted) await refreshOpenPolls(eventId);
+    return { counted };
+  }
+);
+
+/**
+ * Staff controls: open a scheduled poll early, close one by hand, or reopen a
+ * closed one (votes kept, clock restarted). Coordinator and up.
+ */
+export const setPollState = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (rankOf(request.auth?.token.role) < RANK.coordinator) {
+      throw new HttpsError("permission-denied", "Staff only.");
     }
+    const { pollId, action } = (request.data ?? {}) as {
+      pollId?: unknown;
+      action?: unknown;
+    };
+    assert(typeof pollId === "string" && pollId.length > 0, "pollId is required");
+    assert(action === "open" || action === "close", "action must be open or close");
 
+    const pollRef = db.collection("polls").doc(pollId);
+    const tallyRef = db.collection("pollTallies").doc(pollId);
+    const first = await pollRef.get();
+    assert(first.exists, "That poll doesn't exist.");
+    const eventId = first.get("eventId");
+    assert(isKnownEvent(eventId), "That poll has no event.");
+    const rsvpYes = action === "open" ? await rsvpYesCount(eventId) : 0;
+    const poolRef = db.collection("pollPools").doc(eventId);
+
+    await db.runTransaction(async (tx) => {
+      const [poll, tally, pool] = await Promise.all([
+        tx.get(pollRef),
+        tx.get(tallyRef),
+        tx.get(poolRef),
+      ]);
+      const status = poll.get("status") as PollStatus;
+      if (action === "close") {
+        if (status !== "closed") tx.update(pollRef, closeFields("staff"));
+        return;
+      }
+      if (status === "open") return;
+      openPollInTx(
+        tx,
+        pollRef,
+        tallyRef,
+        tally,
+        eventId,
+        rsvpYes,
+        (pool.get("walkIns") as number | undefined) ?? 0,
+        parsePollSettings(poll.get("settings"))
+      );
+    });
     return { ok: true };
+  }
+);
+
+/**
+ * Re-check one open poll against the clock and the current pool size, and
+ * close it if a rule now trips (a time limit ran out, or the pool changed).
+ */
+async function refreshPoll(
+  pollId: string,
+  eventId: string,
+  rsvpYes: number
+): Promise<void> {
+  const pollRef = db.collection("polls").doc(pollId);
+  const tallyRef = db.collection("pollTallies").doc(pollId);
+  const poolRef = db.collection("pollPools").doc(eventId);
+  await db.runTransaction(async (tx) => {
+    const [poll, tally, pool] = await Promise.all([
+      tx.get(pollRef),
+      tx.get(tallyRef),
+      tx.get(poolRef),
+    ]);
+    if (poll.get("status") !== "open") return;
+    const settings = parsePollSettings(poll.get("settings"));
+    const options = (poll.get("options") as { id: string }[] | undefined) ?? [];
+    const counts = tallyCounts(tally, options);
+    const total = counts.reduce((sum, n) => sum + n, 0);
+    const walkIns = (pool.get("walkIns") as number | undefined) ?? 0;
+    const eligible = Math.max(poolSize(settings, rsvpYes, walkIns), total);
+    const openedAt = poll.get("openedAt") as Timestamp | null | undefined;
+    const reason = closeReason({
+      counts,
+      eligible,
+      settings,
+      openedAtMs: openedAt ? openedAt.toMillis() : null,
+      nowMs: Date.now(),
+    });
+    tx.set(tallyRef, { pollId, eventId, rsvpYes }, { merge: true });
+    tx.update(pollRef, {
+      eligibleCount: eligible,
+      ...(reason ? closeFields(reason) : {}),
+    });
+  });
+}
+
+async function refreshOpenPolls(eventId: string): Promise<void> {
+  const open = await db
+    .collection("polls")
+    .where("eventId", "==", eventId)
+    .where("status", "==", "open")
+    .get();
+  if (open.empty) return;
+  const rsvpYes = await rsvpYesCount(eventId);
+  await Promise.all(open.docs.map((doc) => refreshPoll(doc.id, eventId, rsvpYes)));
+}
+
+/**
+ * Every minute: open the polls whose event has started, and close the open
+ * ones whose time is up. Votes close polls on their own; this catches the
+ * rules that trip with nobody voting (time) and refreshes the RSVP count.
+ * Event times come from config/live, same as the song queue's cutoff.
+ */
+export const sweepPolls = onSchedule(
+  { region: REGION, schedule: "every 1 minutes", timeZone: "Asia/Kolkata" },
+  async () => {
+    const snap = await db
+      .collection("polls")
+      .where("status", "in", ["scheduled", "open"])
+      .get();
+    if (snap.empty) return;
+
+    const overlaySnap = await db.collection("config").doc("live").get();
+    const hidden = effectiveHiddenIds(overlaySnap.get("hiddenEventIds"));
+    const nowMs = Date.now();
+    const rsvpByEvent = new Map<string, Promise<number>>();
+    const rsvpFor = (eventId: string) => {
+      if (!rsvpByEvent.has(eventId)) rsvpByEvent.set(eventId, rsvpYesCount(eventId));
+      return rsvpByEvent.get(eventId) as Promise<number>;
+    };
+
+    await Promise.all(
+      snap.docs.map(async (doc) => {
+        const eventId = doc.get("eventId");
+        if (!isKnownEvent(eventId) || hidden.includes(eventId)) return;
+        try {
+          if (doc.get("status") === "open") {
+            await refreshPoll(doc.id, eventId, await rsvpFor(eventId));
+            return;
+          }
+          if (nowMs < eventStartMs(overlaySnap, eventId)) return;
+          const rsvpYes = await rsvpFor(eventId);
+          const tallyRef = db.collection("pollTallies").doc(doc.id);
+          const poolRef = db.collection("pollPools").doc(eventId);
+          await db.runTransaction(async (tx) => {
+            const [poll, tally, pool] = await Promise.all([
+              tx.get(doc.ref),
+              tx.get(tallyRef),
+              tx.get(poolRef),
+            ]);
+            if (poll.get("status") !== "scheduled") return;
+            openPollInTx(
+              tx,
+              doc.ref,
+              tallyRef,
+              tally,
+              eventId,
+              rsvpYes,
+              (pool.get("walkIns") as number | undefined) ?? 0,
+              parsePollSettings(poll.get("settings"))
+            );
+          });
+        } catch (error) {
+          logger.error("sweepPolls: poll failed", { pollId: doc.id, error });
+        }
+      })
+    );
   }
 );
 

@@ -151,7 +151,12 @@
     "closed": "ବନ୍ଦ",
     "closedSection": "ବନ୍ଦ ପୋଲ୍",
     "voteCount": "{count, plural, =0 {ଏପର୍ଯ୍ୟନ୍ତ କୌଣସି ଭୋଟ୍ ନାହିଁ} =1 {1 ଭୋଟ୍} other {# ଭୋଟ୍}}",
-    "voteFailed": "ପଠାଯାଇପାରିଲା ନାହିଁ। ପୁଣି ଚେଷ୍ଟା କରନ୍ତୁ।"
+    "voteFailed": "ପଠାଯାଇପାରିଲା ନାହିଁ। ପୁଣି ଚେଷ୍ଟା କରନ୍ତୁ।",
+    "turnout": "{total} ମଧ୍ୟରୁ {count} ଜଣ ଭୋଟ ଦେଇଛନ୍ତି",
+    "opensAtStart": "{event} ଆରମ୍ଭ ହେଲେ ଖୋଲିବ",
+    "voted": "ଆପଣ {choice} କୁ ଭୋଟ ଦେଇଛନ୍ତି। ପୋଲ ବନ୍ଦ ହେଲେ ଫଳାଫଳ ଦେଖାଯିବ।",
+    "signInToVote": "ଭୋଟ ଦେବାକୁ ସାଇନ ଇନ କରନ୍ତୁ।",
+    "upcomingSection": "ଆଗକୁ ଆସୁଛି"
   },
   "photos": {
     "title": "ଫଟୋ",

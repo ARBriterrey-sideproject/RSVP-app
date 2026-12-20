@@ -211,6 +211,15 @@ describe("privateEvents/{eventId}", () => {
 });
 
 describe("polls/{pollId} (v2)", () => {
+  const draft = {
+    question: "?",
+    options: [],
+    eventId: "sangeet",
+    settings: {},
+    status: "scheduled",
+    createdBy: "coordinator-1",
+  };
+
   it("is readable by any signed-in guest, not by a signed-out visitor", async () => {
     const guestDb = testEnv.authenticatedContext("guest-1").firestore();
     await assertSucceeds(getDoc(doc(guestDb, "polls", "p1")));
@@ -219,24 +228,77 @@ describe("polls/{pollId} (v2)", () => {
     await assertFails(getDoc(doc(anon, "polls", "p1")));
   });
 
-  it("can only be written by the couple, not a coordinator", async () => {
+  it("can be created by staff (coordinator and up) only as scheduled", async () => {
     const coordinatorDb = testEnv
       .authenticatedContext("coordinator-1", { role: "coordinator" })
       .firestore();
-    await assertFails(setDoc(doc(coordinatorDb, "polls", "p1"), { question: "?" }));
+    await assertSucceeds(setDoc(doc(coordinatorDb, "polls", "p1"), draft));
+    await assertFails(
+      setDoc(doc(coordinatorDb, "polls", "p2"), { ...draft, status: "open" })
+    );
+    await assertFails(
+      setDoc(doc(coordinatorDb, "polls", "p3"), { ...draft, voteCount: 99 })
+    );
 
-    const coupleDb = testEnv
-      .authenticatedContext("couple-1", { role: "couple" })
+    const djDb = testEnv.authenticatedContext("dj-1", { role: "dj" }).firestore();
+    await assertFails(setDoc(doc(djDb, "polls", "p4"), draft));
+    const guestDb = testEnv.authenticatedContext("guest-1").firestore();
+    await assertFails(setDoc(doc(guestDb, "polls", "p5"), draft));
+  });
+
+  it("lets staff edit the authored fields but not status or counts", async () => {
+    await seed((db) => setDoc(doc(db, "polls", "p1"), { ...draft, status: "open" }));
+    const coordinatorDb = testEnv
+      .authenticatedContext("coordinator-1", { role: "coordinator" })
       .firestore();
-    await assertSucceeds(setDoc(doc(coupleDb, "polls", "p1"), { question: "?" }));
+    await assertSucceeds(
+      updateDoc(doc(coordinatorDb, "polls", "p1"), { settings: { lockMode: "winner" } })
+    );
+    await assertFails(updateDoc(doc(coordinatorDb, "polls", "p1"), { status: "closed" }));
+    await assertFails(updateDoc(doc(coordinatorDb, "polls", "p1"), { voteCount: 3 }));
+  });
+});
+
+describe("pollTallies/{pollId} (v2)", () => {
+  it("stays hidden from guests until the poll closes; staff see it live", async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "polls", "open-1"), { status: "open" });
+      await setDoc(doc(db, "pollTallies", "open-1"), { total: 1 });
+      await setDoc(doc(db, "polls", "closed-1"), { status: "closed" });
+      await setDoc(doc(db, "pollTallies", "closed-1"), { total: 1 });
+    });
+    const guestDb = testEnv.authenticatedContext("guest-1").firestore();
+    await assertFails(getDoc(doc(guestDb, "pollTallies", "open-1")));
+    await assertSucceeds(getDoc(doc(guestDb, "pollTallies", "closed-1")));
+    await assertFails(setDoc(doc(guestDb, "pollTallies", "closed-1"), { total: 9 }));
+
+    const coordinatorDb = testEnv
+      .authenticatedContext("coordinator-1", { role: "coordinator" })
+      .firestore();
+    await assertSucceeds(getDoc(doc(coordinatorDb, "pollTallies", "open-1")));
   });
 });
 
 describe("pollVotes/{voteId} (v2)", () => {
-  it("is readable by any signed-in guest but never client-writable", async () => {
+  it("lets a guest read only their own vote, and never write one", async () => {
     const guestDb = testEnv.authenticatedContext("guest-1").firestore();
-    await assertSucceeds(getDoc(doc(guestDb, "pollVotes", "v1")));
-    await assertFails(setDoc(doc(guestDb, "pollVotes", "v1"), { pollId: "p1" }));
+    await assertSucceeds(getDoc(doc(guestDb, "pollVotes", "p1_guest-1")));
+    await assertFails(getDoc(doc(guestDb, "pollVotes", "p1_guest-2")));
+    await assertFails(getDocs(query(collection(guestDb, "pollVotes"), where("pollId", "==", "p1"))));
+    await assertFails(setDoc(doc(guestDb, "pollVotes", "p1_guest-1"), { pollId: "p1" }));
+  });
+});
+
+describe("pollPools/{eventId} (v2)", () => {
+  it("is staff-only to read and never client-writable", async () => {
+    const guestDb = testEnv.authenticatedContext("guest-1").firestore();
+    await assertFails(getDoc(doc(guestDb, "pollPools", "sangeet")));
+    await assertFails(getDoc(doc(guestDb, "pollPools", "sangeet", "members", "guest-1")));
+    const coordinatorDb = testEnv
+      .authenticatedContext("coordinator-1", { role: "coordinator" })
+      .firestore();
+    await assertSucceeds(getDoc(doc(coordinatorDb, "pollPools", "sangeet")));
+    await assertFails(setDoc(doc(coordinatorDb, "pollPools", "sangeet"), { walkIns: 1 }));
   });
 });
 

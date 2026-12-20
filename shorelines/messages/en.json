@@ -65,7 +65,12 @@
     "closed": "Closed",
     "closedSection": "Closed polls",
     "voteCount": "{count, plural, =0 {No votes yet} =1 {1 vote} other {# votes}}",
-    "voteFailed": "That didn’t send. Try again."
+    "voteFailed": "That didn’t send. Try again.",
+    "turnout": "{count} of {total} have voted",
+    "opensAtStart": "Opens when {event} starts",
+    "voted": "You voted for {choice}. Results show when the poll closes.",
+    "signInToVote": "Sign in to vote.",
+    "upcomingSection": "Coming up"
   },
   "photos": {
     "title": "Photos",
