@@ -469,6 +469,10 @@
       "artworkCredit": "ಆಲ್ಬಮ್ ಚಿತ್ರ: Apple Music",
       "rsvpFirst": "ಹಾಡು ಕೋರಲು ಮೊದಲು ಆಮಂತ್ರಣಕ್ಕೆ ಉತ್ತರಿಸಿ.",
       "rsvpCta": "ಉತ್ತರಿಸಿ"
+    },
+    "actions": {
+      "polls": "ಪೋಲ್‌ಗಳು",
+      "songRequests": "ಹಾಡಿನ ವಿನಂತಿಗಳು"
     }
   },
   "upcoming": {

@@ -34,10 +34,8 @@ import {
 import { NowPlaying, SongQueue } from "@/components/today/SongQueue";
 import {
   ACCENT_FILL,
-  LOGISTICS,
   dayKey,
   eventsForTier,
-  mapsUrl,
   mealsForEvents,
   rsvpHref,
   scheduleTimeline,
@@ -200,6 +198,8 @@ function SongRequestRsvpPrompt({ tier, t }: { tier: Tier; t: Lookup }) {
     </div>
   );
 }
+
+const SONG_SECTION_ID = "song-requests";
 
 export function TodayScreen({
   tier,
@@ -403,6 +403,24 @@ export function TodayScreen({
     if (songRequestsOverride) return true;
     return now.getTime() < Date.parse(songEvent.startsAt) - SONG_REQUEST_CUTOFF_MS;
   }, [songEvent, now, songRequestsOverride, songQueueOffEventIds]);
+
+  /*
+   * The Up next card's two actions. Polls: the poll page, unless this guest is
+   * watching from afar (the polls card below is hidden for them too). Song
+   * requests: only while the existing song UI would show itself — the Sangeet,
+   * queue on, before the cutoff — and it opens that UI rather than a new one.
+   */
+  const showPollsAction = !remote;
+  const showSongAction = Boolean(songEvent && songRequestsOpen);
+  const [songOpenRequest, setSongOpenRequest] = useState(0);
+  function openSongRequests() {
+    setSongOpenRequest((n) => n + 1);
+    requestAnimationFrame(() =>
+      document
+        .getElementById(SONG_SECTION_ID)
+        ?.scrollIntoView({ behavior: "smooth", block: "start" })
+    );
+  }
   const songRequestsOverrideActive = Boolean(
     songRequestsOverride &&
       songEvent &&
@@ -527,22 +545,28 @@ export function TodayScreen({
                   </p>
                 </div>
               </div>
-              <div className="relative mt-3.5 flex gap-2">
-                <a
-                  href={mapsUrl(nextEvent)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex-1 rounded-pill bg-deeptide px-3 py-3 text-center font-sans text-[12.5px] font-medium text-foam"
-                >
-                  {t("getDirections")}
-                </a>
-                <Link
-                  href={`/schedule?tier=${tierCode(effectiveTier)}`}
-                  className="flex-1 rounded-pill border border-deeptide/40 px-3 py-2.5 text-center font-sans text-[12.5px] font-medium text-deeptide"
-                >
-                  {LOGISTICS.shuttle.available ? t("shuttleTimes") : t("viewSchedule")}
-                </Link>
-              </div>
+              {showPollsAction || showSongAction ? (
+                <div className="relative mt-3.5 flex gap-2">
+                  {showPollsAction ? (
+                    <Link
+                      href={`/polls?tier=${tierCode(effectiveTier)}`}
+                      className="flex-1 rounded-pill bg-deeptide px-3 py-3 text-center font-sans text-[12.5px] font-medium text-foam"
+                    >
+                      {t("actions.polls")}
+                    </Link>
+                  ) : null}
+                  {showSongAction ? (
+                    <button
+                      type="button"
+                      onClick={openSongRequests}
+                      aria-controls={SONG_SECTION_ID}
+                      className="flex-1 rounded-pill border border-deeptide/40 px-3 py-2.5 text-center font-sans text-[12.5px] font-medium text-deeptide"
+                    >
+                      {t("actions.songRequests")}
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           </section>
         )}
@@ -627,9 +651,11 @@ export function TodayScreen({
         )}
 
         {songEvent && songRequestsOpen && (
-          <section className="px-6 pt-3.5">
+          <section id={SONG_SECTION_ID} className="scroll-mt-4 px-6 pt-3.5">
             {verified && perEventAttendance ? (
               <SongQueue
+                key={songOpenRequest}
+                defaultOpen={songOpenRequest > 0}
                 event={songEvent}
                 eventLabel={eventCopy(tWedding, songEvent).name}
                 overrideActive={songRequestsOverrideActive}

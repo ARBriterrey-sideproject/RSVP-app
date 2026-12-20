@@ -355,6 +355,10 @@
       "artworkCredit": "Artwork: Apple Music",
       "rsvpFirst": "Confirm your RSVP first, then you can request a song.",
       "rsvpCta": "Go to RSVP"
+    },
+    "actions": {
+      "polls": "Polls",
+      "songRequests": "Song requests"
     }
   },
   "upcoming": {

@@ -48,13 +48,16 @@ export function SongQueue({
   eventLabel,
   overrideActive,
   t,
+  defaultOpen = false,
 }: {
   event: WeddingEvent;
   eventLabel: string;
   overrideActive: boolean;
   t: Lookup;
+  /** Start expanded — the Today screen's "Song requests" button remounts it so. */
+  defaultOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const [uid, setUid] = useState<string | null>(null);
   /** A real sign-in (phone, Google, recovery link) — not an anonymous session. */
   const [canAct, setCanAct] = useState(false);

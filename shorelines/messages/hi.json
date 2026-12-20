@@ -469,6 +469,10 @@
       "artworkCredit": "कवर आर्ट: Apple Music",
       "rsvpFirst": "गाने का अनुरोध करने के लिए पहले निमंत्रण का उत्तर दें।",
       "rsvpCta": "उत्तर दें"
+    },
+    "actions": {
+      "polls": "पोल",
+      "songRequests": "गाने का अनुरोध"
     }
   },
   "upcoming": {

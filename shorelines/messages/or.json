@@ -469,6 +469,10 @@
       "artworkCredit": "ଆଲବମ୍ ଚିତ୍ର: Apple Music",
       "rsvpFirst": "ଗୀତ ଅନୁରୋଧ କରିବା ପାଇଁ ପ୍ରଥମେ ନିମନ୍ତ୍ରଣର ଉତ୍ତର ଦିଅନ୍ତୁ।",
       "rsvpCta": "ଉତ୍ତର ଦିଅନ୍ତୁ"
+    },
+    "actions": {
+      "polls": "ପୋଲ୍",
+      "songRequests": "ଗୀତ ଅନୁରୋଧ"
     }
   },
   "upcoming": {

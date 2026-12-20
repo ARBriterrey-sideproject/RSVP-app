@@ -166,11 +166,42 @@ test.describe("/today after the Track A cleanup", () => {
   test("inside the wedding window: no events list", async ({ page }) => {
     await page.goto("/today?tier=f&asOf=2026-12-29T11:00:00%2B05:30");
 
-    await expect(
-      page.getByRole("link", { name: /Get directions/ }).first()
-    ).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("Up next")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId("upcoming-event")).toHaveCount(0);
     await expect(page.getByText("Your days with us")).not.toBeAttached();
+  });
+
+  // The Up next card's actions are Polls and Song requests now; directions
+  // and the schedule link are gone from it.
+  test("the Up next card offers Polls and Song requests", async ({ page }) => {
+    // 11:00 on the 29th: the Sangeet is tonight, so song requests are open.
+    await page.goto("/today?tier=f&asOf=2026-12-29T11:00:00%2B05:30");
+
+    const polls = page.getByRole("link", { name: "Polls", exact: true });
+    await expect(polls).toBeVisible({ timeout: 15_000 });
+    await expect(polls).toHaveAttribute("href", "/polls?tier=f");
+    await expect(page.getByRole("link", { name: /Get directions/ })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /View schedule/ })).toHaveCount(0);
+
+    // Opens the existing song UI: for a guest with no verified reply that is
+    // the RSVP prompt, scrolled into view.
+    await page.getByRole("button", { name: "Song requests", exact: true }).click();
+    await expect(
+      page.getByText("Confirm your RSVP first, then you can request a song.")
+    ).toBeInViewport();
+  });
+
+  test("Song requests is not offered once the Sangeet's requests have closed", async ({
+    page,
+  }) => {
+    // The 30th: the Sangeet is over, so the song UI (and its button) is gone.
+    await page.goto("/today?tier=f&asOf=2026-12-30T08:00:00%2B05:30");
+    await expect(page.getByRole("link", { name: "Polls", exact: true })).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(
+      page.getByRole("button", { name: "Song requests", exact: true })
+    ).toHaveCount(0);
   });
 });
 
@@ -256,9 +287,14 @@ test.describe("song requests inside the wedding window", () => {
     await sendReply(page);
 
     await page.goto(LIVE);
-    await page.getByRole("button", { name: /See the queue/ }).click({
+    // The Up next card's button opens the queue already expanded.
+    await page.getByRole("button", { name: "Song requests", exact: true }).click({
       timeout: 15_000,
     });
+    await expect(page.getByRole("button", { name: /See the queue|Close/ })).toHaveAttribute(
+      "aria-expanded",
+      "true"
+    );
     await expect(page.getByText(RSVP_FIRST)).not.toBeAttached();
     // No real iTunes lookup from the test: a failed search still lets the
     // guest send the title as typed.
