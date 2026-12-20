@@ -1176,6 +1176,55 @@ describe("sendChatMessage / moderateChatMessage — filter, verify, hide, kill s
     expect(res.error?.message).toBe("profanity");
   });
 
+  // The dashboard used to send the account's email when it had no display
+  // name, and every guest read it beside the message.
+  it.each([
+    "coordinator@example.com",
+    "Priya <coordinator@example.com>",
+    "+91 98000 00002",
+    "9800000002",
+    `${"long".repeat(30)}@example.com`,
+  ])("never stores contact details as a staff name: %s", async (name) => {
+    const res = await callFunction<{ id: string }>(
+      "sendChatMessage",
+      { roomId: "group", text: "Buses leave at four", name },
+      forgedToken(freshUid("staff"), {
+        role: "coordinator",
+        email: "coordinator@example.com",
+      })
+    );
+    expect(res.status).toBe(200);
+    const doc = await groupMessages().doc(res.result!.id).get();
+    expect(doc.get("name")).toBe("Wedding team");
+    expect(doc.get("authorRole")).toBe("staff");
+  });
+
+  it("keeps a real staff display name", async () => {
+    const res = await callFunction<{ id: string }>(
+      "sendChatMessage",
+      { roomId: "group", text: "Buses leave at four", name: "Priya" },
+      forgedToken(freshUid("staff"), { role: "coordinator" })
+    );
+    expect(res.status).toBe(200);
+    const doc = await groupMessages().doc(res.result!.id).get();
+    expect(doc.get("name")).toBe("Priya");
+  });
+
+  // A coordinator with no display name and no RSVP has no name to send.
+  it.each([undefined, null, "", "   "])(
+    "posts a staff message with no name (%j) as Wedding team",
+    async (name) => {
+      const res = await callFunction<{ id: string }>(
+        "sendChatMessage",
+        { roomId: "group", text: "Buses leave at four", name },
+        forgedToken(freshUid("staff"), { role: "coordinator" })
+      );
+      expect(res.status).toBe(200);
+      const doc = await groupMessages().doc(res.result!.id).get();
+      expect(doc.get("name")).toBe("Wedding team");
+    }
+  );
+
   it("falls back to Guest when the display name trips the filter", async () => {
     const res = await callFunction<{ id: string }>(
       "sendChatMessage",

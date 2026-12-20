@@ -33,12 +33,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { onAuthStateChanged, signInAnonymously, type User } from "firebase/auth";
+import type { User } from "firebase/auth";
 import { onSnapshot } from "firebase/firestore";
 import { BOTTOM_TAB_BAR_HEIGHT } from "@/components/nav/BottomTabBar";
 import { AppShell } from "@/components/layout/AppShell";
 import { useGuestRsvp } from "@/components/today/useGuestRsvp";
 import { getFirebase } from "@/lib/firebase/client";
+import { isVerified, watchGuestSession } from "@/lib/firebase/guestSession";
 import {
   chatMessagesQuery,
   conciergeRoomId,
@@ -55,18 +56,6 @@ import { rsvpHref, type Tier } from "@/content/wedding";
 type RoomTab = "group" | "concierge";
 
 const MAX_CHAT_LEN = 500;
-
-// Module-level, not component state, so React Strict Mode's double-invoke
-// can't fire signInAnonymously twice — same guard PollsScreen uses.
-let signInStarted = false;
-
-/**
- * Same test as RsvpFlow's `isVerified`: an anonymous session from /polls,
- * /photos or this screen is a session, not a proven number.
- */
-function isVerified(user: User | null): boolean {
-  return user !== null && !user.isAnonymous;
-}
 
 /**
  * Ids of this guest's own anonymous posts, so they still show on the right as
@@ -169,25 +158,29 @@ export function ChatScreen({
   const [anonymous, setAnonymous] = useState(false);
   const [anonAllowed, setAnonAllowed] = useState(anonymousAllowed);
   const [myAnonIds, setMyAnonIds] = useState<Set<string>>(() => new Set());
+  // The composer is fixed over the message list and its height changes (error
+  // line, paused notice, verify link), so it is measured rather than assumed.
+  const composerRef = useRef<HTMLDivElement | null>(null);
+  const [composerHeight, setComposerHeight] = useState(0);
 
   const { storedTier, guestName, loaded, perEventAttendance } = useGuestRsvp();
   const remote = isRemoteGuest({ loaded, perEventAttendance });
 
   useEffect(() => {
     const { auth } = getFirebase();
-    return onAuthStateChanged(auth, (next) => {
-      if (!next && !signInStarted) {
-        signInStarted = true;
-        // A failed sign-in (flaky venue network) must be retryable.
-        signInAnonymously(auth).catch(() => {
-          signInStarted = false;
-        });
-        return;
-      }
+    return watchGuestSession(auth, (next) => {
       setUser(next);
       setMyAnonIds(next ? readAnonIds(next.uid) : new Set());
       setAuthSettled(true);
     });
+  }, []);
+
+  useEffect(() => {
+    const composer = composerRef.current;
+    if (!composer) return;
+    const observer = new ResizeObserver(() => setComposerHeight(composer.offsetHeight));
+    observer.observe(composer);
+    return () => observer.disconnect();
   }, []);
 
   const uid = user?.uid ?? null;
@@ -249,6 +242,9 @@ export function ChatScreen({
     roomId !== null &&
     (activeTab === "concierge" || (!groupPaused && verified));
 
+  // Everything covering the bottom of the list, plus a little air.
+  const bottomInset = BOTTOM_TAB_BAR_HEIGHT + composerHeight + 12;
+
   return (
     <AppShell tab="chat" tier={tier}>
       <header className="flex-none px-6 pt-8 pb-3">
@@ -304,17 +300,16 @@ export function ChatScreen({
           staffLabel={t("staffBadge")}
           anonymousName={t("anonymousName")}
           youAnonymouslyLabel={t("youAnonymously")}
-          extraBottom={canPostAnonymously ? 40 : 0}
           onReportError={(key) => setError(key)}
+          bottomInset={bottomInset}
         />
       ) : (
-        <div
-          className="flex-1"
-          style={{ paddingBottom: BOTTOM_TAB_BAR_HEIGHT + 24 }}
-        />
+        <div className="flex-1" style={{ paddingBottom: bottomInset }} />
       )}
 
       <div
+        ref={composerRef}
+        data-testid="chat-composer"
         className="fixed inset-x-0 z-30 mx-auto w-full max-w-content bg-sand/[0.96] px-4 pt-2 backdrop-blur-md"
         style={{
           bottom: BOTTOM_TAB_BAR_HEIGHT,
@@ -417,8 +412,8 @@ function ChatMessageList({
   staffLabel,
   anonymousName,
   youAnonymouslyLabel,
-  extraBottom,
   onReportError,
+  bottomInset,
 }: {
   roomId: string;
   uid: string | null;
@@ -429,8 +424,8 @@ function ChatMessageList({
   staffLabel: string;
   anonymousName: string;
   youAnonymouslyLabel: string;
-  extraBottom: number;
   onReportError: (key: ChatErrorKey) => void;
+  bottomInset: number;
 }) {
   const t = useTranslations("chat");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -441,6 +436,8 @@ function ChatMessageList({
   // guest opens the room to never fires a burst, only messages that arrive
   // while they're watching.
   const seen = useRef<Set<string> | null>(null);
+  // Whether the reader is at the newest message rather than back in history.
+  const pinnedRef = useRef(true);
 
   useEffect(() => {
     const { db } = getFirebase();
@@ -471,6 +468,13 @@ function ChatMessageList({
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
   }, [messages]);
 
+  // A taller composer must not cover the newest message, but it also must not
+  // yank someone who has scrolled up to read.
+  useEffect(() => {
+    if (!pinnedRef.current) return;
+    listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
+  }, [bottomInset]);
+
   async function report(message: ChatMessage) {
     if (reporting) return;
     setReporting(message.id);
@@ -487,8 +491,12 @@ function ChatMessageList({
   return (
     <div
       ref={listRef}
+      onScroll={(event) => {
+        const list = event.currentTarget;
+        pinnedRef.current = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+      }}
       className="flex-1 space-y-3 overflow-y-auto px-6 pt-1"
-      style={{ paddingBottom: BOTTOM_TAB_BAR_HEIGHT + 24 + extraBottom }}
+      style={{ paddingBottom: bottomInset }}
     >
       {messages.length === 0 ? (
         <p className="pt-8 text-center text-sm text-driftwood-faint">{emptyLabel}</p>

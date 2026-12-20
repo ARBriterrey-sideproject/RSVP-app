@@ -16,11 +16,11 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { onAuthStateChanged, signInAnonymously } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import { BOTTOM_TAB_BAR_HEIGHT } from "@/components/nav/BottomTabBar";
 import { AppShell } from "@/components/layout/AppShell";
 import { getFirebase } from "@/lib/firebase/client";
+import { watchGuestSession } from "@/lib/firebase/guestSession";
 import {
   getGalleryCredit,
   subscribeGallery,
@@ -41,8 +41,6 @@ import { GalleryView } from "./GalleryView";
 import { useFavourites } from "./useFavourites";
 import { useUploadQueue, type QueueItem } from "./useUploadQueue";
 import { TermsToggle, useTermsGate } from "./TermsGate";
-
-let signInStarted = false;
 
 type View = "gallery" | "share" | "find";
 
@@ -82,11 +80,7 @@ export function PhotosScreen({
 
   useEffect(() => {
     const { auth } = getFirebase();
-    if (!auth.currentUser && !signInStarted) {
-      signInStarted = true;
-      void signInAnonymously(auth);
-    }
-    return onAuthStateChanged(auth, async (user) => {
+    return watchGuestSession(auth, async (user) => {
       setUid(user?.uid ?? null);
       setCredit(undefined);
       if (!user) return;

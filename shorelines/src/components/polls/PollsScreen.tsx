@@ -15,10 +15,11 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { FirebaseError } from "firebase/app";
-import { onAuthStateChanged, signInAnonymously, type User } from "firebase/auth";
+import type { User } from "firebase/auth";
 import { onSnapshot } from "firebase/firestore";
 import { AppShell } from "@/components/layout/AppShell";
 import { getFirebase } from "@/lib/firebase/client";
+import { watchGuestSession } from "@/lib/firebase/guestSession";
 import {
   castVote,
   joinPollPool,
@@ -34,10 +35,6 @@ import { useGuestRsvp } from "@/components/today/useGuestRsvp";
 import { isRemoteGuest } from "@/lib/guest/remote";
 import type { EventId } from "@/content/schema";
 import { tierCode, type Tier } from "@/content/wedding";
-
-// Module-level, not component state, so React Strict Mode's double-invoke
-// can't fire signInAnonymously twice — same guard MemoriesComposer.tsx uses.
-let signInStarted = false;
 
 export interface PollEventInfo {
   id: EventId;
@@ -268,11 +265,7 @@ export function PollsScreen({ tier, events }: { tier: Tier; events: PollEventInf
 
   useEffect(() => {
     const { auth } = getFirebase();
-    if (!auth.currentUser && !signInStarted) {
-      signInStarted = true;
-      void signInAnonymously(auth);
-    }
-    return onAuthStateChanged(auth, setUser);
+    return watchGuestSession(auth, setUser);
   }, []);
 
   useEffect(() => {

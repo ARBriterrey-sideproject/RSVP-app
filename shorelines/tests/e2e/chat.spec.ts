@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { getApps, initializeApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
 import { freshPhone, verifyPhone } from "./helpers";
 
@@ -50,6 +51,26 @@ async function seedGuestMessage(text: string): Promise<string> {
       reportCount: 0,
     });
   return ref.id;
+}
+
+/** The phone's uid in the Auth emulator — what its concierge thread is keyed by. */
+async function uidFor(phone: string): Promise<string> {
+  process.env.FIREBASE_AUTH_EMULATOR_HOST = "127.0.0.1:9099";
+  db(); // initialises the Admin app
+  return (await getAuth(getApps()[0]).getUserByPhoneNumber(phone)).uid;
+}
+
+/** The newest bubble must end above the top of the fixed composer. */
+async function expectClearOfComposer(page: Page, text: string) {
+  const row = page.getByTestId("chat-message").filter({ hasText: text });
+  await expect(row).toBeVisible({ timeout: 15_000 });
+  await expect
+    .poll(async () => {
+      const message = await row.boundingBox();
+      const composer = await page.getByTestId("chat-composer").boundingBox();
+      return Math.ceil(message!.y + message!.height - composer!.y);
+    })
+    .toBeLessThanOrEqual(0);
 }
 
 /** Reload until the cached `config/live` read says the room is open. */
@@ -146,6 +167,65 @@ test.describe("/chat", () => {
     await db().doc(`chats/group/messages/${otherId}`).update({ hidden: true });
     await expect(page.getByText(otherText)).toHaveCount(0, { timeout: 15_000 });
   });
+
+  for (const viewport of [
+    { width: 390, height: 844 },
+    { width: 360, height: 640 },
+  ]) {
+    test(`the newest message clears the composer at ${viewport.width}x${viewport.height}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(viewport);
+      for (let i = 0; i < 12; i++) await seedGuestMessage(`Filler ${i} ${tag()}`);
+      const newest = `Newest in the room ${tag()}`;
+      await seedGuestMessage(newest);
+
+      // Signed out: the composer is the taller "verify to join" block.
+      await gotoOpenChat(page);
+      await expect(
+        page.getByRole("link", { name: "Verify your number to join" })
+      ).toBeVisible({ timeout: 15_000 });
+      await expectClearOfComposer(page, newest);
+
+      const phone = freshPhone();
+      await page.goto("/rsvp?tier=f");
+      await verifyPhone(page, phone);
+      await expect(page.getByRole("heading", { name: "Enter the code" })).toHaveCount(0, {
+        timeout: 15_000,
+      });
+      await gotoOpenChat(page);
+      const composer = page.getByPlaceholder("Message everyone");
+      await expect(composer).toBeVisible({ timeout: 15_000 });
+      await expectClearOfComposer(page, newest);
+
+      // The error line makes the composer grow.
+      await composer.fill("sh1t happens");
+      await page.getByRole("button", { name: "Send" }).click();
+      await expect(
+        page.getByText("Please keep it kind — that message wasn’t sent.")
+      ).toBeVisible({ timeout: 15_000 });
+      await expectClearOfComposer(page, newest);
+
+      const uid = await uidFor(phone);
+      const thread = db().collection("chats").doc(`dm_${uid}`).collection("messages");
+      let last = "";
+      for (let i = 0; i < 13; i++) {
+        last = `Concierge ${i} ${tag()}`;
+        await thread.add({
+          ownerUid: uid,
+          authorRole: "guest",
+          name: "Guest",
+          text: last,
+          createdAt: FieldValue.serverTimestamp(),
+          flagged: false,
+          hidden: false,
+          reportCount: 0,
+        });
+      }
+      await page.getByRole("button", { name: "Message the coordinators" }).click();
+      await expectClearOfComposer(page, last);
+    });
+  }
 
   test("with chatOpen=false the composer is replaced by a paused notice", async ({
     page,

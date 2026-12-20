@@ -466,7 +466,9 @@
       "addHeading": "ಹಾಡು ಸೇರಿಸಿ",
       "merged": "ಈ ಹಾಡು ಈಗಾಗಲೇ ಸಾಲಿನಲ್ಲಿದೆ, ನಿಮ್ಮ ವಿನಂತಿಯನ್ನು ಅದಕ್ಕೆ ಸೇರಿಸಲಾಗಿದೆ.",
       "nowPlaying": "ಈಗ ಪ್ಲೇ ಆಗುತ್ತಿದೆ",
-      "artworkCredit": "ಆಲ್ಬಮ್ ಚಿತ್ರ: Apple Music"
+      "artworkCredit": "ಆಲ್ಬಮ್ ಚಿತ್ರ: Apple Music",
+      "rsvpFirst": "ಹಾಡು ಕೋರಲು ಮೊದಲು ಆಮಂತ್ರಣಕ್ಕೆ ಉತ್ತರಿಸಿ.",
+      "rsvpCta": "ಉತ್ತರಿಸಿ"
     }
   },
   "upcoming": {

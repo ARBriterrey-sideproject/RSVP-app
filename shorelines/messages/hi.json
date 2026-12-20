@@ -466,7 +466,9 @@
       "addHeading": "गाना जोड़ें",
       "merged": "यह गाना पहले से कतार में है, आपका अनुरोध उसमें जोड़ दिया गया।",
       "nowPlaying": "अभी बज रहा है",
-      "artworkCredit": "कवर आर्ट: Apple Music"
+      "artworkCredit": "कवर आर्ट: Apple Music",
+      "rsvpFirst": "गाने का अनुरोध करने के लिए पहले निमंत्रण का उत्तर दें।",
+      "rsvpCta": "उत्तर दें"
     }
   },
   "upcoming": {

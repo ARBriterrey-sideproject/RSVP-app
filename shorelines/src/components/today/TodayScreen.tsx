@@ -39,6 +39,7 @@ import {
   eventsForTier,
   mapsUrl,
   mealsForEvents,
+  rsvpHref,
   scheduleTimeline,
   tierCode,
   type Tier,
@@ -177,6 +178,29 @@ function PollMiniRow({ poll }: { poll: Poll }) {
  */
 const SONG_REQUEST_CUTOFF_MS = 30 * 60 * 1000;
 
+/**
+ * What a guest sees in the banner's place when `submitSongRequest` would only
+ * refuse them: no verified session, or no reply to be attending anything with.
+ */
+function SongRequestRsvpPrompt({ tier, t }: { tier: Tier; t: Lookup }) {
+  return (
+    <div className="rounded-card border border-driftwood/[0.08] bg-foam px-5 py-4.5">
+      <p className="font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-faint">
+        {t("songRequests.title")}
+      </p>
+      <p className="mt-1.5 font-sans text-[13px] leading-[1.5] text-driftwood-soft">
+        {t("songRequests.rsvpFirst")}
+      </p>
+      <Link
+        href={rsvpHref(tier)}
+        className="mt-1 inline-block py-1.5 font-sans text-[13px] font-medium text-coral-ink underline underline-offset-4"
+      >
+        {t("songRequests.rsvpCta")}
+      </Link>
+    </div>
+  );
+}
+
 export function TodayScreen({
   tier,
   config,
@@ -223,8 +247,14 @@ export function TodayScreen({
   // Same pattern as ScheduleScreen and RsvpFlow: the stored tier, guest name
   // and per-event replies can only come from the guest's own Firestore
   // document, never the link they arrived on. Shared with UpcomingScreen.
-  const { storedTier, guestName, perEventAttendance, recoveryCode, loaded } =
-    useGuestRsvp();
+  const {
+    verified,
+    storedTier,
+    guestName,
+    perEventAttendance,
+    recoveryCode,
+    loaded,
+  } = useGuestRsvp();
   const remote = isRemoteGuest({ loaded, perEventAttendance });
   const effectiveTier = storedTier ?? tier;
 
@@ -598,12 +628,16 @@ export function TodayScreen({
 
         {songEvent && songRequestsOpen && (
           <section className="px-6 pt-3.5">
-            <SongQueue
-              event={songEvent}
-              eventLabel={eventCopy(tWedding, songEvent).name}
-              overrideActive={songRequestsOverrideActive}
-              t={t}
-            />
+            {verified && perEventAttendance ? (
+              <SongQueue
+                event={songEvent}
+                eventLabel={eventCopy(tWedding, songEvent).name}
+                overrideActive={songRequestsOverrideActive}
+                t={t}
+              />
+            ) : (
+              <SongRequestRsvpPrompt tier={effectiveTier} t={t} />
+            )}
           </section>
         )}
 

@@ -466,7 +466,9 @@
       "addHeading": "ଗୀତ ଯୋଡନ୍ତୁ",
       "merged": "ଏହି ଗୀତ ପୂର୍ବରୁ ଧାଡିରେ ଅଛି, ଆପଣଙ୍କ ଅନୁରୋଧ ସେଥିରେ ଯୋଡାଗଲା।",
       "nowPlaying": "ଏବେ ବାଜୁଛି",
-      "artworkCredit": "ଆଲବମ୍ ଚିତ୍ର: Apple Music"
+      "artworkCredit": "ଆଲବମ୍ ଚିତ୍ର: Apple Music",
+      "rsvpFirst": "ଗୀତ ଅନୁରୋଧ କରିବା ପାଇଁ ପ୍ରଥମେ ନିମନ୍ତ୍ରଣର ଉତ୍ତର ଦିଅନ୍ତୁ।",
+      "rsvpCta": "ଉତ୍ତର ଦିଅନ୍ତୁ"
     }
   },
   "upcoming": {
