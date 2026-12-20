@@ -1559,3 +1559,128 @@ describe("live polls: castVote, joinPollPool, setPollState", () => {
     expect(closed.get("closeReason")).toBe("staff");
   });
 });
+
+describe("venue check-in: walk-ins counted at the QR, and the RSVP question", () => {
+  const GOOGLE = (uid: string) =>
+    forgedToken(uid, { firebase: { sign_in_provider: "google.com", identities: {} } });
+  const PHONE = (uid: string) =>
+    forgedToken(uid, {
+      phone_number: "+919800000000",
+      firebase: { sign_in_provider: "phone", identities: {} },
+    });
+  const db = () => adminDb();
+
+  /** Make the sangeet "on now" at the venue, plus any live settings. */
+  async function sangeetNow(extra: Record<string, unknown> = {}) {
+    const now = Date.now();
+    await db()
+      .collection("config")
+      .doc("live")
+      .set({
+        events: {
+          sangeet: {
+            startsAt: new Date(now - 30 * 60_000).toISOString(),
+            endsAt: new Date(now + 2 * 60 * 60_000).toISOString(),
+          },
+        },
+        ...extra,
+      });
+  }
+
+  async function walkIns(eventId: string): Promise<number> {
+    return ((await db().collection("pollPools").doc(eventId).get()).get("walkIns") as number) ?? 0;
+  }
+
+  afterEach(async () => {
+    await db().collection("config").doc("live").delete().catch(() => {});
+    for (const name of ["polls", "pollTallies", "pollVotes", "rsvps", "venueCheckIns"]) {
+      const docs = await db().collection(name).get();
+      await Promise.all(docs.docs.map((d) => d.ref.delete()));
+    }
+    await db().recursiveDelete(db().collection("pollPools"));
+  });
+
+  it("counts a phone walk-in for the event on now, once", async () => {
+    await sangeetNow();
+    const uid = freshUid("walk-in");
+    const first = await callFunction<{ askRsvp: boolean; counted: string[] }>("venueCheckIn", {}, PHONE(uid));
+    expect(first.result).toEqual({ askRsvp: false, counted: ["sangeet"] });
+    await callFunction("venueCheckIn", {}, PHONE(uid));
+    expect(await walkIns("sangeet")).toBe(1);
+  });
+
+  it("doesn't count at the QR when an admin set walk-ins to count at polls", async () => {
+    await sangeetNow({ pollWalkInsAtJoinOff: true });
+    const res = await callFunction<{ counted: string[] }>("venueCheckIn", {}, PHONE(freshUid("walk-in")));
+    expect(res.result?.counted).toEqual([]);
+    expect(await walkIns("sangeet")).toBe(0);
+  });
+
+  it("asks a Google sign-in about its RSVP before counting it or letting it vote", async () => {
+    await sangeetNow();
+    const uid = freshUid("google");
+    const asked = await callFunction<{ askRsvp: boolean }>("venueCheckIn", {}, GOOGLE(uid));
+    expect(asked.result?.askRsvp).toBe(true);
+    expect(await walkIns("sangeet")).toBe(0);
+
+    const poll = db().collection("polls").doc();
+    await poll.set({
+      question: "?",
+      options: [{ id: "a", label: "A" }, { id: "b", label: "B" }],
+      eventId: "sangeet",
+      settings: { voterPool: "everyone" },
+      status: "open",
+    });
+    const blocked = await callFunction("castVote", { pollId: poll.id, optionId: "a" }, GOOGLE(uid));
+    expect(blocked.error?.status).toBe("FAILED_PRECONDITION");
+
+    const declined = await callFunction<{ askRsvp: boolean; counted: string[] }>(
+      "venueCheckIn",
+      { declinedRsvp: true },
+      GOOGLE(uid)
+    );
+    expect(declined.result).toEqual({ askRsvp: false, counted: ["sangeet"] });
+    expect((await callFunction("castVote", { pollId: poll.id, optionId: "a" }, GOOGLE(uid))).status).toBe(200);
+  });
+
+  it("doesn't ask when an admin switched the RSVP question off", async () => {
+    await sangeetNow({ venueRsvpCheckOff: true });
+    const res = await callFunction<{ askRsvp: boolean }>("venueCheckIn", {}, GOOGLE(freshUid("google")));
+    expect(res.result?.askRsvp).toBe(false);
+    expect(await walkIns("sangeet")).toBe(1);
+  });
+
+  it("releaseWalkIn takes an account back out of the counts", async () => {
+    await sangeetNow();
+    const uid = freshUid("walk-in");
+    await callFunction("venueCheckIn", {}, PHONE(uid));
+    expect(await walkIns("sangeet")).toBe(1);
+    const res = await callFunction<{ released: string[] }>("releaseWalkIn", {}, PHONE(uid));
+    expect(res.result?.released).toEqual(["sangeet"]);
+    expect(await walkIns("sangeet")).toBe(0);
+  });
+
+  it("lets only an admin change the two voter settings", async () => {
+    const couple = await callFunction(
+      "updateWeddingLive",
+      { venueRsvpCheckOff: true },
+      forgedToken(freshUid("couple"), { role: "couple" })
+    );
+    expect(couple.error?.status).toBe("PERMISSION_DENIED");
+    const admin = await callFunction(
+      "updateWeddingLive",
+      { pollWalkInsAtJoinOff: true, venueRsvpCheckOff: true },
+      forgedToken(freshUid("admin"), { role: "admin" })
+    );
+    expect(admin.status).toBe(200);
+    const live = await db().collection("config").doc("live").get();
+    expect(live.get("pollWalkInsAtJoinOff")).toBe(true);
+    expect(live.get("venueRsvpCheckOff")).toBe(true);
+    const bad = await callFunction(
+      "updateWeddingLive",
+      { venueRsvpCheckOff: "yes" },
+      forgedToken(freshUid("admin"), { role: "admin" })
+    );
+    expect(bad.status).toBe(400);
+  });
+});

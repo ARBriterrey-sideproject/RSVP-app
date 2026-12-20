@@ -133,6 +133,28 @@ export async function joinPollPool(eventId: EventId): Promise<void> {
   await httpsCallable<{ eventId: string }, unknown>(functions, "joinPollPool")({ eventId });
 }
 
+/**
+ * After signing in at the venue QR. Counts the guest as a walk-in for the
+ * events on now, or returns `askRsvp: true` if they must first say whether
+ * they RSVP'd by phone. Pass `declinedRsvp` once they've said no.
+ */
+export async function venueCheckIn(
+  declinedRsvp = false
+): Promise<{ askRsvp: boolean; counted: string[] }> {
+  const { functions } = getFirebase();
+  const result = await httpsCallable<
+    { declinedRsvp: boolean },
+    { askRsvp: boolean; counted: string[] }
+  >(functions, "venueCheckIn")({ declinedRsvp });
+  return result.data;
+}
+
+/** Take this account out of every walk-in count, before switching to the guest's RSVP account. */
+export async function releaseWalkIn(): Promise<void> {
+  const { functions } = getFirebase();
+  await httpsCallable(functions, "releaseWalkIn")({});
+}
+
 /** Staff: open a poll now (or reopen a closed one), or close it. */
 export async function setPollState(pollId: string, action: "open" | "close"): Promise<void> {
   const { functions } = getFirebase();

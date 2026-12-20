@@ -98,17 +98,21 @@ function PollCard({
   uid,
   canVote,
   eventName,
+  joinHref,
 }: {
   poll: Poll;
   uid: string | null;
   canVote: boolean;
   eventName: string | null;
+  /** The venue sign-in, for a guest who still has to say whether they RSVP'd. */
+  joinHref: string;
 }) {
   const t = useTranslations("polls");
   const [myOptionId, setMyOptionId] = useState<string | null>(null);
   const [tally, setTally] = useState<PollTally | null>(null);
   const [voting, setVoting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [needsRsvpCheck, setNeedsRsvpCheck] = useState(false);
 
   useEffect(() => {
     if (!uid) return;
@@ -138,6 +142,11 @@ function PollCard({
     try {
       await castVote(poll.id, optionId);
     } catch (cause) {
+      const reason = (cause as { details?: { reason?: string } }).details?.reason;
+      if (reason === "rsvp-check") {
+        setNeedsRsvpCheck(true);
+        return;
+      }
       setError(
         cause instanceof FirebaseError && cause.message ? cause.message : t("voteFailed")
       );
@@ -173,6 +182,14 @@ function PollCard({
       </div>
 
       {error ? <p className="mt-2 font-sans text-[12px] text-coral-ink">{error}</p> : null}
+      {needsRsvpCheck ? (
+        <p className="mt-2 font-sans text-[12px] text-driftwood-soft">
+          {t("rsvpCheck")}{" "}
+          <Link href={joinHref} className="font-medium text-coral-ink underline underline-offset-4">
+            {t("rsvpCheckLink")}
+          </Link>
+        </p>
+      ) : null}
 
       {poll.status === "scheduled" ? (
         <p className="mt-2 font-sans text-[12.5px] text-driftwood-soft">
@@ -294,6 +311,7 @@ export function PollsScreen({ tier, events }: { tier: Tier; events: PollEventInf
       uid={user?.uid ?? null}
       canVote={canVote}
       eventName={poll.eventId ? (eventNames.get(poll.eventId) ?? null) : null}
+      joinHref={`/join?next=${encodeURIComponent(`/polls?tier=${tierCode(tier)}`)}`}
     />
   );
 

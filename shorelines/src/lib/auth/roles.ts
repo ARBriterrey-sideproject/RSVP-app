@@ -102,6 +102,11 @@ const CAPABILITIES = {
    * `polls/{pollId}` rule and the check in `setPollState`.
    */
   managePolls: RANK.coordinator,
+  /**
+   * When poll walk-ins count, and whether venue Google sign-ins are asked if
+   * they RSVP'd. Admin-only. Mirrors the check in `updateWeddingLive`.
+   */
+  managePollVoters: RANK.admin,
   /** Per-event shared/private toggle and browsing/deleting uploaded photos. */
   manageAlbums: RANK.admin,
 } as const;

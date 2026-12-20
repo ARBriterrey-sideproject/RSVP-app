@@ -70,7 +70,9 @@
     "opensAtStart": "Opens when {event} starts",
     "voted": "You voted for {choice}. Results show when the poll closes.",
     "signInToVote": "Sign in to vote.",
-    "upcomingSection": "Coming up"
+    "upcomingSection": "Coming up",
+    "rsvpCheck": "Before you vote, tell us whether you RSVP'd.",
+    "rsvpCheckLink": "Answer now"
   },
   "photos": {
     "title": "Photos",
@@ -379,6 +381,13 @@
     "signedInTitle": "You’re in",
     "signedInBody": "Taking you to the celebration…",
     "continue": "Continue",
+    "rsvpCheckTitle": "Did you RSVP?",
+    "rsvpCheckBody": "If you replied to the invitation with your phone number, sign in with that number so your votes are only counted once.",
+    "rsvpCheckYes": "Yes, use my RSVP number",
+    "rsvpCheckNo": "No, I didn't RSVP",
+    "rsvpCheckNumberHint": "The number you RSVP'd with. We'll text you a code.",
+    "rsvpCheckBack": "Back",
+    "switching": "Finding your RSVP…",
     "errors": {
       "generic": "Something went wrong. Please try again.",
       "badNumber": "Please enter a valid mobile number.",

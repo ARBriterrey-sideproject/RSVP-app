@@ -21,7 +21,8 @@ import {
   type PollTally,
   type VoterPool,
 } from "@/lib/firebase/polls";
-import type { EventId, WeddingConfig } from "@/content/schema";
+import type { EventId, WeddingConfig, WeddingOverlay } from "@/content/schema";
+import { updateWeddingLive } from "@/lib/firebase/liveConfig";
 import { useStaffAuth } from "./StaffAuthProvider";
 import { Field, PanelNote } from "./panelKit";
 
@@ -134,6 +135,74 @@ function SettingsFields({
         Whichever comes first closes it. &ldquo;Settled&rdquo; means the votes still to come
         can&rsquo;t change the result. It also closes once everyone has voted.
       </p>
+    </div>
+  );
+}
+
+/**
+ * One admin switch for how poll voters are counted. Each stores an "…Off"
+ * flag in config/live, so absent means on — see updateWeddingLive.
+ */
+function VoterSwitch({
+  on,
+  canEdit,
+  onTitle,
+  offTitle,
+  onBody,
+  offBody,
+  save,
+}: {
+  on: boolean;
+  canEdit: boolean;
+  onTitle: string;
+  offTitle: string;
+  onBody: string;
+  offBody: string;
+  save: (on: boolean) => Promise<unknown>;
+}) {
+  const [value, setValue] = useState(on);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function toggle() {
+    if (saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await save(!value);
+      setValue(!value);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "That didn't save.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="rounded-card bg-white p-3.5 ring-1 ring-hairline/50">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <p className="font-sans text-[13.5px] font-medium leading-snug text-driftwood">
+            {value ? onTitle : offTitle}
+          </p>
+          <p className="mt-0.5 font-sans text-[11.5px] leading-snug text-driftwood-faint">
+            {value ? onBody : offBody}
+          </p>
+        </div>
+        {canEdit ? (
+          <button
+            type="button"
+            role="switch"
+            aria-checked={value}
+            disabled={saving}
+            onClick={() => void toggle()}
+            className="shrink-0 rounded-pill px-4 py-2 font-sans text-[13px] font-medium text-driftwood-soft ring-1 ring-hairline/60 hover:text-driftwood disabled:opacity-40"
+          >
+            {saving ? "Saving…" : value ? "Turn off" : "Turn on"}
+          </button>
+        ) : null}
+      </div>
+      {error ? <p className="mt-2 font-sans text-[12px] text-coral-ink">{error}</p> : null}
     </div>
   );
 }
@@ -288,8 +357,15 @@ function PollRow({
   );
 }
 
-export function PollsPanel({ config }: { config: WeddingConfig }) {
-  const { state } = useStaffAuth();
+export function PollsPanel({
+  config,
+  overlay,
+}: {
+  config: WeddingConfig;
+  overlay: WeddingOverlay | null;
+}) {
+  const { state, allows } = useStaffAuth();
+  const canSetVoters = allows("managePollVoters");
   const [polls, setPolls] = useState<Poll[] | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -356,6 +432,30 @@ export function PollsPanel({ config }: { config: WeddingConfig }) {
       </PanelNote>
 
       {error ? <p className="mt-3 font-sans text-[13px] text-coral-ink">{error}</p> : null}
+
+      <div className="mt-4 flex flex-col gap-2">
+        <p className="font-sans text-[10px] uppercase tracking-[0.16em] text-driftwood-faint">
+          Counting walk-ins{canSetVoters ? "" : " · admin only"}
+        </p>
+        <VoterSwitch
+          on={overlay?.pollWalkInsAtJoinOff !== true}
+          canEdit={canSetVoters}
+          onTitle="Counted when they scan in"
+          offTitle="Counted when they open polls"
+          onBody="A walk-in joins the voter count as soon as they sign in at the venue QR, for the event that's on."
+          offBody="A walk-in joins the voter count only once they open the polls page."
+          save={(on) => updateWeddingLive({ pollWalkInsAtJoinOff: !on })}
+        />
+        <VoterSwitch
+          on={overlay?.venueRsvpCheckOff !== true}
+          canEdit={canSetVoters}
+          onTitle="Ask Google sign-ins if they RSVP'd"
+          offTitle="Not asking about RSVPs"
+          onBody="Someone signing in with Google at the venue is asked whether they RSVP'd by phone, and moved onto that account, so nobody is counted or votes twice."
+          offBody="Google sign-ins go straight in. A guest who RSVP'd by phone and also signs in with Google could be counted twice."
+          save={(on) => updateWeddingLive({ venueRsvpCheckOff: !on })}
+        />
+      </div>
 
       <div className="mt-4 rounded-card bg-white p-3.5 ring-1 ring-hairline/50">
         <p className="font-sans text-[10px] uppercase tracking-[0.16em] text-driftwood-faint">

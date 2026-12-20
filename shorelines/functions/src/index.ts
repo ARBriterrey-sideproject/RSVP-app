@@ -1827,7 +1827,11 @@ export const moderateChatMessage = onCall(
  * yes to the event, or those plus walk-ins: any other signed-in, non-anonymous
  * account that opens the polls page or votes. Walk-ins are counted once per
  * event in `pollPools/{eventId}` (`walkIns`, plus a `members/{uid}` doc each),
- * so the pool, and with it every percentage, grows as they turn up.
+ * so the pool, and with it every percentage, grows as they turn up. By
+ * default they're counted as soon as they sign in at the venue QR
+ * (venueCheckIn); an admin can switch that to "only once they open the polls
+ * page". A Google sign-in is first asked whether it already RSVP'd by phone,
+ * so one household isn't counted twice (needsRsvpCheck).
  */
 
 type PollStatus = "scheduled" | "open" | "closed";
@@ -1964,6 +1968,14 @@ export const castVote = onCall(
       "optionId is required"
     );
 
+    if (await needsRsvpCheck(request.auth!, await db.collection("config").doc("live").get())) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Tell us whether you RSVP'd before voting.",
+        { reason: "rsvp-check" }
+      );
+    }
+
     const pollRef = db.collection("polls").doc(pollId);
     const tallyRef = db.collection("pollTallies").doc(pollId);
     const voteRef = db.collection("pollVotes").doc(`${pollId}_${uid}`);
@@ -2048,10 +2060,28 @@ export const castVote = onCall(
 );
 
 /**
- * Count a walk-in toward an event's voter pool as soon as they open the polls
- * page, not only once they vote, so "60% have voted" means 60% of who is
- * actually there. Does nothing for a household that RSVP'd yes (already
- * counted) or an anonymous session (can't vote).
+ * Adds a non-RSVP account to one event's walk-in count, once. A household that
+ * RSVP'd yes to that event is already in the pool, so it's skipped. Returns
+ * whether the count went up.
+ */
+async function countWalkIn(uid: string, eventId: string): Promise<boolean> {
+  const poolRef = db.collection("pollPools").doc(eventId);
+  const memberRef = poolRef.collection("members").doc(uid);
+  return db.runTransaction(async (tx) => {
+    const [rsvp, member] = await Promise.all([
+      tx.get(db.collection("rsvps").doc(uid)),
+      tx.get(memberRef),
+    ]);
+    if (rsvp.get(`perEventAttendance.${eventId}`) === true) return false;
+    return addWalkInInTx(tx, poolRef, memberRef, member);
+  });
+}
+
+/**
+ * Count a walk-in toward an event's voter pool when they open the polls page.
+ * With the default settings they were usually counted already, when they
+ * signed in at the venue QR (venueCheckIn); this catches anyone who wasn't.
+ * Does nothing for an anonymous session (can't vote).
  */
 export const joinPollPool = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
@@ -2061,18 +2091,129 @@ export const joinPollPool = onCall(
     const { eventId } = (request.data ?? {}) as { eventId?: unknown };
     assert(isKnownEvent(eventId), "eventId is not a recognised event");
 
-    const poolRef = db.collection("pollPools").doc(eventId);
-    const memberRef = poolRef.collection("members").doc(uid);
-    const counted = await db.runTransaction(async (tx) => {
-      const [rsvp, member] = await Promise.all([
-        tx.get(db.collection("rsvps").doc(uid)),
-        tx.get(memberRef),
-      ]);
-      if (rsvp.get(`perEventAttendance.${eventId}`) === true) return false;
-      return addWalkInInTx(tx, poolRef, memberRef, member);
-    });
+    const counted = await countWalkIn(uid, eventId);
     if (counted) await refreshOpenPolls(eventId);
     return { counted };
+  }
+);
+
+/**
+ * Events a guest scanning the venue QR right now is there for: from two hours
+ * before an event starts until an hour after it ends, using the real,
+ * overlay-adjusted times, and leaving out hidden events.
+ */
+function eventsAtVenueNow(
+  overlaySnap: FirebaseFirestore.DocumentSnapshot,
+  nowMs: number
+): string[] {
+  const hidden = effectiveHiddenIds(overlaySnap.get("hiddenEventIds"));
+  return Object.keys(EVENT_START_TIMES).filter((eventId) => {
+    if (hidden.includes(eventId)) return false;
+    const startsAt = eventStartMs(overlaySnap, eventId);
+    const endsAt = Date.parse(
+      (overlaySnap.get(`events.${eventId}.endsAt`) as string | undefined) ??
+        EVENT_START_TIMES[eventId].endsAt
+    );
+    return nowMs >= startsAt - 2 * 60 * 60 * 1000 && nowMs <= endsAt + 60 * 60 * 1000;
+  });
+}
+
+/**
+ * A Google sign-in carries no phone number, so the server can't tell whether
+ * the person behind it already RSVP'd by phone under another account. Unless
+ * an admin switched it off (config/live.venueRsvpCheckOff), such an account
+ * is asked once, at the venue QR, and isn't counted or allowed to vote until
+ * it answers. Saying yes moves them onto their RSVP account (on the phone, in
+ * JoinScreen); saying no is recorded in `venueCheckIns/{uid}`.
+ */
+async function needsRsvpCheck(
+  auth: { uid: string; token: Record<string, unknown> & { firebase?: { sign_in_provider?: string } } },
+  overlaySnap: FirebaseFirestore.DocumentSnapshot
+): Promise<boolean> {
+  if (overlaySnap.get("venueRsvpCheckOff") === true) return false;
+  if (auth.token.firebase?.sign_in_provider !== "google.com") return false;
+  if (auth.token.phone_number) return false;
+  const checkIn = await db.collection("venueCheckIns").doc(auth.uid).get();
+  return !checkIn.exists;
+}
+
+/**
+ * The venue QR's sign-in, after the guest is in. Asks the RSVP question when
+ * needsRsvpCheck says so; otherwise counts them as a walk-in for every event
+ * on at the venue now, unless an admin set walk-ins to count only once they
+ * open the polls page (config/live.pollWalkInsAtJoinOff).
+ *
+ * `declinedRsvp: true` is the guest answering "No, I didn't RSVP".
+ */
+export const venueCheckIn = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const auth = request.auth;
+    if (!auth?.uid || isAnonymous(auth)) {
+      throw new HttpsError("unauthenticated", "Sign in first.");
+    }
+    const { declinedRsvp } = (request.data ?? {}) as { declinedRsvp?: unknown };
+    const overlaySnap = await db.collection("config").doc("live").get();
+
+    if (declinedRsvp === true) {
+      await db
+        .collection("venueCheckIns")
+        .doc(auth.uid)
+        .set({ rsvpCheck: "declined", answeredAt: FieldValue.serverTimestamp() });
+    } else if (await needsRsvpCheck(auth, overlaySnap)) {
+      return { askRsvp: true, counted: [] as string[] };
+    }
+
+    if (overlaySnap.get("pollWalkInsAtJoinOff") === true) {
+      return { askRsvp: false, counted: [] as string[] };
+    }
+    const counted: string[] = [];
+    for (const eventId of eventsAtVenueNow(overlaySnap, Date.now())) {
+      if (await countWalkIn(auth.uid, eventId)) counted.push(eventId);
+    }
+    await Promise.all(counted.map((eventId) => refreshOpenPolls(eventId)));
+    return { askRsvp: false, counted };
+  }
+);
+
+/**
+ * Takes this account back out of every walk-in count, for a guest who has
+ * just proved (by phone, in JoinScreen) that they already RSVP'd under another
+ * account and is about to switch to it. Any event where this account already
+ * voted keeps its count, so the pool never drops below the votes cast.
+ */
+export const releaseWalkIn = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const uid = request.auth?.uid;
+    if (!uid) throw new HttpsError("unauthenticated", "Sign in first.");
+
+    const votes = await db.collection("pollVotes").where("ownerUid", "==", uid).get();
+    const votedEvents = new Set<string>();
+    await Promise.all(
+      votes.docs.map(async (vote) => {
+        const poll = await db.collection("polls").doc(vote.get("pollId") as string).get();
+        const eventId = poll.get("eventId");
+        if (typeof eventId === "string") votedEvents.add(eventId);
+      })
+    );
+
+    const released: string[] = [];
+    for (const eventId of Object.keys(EVENT_START_TIMES)) {
+      if (votedEvents.has(eventId)) continue;
+      const poolRef = db.collection("pollPools").doc(eventId);
+      const memberRef = poolRef.collection("members").doc(uid);
+      const removed = await db.runTransaction(async (tx) => {
+        const member = await tx.get(memberRef);
+        if (!member.exists) return false;
+        tx.delete(memberRef);
+        tx.set(poolRef, { walkIns: FieldValue.increment(-1) }, { merge: true });
+        return true;
+      });
+      if (removed) released.push(eventId);
+    }
+    await Promise.all(released.map((eventId) => refreshOpenPolls(eventId)));
+    return { released };
   }
 );
 
@@ -2814,6 +2955,8 @@ export const updateWeddingLive = onCall(
       songQueueOffEventIds,
       hiddenEventIds,
       chatAnonymousOff,
+      pollWalkInsAtJoinOff,
+      venueRsvpCheckOff,
     } = (request.data ?? {}) as {
       events?: unknown;
       schedule?: unknown;
@@ -2822,6 +2965,8 @@ export const updateWeddingLive = onCall(
       songQueueOffEventIds?: unknown;
       hiddenEventIds?: unknown;
       chatAnonymousOff?: unknown;
+      pollWalkInsAtJoinOff?: unknown;
+      venueRsvpCheckOff?: unknown;
     };
 
     const touchesTimes = events !== undefined || schedule !== undefined;
@@ -2830,15 +2975,27 @@ export const updateWeddingLive = onCall(
     const touchesSongQueueOff = songQueueOffEventIds !== undefined;
     const touchesHidden = hiddenEventIds !== undefined;
     const touchesChatAnonymous = chatAnonymousOff !== undefined;
+    const touchesPollVoters =
+      pollWalkInsAtJoinOff !== undefined || venueRsvpCheckOff !== undefined;
     assert(
       touchesTimes ||
         touchesContacts ||
         touchesSongOverride ||
         touchesSongQueueOff ||
         touchesHidden ||
-        touchesChatAnonymous,
+        touchesChatAnonymous ||
+        touchesPollVoters,
       "Nothing to update."
     );
+
+    // managePollVoters = admin. Keep in sync with CAPABILITIES in
+    // src/lib/auth/roles.ts.
+    if (touchesPollVoters && rank < RANK.admin) {
+      throw new HttpsError(
+        "permission-denied",
+        "Only an admin can change how poll voters are counted."
+      );
+    }
 
     // editSchedule = couple. Keep in sync with CAPABILITIES in
     // src/lib/auth/roles.ts.
@@ -3035,6 +3192,22 @@ export const updateWeddingLive = onCall(
     }
 
     /*
+     * Poll voter counting (see "Live polls"). Both default on when absent:
+     *   pollWalkInsAtJoinOff — `true` counts a walk-in only once they open the
+     *     polls page, not as soon as they sign in at the venue QR.
+     *   venueRsvpCheckOff    — `true` stops asking Google sign-ins at the
+     *     venue whether they already RSVP'd by phone.
+     */
+    if (pollWalkInsAtJoinOff !== undefined) {
+      assert(typeof pollWalkInsAtJoinOff === "boolean", "pollWalkInsAtJoinOff must be true or false");
+      update.pollWalkInsAtJoinOff = pollWalkInsAtJoinOff;
+    }
+    if (venueRsvpCheckOff !== undefined) {
+      assert(typeof venueRsvpCheckOff === "boolean", "venueRsvpCheckOff must be true or false");
+      update.venueRsvpCheckOff = venueRsvpCheckOff;
+    }
+
+    /*
      * Which ceremonies guests are not shown — for an event the couple aren't
      * sure will happen. Replaced whole on every save, like the contacts, so
      * there is no merge-mask question to get wrong: `[]` un-hides everything.
@@ -3124,6 +3297,8 @@ export const getWeddingLive = onRequest(
         songQueueOffEventIds: data.songQueueOffEventIds,
         hiddenEventIds: data.hiddenEventIds,
         chatAnonymousOff: data.chatAnonymousOff,
+        pollWalkInsAtJoinOff: data.pollWalkInsAtJoinOff,
+        venueRsvpCheckOff: data.venueRsvpCheckOff,
         updatedAt: data.updatedAt,
         updatedBy: data.updatedBy,
       });

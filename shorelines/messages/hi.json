@@ -153,7 +153,9 @@
     "opensAtStart": "{event} शुरू होते ही खुलेगा",
     "voted": "आपने {choice} को वोट दिया। नतीजे पोल बंद होने पर दिखेंगे।",
     "signInToVote": "वोट देने के लिए साइन इन करें।",
-    "upcomingSection": "आगे आने वाले"
+    "upcomingSection": "आगे आने वाले",
+    "rsvpCheck": "वोट देने से पहले बताइए कि क्या आपने RSVP किया था।",
+    "rsvpCheckLink": "अभी बताएँ"
   },
   "photos": {
     "title": "फ़ोटो",
@@ -462,6 +464,13 @@
     "signedInTitle": "आप अंदर हैं",
     "signedInBody": "आपको उत्सव में ले जा रहे हैं…",
     "continue": "आगे बढ़ें",
+    "rsvpCheckTitle": "क्या आपने RSVP किया था?",
+    "rsvpCheckBody": "अगर आपने निमंत्रण का जवाब अपने फ़ोन नंबर से दिया था, तो उसी नंबर से साइन इन करें ताकि आपका वोट एक ही बार गिना जाए।",
+    "rsvpCheckYes": "हाँ, मेरा RSVP नंबर इस्तेमाल करें",
+    "rsvpCheckNo": "नहीं, मैंने RSVP नहीं किया",
+    "rsvpCheckNumberHint": "वही नंबर जिससे आपने RSVP किया था। हम आपको कोड भेजेंगे।",
+    "rsvpCheckBack": "वापस",
+    "switching": "आपका RSVP ढूँढ रहे हैं…",
     "errors": {
       "generic": "कुछ गड़बड़ हो गई। कृपया दोबारा कोशिश करें।",
       "badNumber": "कृपया सही मोबाइल नंबर दर्ज करें।",

@@ -302,6 +302,14 @@ describe("pollPools/{eventId} (v2)", () => {
   });
 });
 
+describe("venueCheckIns/{uid} (v2)", () => {
+  it("is server-only, even for the guest it's about", async () => {
+    const guestDb = testEnv.authenticatedContext("guest-1").firestore();
+    await assertFails(getDoc(doc(guestDb, "venueCheckIns", "guest-1")));
+    await assertFails(setDoc(doc(guestDb, "venueCheckIns", "guest-1"), { rsvpCheck: "declined" }));
+  });
+});
+
 describe("songRequests/{requestId} (v2)", () => {
   it("is readable by staff (coordinator included), not by a guest", async () => {
     const coordinatorDb = testEnv

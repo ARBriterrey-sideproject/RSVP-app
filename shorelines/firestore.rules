@@ -168,6 +168,11 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Which venue Google sign-ins answered "did you RSVP?". Server only.
+    match /venueCheckIns/{uid} {
+      allow read, write: if false;
+    }
+
     // Walk-in counts per event, for polls whose voter pool includes them.
     match /pollPools/{eventId}/{document=**} {
       allow read: if isStaff();

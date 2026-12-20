@@ -17,20 +17,32 @@
  * Navigation is driven by the auth listener alone, never by the sign-in call's
  * return value: the popup path, the redirect path and a guest who simply arrives
  * already signed in all converge on the same "non-anonymous user appeared" event.
+ *
+ * That event first checks the guest in for live polls (venueCheckIn), which
+ * counts them as a walk-in for the events on now. A Google sign-in may be
+ * asked first whether it already RSVP'd by phone: a household that did is
+ * moved onto its RSVP account, so it isn't counted, or able to vote, twice.
+ * Both behaviours are admin settings — see "Live polls" in functions/src/index.ts.
  */
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { FirebaseError } from "firebase/app";
-import { onAuthStateChanged, type ConfirmationResult } from "firebase/auth";
+import {
+  PhoneAuthProvider,
+  onAuthStateChanged,
+  signInWithCredential,
+  type ConfirmationResult,
+} from "firebase/auth";
 import { motion } from "motion/react";
 import { AppShell } from "@/components/layout/AppShell";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { Palm } from "@/components/motifs";
 import { Card, Eyebrow, TextField, WaveRule } from "@/components/rsvp/ui";
 import { COUPLE, type Tier } from "@/content/wedding";
-import { resetVerifier, sendOtp, toE164 } from "@/lib/firebase/auth";
+import { resetVerifier, sendLinkOtp, sendOtp, toE164 } from "@/lib/firebase/auth";
+import { releaseWalkIn, venueCheckIn } from "@/lib/firebase/polls";
 import { getFirebase } from "@/lib/firebase/client";
 import {
   completeGoogleRedirect,
@@ -43,7 +55,17 @@ import {
 // own, and a shared id would hand a second verifier a node the first owns.
 const RECAPTCHA_CONTAINER_ID = "shorelines-join-recaptcha";
 
-type Status = "checking" | "ready" | "in";
+/**
+ * "rsvpCheck": a Google guest is asked whether they RSVP'd by phone.
+ * "switching": they proved it; moving them onto their RSVP account.
+ */
+/** confirm() errors meaning "this number already has its own account". */
+const NUMBER_TAKEN = new Set([
+  "auth/credential-already-in-use",
+  "auth/account-exists-with-different-credential",
+]);
+
+type Status = "checking" | "ready" | "rsvpCheck" | "switching" | "in";
 
 export function JoinScreen({ next, tier }: { next: string; tier: Tier }) {
   const t = useTranslations("join");
@@ -60,6 +82,10 @@ export function JoinScreen({ next, tier }: { next: string; tier: Tier }) {
   const [error, setError] = useState<string | null>(null);
 
   const navigated = useRef(false);
+  // The uid already being checked in, so a re-fired listener doesn't repeat it.
+  const checkedInUid = useRef<string | null>(null);
+  // Phone entry on the RSVP question links the number instead of signing in.
+  const [linking, setLinking] = useState(false);
 
   useEffect(() => resetVerifier, []);
 
@@ -84,12 +110,13 @@ export function JoinScreen({ next, tier }: { next: string; tier: Tier }) {
       authSettled = true;
       if (user && !user.isAnonymous) {
         signedIn = true;
-        setStatus("in");
-        if (!navigated.current) {
-          navigated.current = true;
-          // Long enough to read "You're in", short enough not to feel like a wait.
-          setTimeout(() => router.replace(next), 700);
-        }
+        if (checkedInUid.current === user.uid) return;
+        checkedInUid.current = user.uid;
+        setStatus("checking");
+        venueCheckIn()
+          .then(({ askRsvp }) => (askRsvp ? setStatus("rsvpCheck") : enter()))
+          // Polls bookkeeping must never keep a guest out of the party.
+          .catch(() => enter());
         return;
       }
       settle();
@@ -109,6 +136,28 @@ export function JoinScreen({ next, tier }: { next: string; tier: Tier }) {
     // would re-collect the (already consumed) redirect result.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [next, router]);
+
+  function enter() {
+    setStatus("in");
+    if (!navigated.current) {
+      navigated.current = true;
+      // Long enough to read "You're in", short enough not to feel like a wait.
+      setTimeout(() => router.replace(next), 700);
+    }
+  }
+
+  async function declineRsvp() {
+    setError(null);
+    setBusy("phone");
+    try {
+      await venueCheckIn(true);
+      enter();
+    } catch (caught) {
+      setError(humanError(caught, t));
+    } finally {
+      setBusy(null);
+    }
+  }
 
   async function google() {
     setError(null);
@@ -135,7 +184,12 @@ export function JoinScreen({ next, tier }: { next: string; tier: Tier }) {
     setBusy("phone");
     try {
       await ensureLocalPersistence();
-      setConfirmation(await sendOtp(e164, RECAPTCHA_CONTAINER_ID));
+      const { auth } = getFirebase();
+      setConfirmation(
+        linking && auth.currentUser
+          ? await sendLinkOtp(auth.currentUser, e164, RECAPTCHA_CONTAINER_ID)
+          : await sendOtp(e164, RECAPTCHA_CONTAINER_ID)
+      );
       setCode("");
     } catch (caught) {
       setError(humanError(caught, t));
@@ -150,10 +204,43 @@ export function JoinScreen({ next, tier }: { next: string; tier: Tier }) {
     setBusy("phone");
     try {
       await confirmation.confirm(code.trim());
+      if (linking) {
+        // The number was new: no RSVP account behind it, so this Google
+        // account now carries it and counts as a walk-in like anyone else.
+        const { auth } = getFirebase();
+        await auth.currentUser?.getIdToken(true);
+        await venueCheckIn().catch(() => null);
+        enter();
+      }
     } catch (caught) {
+      if (linking && caught instanceof FirebaseError && NUMBER_TAKEN.has(caught.code)) {
+        await switchToRsvpAccount(caught);
+        return;
+      }
       setError(humanError(caught, t));
     } finally {
       setBusy(null);
+    }
+  }
+
+  /**
+   * The number belongs to the account the guest RSVP'd with. Take this Google
+   * account back out of any walk-in count, then sign in as the RSVP account;
+   * the auth listener checks that one in and lets them through.
+   */
+  async function switchToRsvpAccount(caught: FirebaseError) {
+    const credential = PhoneAuthProvider.credentialFromError(caught);
+    if (!credential) {
+      setError(t("errors.generic"));
+      return;
+    }
+    setStatus("switching");
+    try {
+      await releaseWalkIn().catch(() => {});
+      await signInWithCredential(getFirebase().auth, credential);
+    } catch (switchError) {
+      setStatus("rsvpCheck");
+      setError(humanError(switchError, t));
     }
   }
 
@@ -182,12 +269,21 @@ export function JoinScreen({ next, tier }: { next: string; tier: Tier }) {
 
           {status === "in" ? (
             <SignedIn t={t} onContinue={() => router.replace(next)} />
-          ) : status === "checking" ? (
+          ) : status === "rsvpCheck" ? (
+            <>
+              <h1 className="mt-2 font-display text-[40px] leading-none text-deeptide">
+                {t("rsvpCheckTitle")}
+              </h1>
+              <p className="mx-auto mt-3 max-w-xs font-sans text-sm leading-[1.6] text-driftwood-soft">
+                {t("rsvpCheckBody")}
+              </p>
+            </>
+          ) : status === "checking" || status === "switching" ? (
             <p
               role="status"
               className="mt-10 font-sans text-sm text-driftwood-soft"
             >
-              {t("checking")}
+              {t(status === "switching" ? "switching" : "checking")}
             </p>
           ) : (
             <>
@@ -204,8 +300,43 @@ export function JoinScreen({ next, tier }: { next: string; tier: Tier }) {
           )}
         </motion.div>
 
-        {status === "ready" && (
+        {status === "rsvpCheck" && !linking && (
+          <div className="mx-auto mt-6 flex max-w-sm flex-col gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                setLinking(true);
+                setShowPhone(true);
+              }}
+              disabled={busy !== null}
+              className="w-full rounded-pill bg-coral py-4 font-sans text-[15px] font-medium leading-none tracking-[0.03em] text-foam shadow-[0_8px_22px_rgba(226,138,118,0.38)] transition-colors hover:bg-coral-deep disabled:opacity-60"
+            >
+              {t("rsvpCheckYes")}
+            </button>
+            <button
+              type="button"
+              onClick={() => void declineRsvp()}
+              disabled={busy !== null}
+              className="w-full rounded-pill bg-card py-3.5 font-sans text-[14px] font-medium text-deeptide transition-colors hover:bg-card-hover disabled:opacity-60"
+            >
+              {t("rsvpCheckNo")}
+            </button>
+            {error && (
+              <p
+                role="alert"
+                className="rounded-card bg-coral/15 px-4 py-3 text-left font-sans text-sm text-coral-ink"
+              >
+                {error}
+              </p>
+            )}
+          </div>
+        )}
+
+        {(status === "ready" || (status === "rsvpCheck" && linking)) && (
           <div className="mx-auto mt-6 max-w-sm">
+            {!linking && (
+              <>
             <button
               type="button"
               onClick={() => void google()}
@@ -223,6 +354,9 @@ export function JoinScreen({ next, tier }: { next: string; tier: Tier }) {
               </span>
               <span className="h-px flex-1 bg-hairline/60" />
             </div>
+
+              </>
+            )}
 
             {showPhone ? (
               <div className="animate-fade-in">
@@ -253,7 +387,7 @@ export function JoinScreen({ next, tier }: { next: string; tier: Tier }) {
                         className="bg-white/70 px-3 py-2.5"
                       />
                       <p className="mt-2 font-sans text-[12.5px] leading-snug text-driftwood-soft">
-                        {t("numberHint")}
+                        {t(linking ? "rsvpCheckNumberHint" : "numberHint")}
                       </p>
                     </>
                   )}
@@ -310,9 +444,24 @@ export function JoinScreen({ next, tier }: { next: string; tier: Tier }) {
               </p>
             )}
 
-            <p className="mt-6 text-center font-sans text-[12px] leading-snug text-driftwood-faint">
-              {t("footnote")}
-            </p>
+            {linking ? (
+              <button
+                type="button"
+                onClick={() => {
+                  editNumber();
+                  setLinking(false);
+                  setShowPhone(false);
+                }}
+                disabled={busy !== null}
+                className="mx-auto mt-6 block font-sans text-xs font-medium uppercase tracking-[0.14em] text-driftwood-soft disabled:opacity-50"
+              >
+                {t("rsvpCheckBack")}
+              </button>
+            ) : (
+              <p className="mt-6 text-center font-sans text-[12px] leading-snug text-driftwood-faint">
+                {t("footnote")}
+              </p>
+            )}
           </div>
         )}
 

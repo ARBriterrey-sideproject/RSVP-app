@@ -116,7 +116,7 @@ const PANELS = [
     title: "Polls",
     description: "Ask the room something. Watch the answers come in live.",
     group: "Live & engagement",
-    render: ({ config }) => <PollsPanel config={config} />,
+    render: ({ config, overlay }) => <PollsPanel config={config} overlay={overlay} />,
   },
   {
     capability: "viewSongRequests",

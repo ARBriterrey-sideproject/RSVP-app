@@ -166,6 +166,10 @@ function decodeOverlay(raw: unknown): WeddingOverlay | null {
     hiddenEventIds: asKnownEventIds(raw.hiddenEventIds),
     chatAnonymousOff:
       typeof raw.chatAnonymousOff === "boolean" ? raw.chatAnonymousOff : undefined,
+    pollWalkInsAtJoinOff:
+      typeof raw.pollWalkInsAtJoinOff === "boolean" ? raw.pollWalkInsAtJoinOff : undefined,
+    venueRsvpCheckOff:
+      typeof raw.venueRsvpCheckOff === "boolean" ? raw.venueRsvpCheckOff : undefined,
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : undefined,
     updatedBy: typeof raw.updatedBy === "string" ? raw.updatedBy : undefined,
   };

@@ -306,6 +306,16 @@ export interface WeddingOverlay {
    * sendChatMessage; the chat screen just hides the switch.
    */
   chatAnonymousOff?: boolean;
+  /**
+   * Admin: count a poll walk-in only once they open the polls page, not as
+   * soon as they sign in at the venue QR. Absent or `false` = at the QR.
+   */
+  pollWalkInsAtJoinOff?: boolean;
+  /**
+   * Admin: stop asking Google sign-ins at the venue whether they already
+   * RSVP'd by phone. Absent or `false` = ask, so nobody is counted twice.
+   */
+  venueRsvpCheckOff?: boolean;
   /** ISO 8601. Written server-side; shown in the dashboard as "last edited". */
   updatedAt?: string;
   /** The staff uid that last wrote this. Audit only, never rendered to guests. */

@@ -46,6 +46,10 @@ export interface LiveConfigUpdate {
   hiddenEventIds?: string[];
   /** `true` stops guests posting anonymously in the group chat. Coordinator rank. */
   chatAnonymousOff?: boolean;
+  /** `true` counts poll walk-ins only once they open polls, not at the venue QR. Admin rank. */
+  pollWalkInsAtJoinOff?: boolean;
+  /** `true` stops asking venue Google sign-ins whether they RSVP'd by phone. Admin rank. */
+  venueRsvpCheckOff?: boolean;
 }
 
 /**
