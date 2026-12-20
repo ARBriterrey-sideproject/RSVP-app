@@ -174,6 +174,56 @@ test.describe("/today after the Track A cleanup", () => {
   });
 });
 
+// The song banner used to offer its form to anyone, and a guest with no
+// verified reply only learnt otherwise from the server's English refusal.
+test.describe("song requests inside the wedding window", () => {
+  const LIVE = "/today?tier=f&asOf=2026-12-29T11:00:00%2B05:30";
+  const RSVP_FIRST = "Confirm your RSVP first, then you can request a song.";
+
+  test("points to the RSVP until there is a verified reply", async ({
+    page,
+  }) => {
+    // Signed out.
+    await page.goto(LIVE);
+    await expect(page.getByText(RSVP_FIRST)).toBeVisible({ timeout: 15_000 });
+    await expect(
+      page.getByRole("button", { name: /Request a song/ })
+    ).not.toBeAttached();
+    await page.getByRole("link", { name: "Go to RSVP" }).click();
+    await expect(page).toHaveURL(/\/rsvp\?tier=f/);
+
+    // Verified, but nothing sent yet.
+    await verifyPhone(page, freshPhone());
+    await expect(page.getByRole("heading", { name: "Which days?" })).toBeVisible({
+      timeout: 15_000,
+    });
+    await page.goto(LIVE);
+    await expect(page.getByText(RSVP_FIRST)).toBeVisible({ timeout: 15_000 });
+
+    // Replied: the form is there and the server accepts the request.
+    await page.goto("/rsvp?tier=f");
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await page.getByLabel("Your full name").fill(GUEST_NAME);
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await page.getByRole("button", { name: "Send RSVP" }).click();
+    await expect(page.getByRole("heading", { name: /See you in/ })).toBeVisible({
+      timeout: 15_000,
+    });
+
+    await page.goto(LIVE);
+    await page.getByRole("button", { name: /Request a song/ }).click({
+      timeout: 15_000,
+    });
+    await expect(page.getByText(RSVP_FIRST)).not.toBeAttached();
+    await page.getByLabel("Song title").fill("Tide Song");
+    await page.getByRole("button", { name: "Send request" }).click();
+    await expect(page.getByText("Sent — thanks!")).toBeVisible({
+      timeout: 15_000,
+    });
+  });
+});
+
 test.describe("memories before the wedding", () => {
   test("the composer is reachable, not locked behind the event window", async ({
     page,

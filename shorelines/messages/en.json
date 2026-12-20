@@ -207,7 +207,9 @@
       "submit": "Send request",
       "submitting": "Sending…",
       "sendFailed": "That didn’t send. Try again.",
-      "sent": "Sent — thanks!"
+      "sent": "Sent — thanks!",
+      "rsvpFirst": "Confirm your RSVP first, then you can request a song.",
+      "rsvpCta": "Go to RSVP"
     }
   },
   "upcoming": {

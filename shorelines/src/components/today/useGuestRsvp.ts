@@ -23,10 +23,13 @@ import { useEffect, useState } from "react";
 import { onAuthStateChanged } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import { getFirebase } from "@/lib/firebase/client";
+import { isVerified } from "@/lib/firebase/guestSession";
 import { isTier, tierCode, type Tier } from "@/content/wedding";
 import { clearReplied, markReplied } from "@/lib/guest/replied";
 
 export type GuestRsvp = {
+  /** A phone-verified session (`isVerified`) — anonymous and signed-out are both false. */
+  verified: boolean;
   storedTier: Tier | null;
   guestName: string | null;
   partySize: number | null;
@@ -38,6 +41,7 @@ export type GuestRsvp = {
 };
 
 const EMPTY: GuestRsvp = {
+  verified: false,
   storedTier: null,
   guestName: null,
   partySize: null,
@@ -62,10 +66,11 @@ export function useGuestRsvp(): GuestRsvp {
         setState({ ...EMPTY, loaded: true });
         return;
       }
+      const verified = isVerified(user);
       const snap = await getDoc(doc(db, "rsvps", user.uid));
       if (!snap.exists()) {
         clearReplied();
-        setState({ ...EMPTY, loaded: true });
+        setState({ ...EMPTY, verified, loaded: true });
         return;
       }
       const stored = snap.data();
@@ -88,6 +93,7 @@ export function useGuestRsvp(): GuestRsvp {
       else clearReplied();
 
       setState({
+        verified,
         storedTier,
         guestName: firstName || null,
         partySize: Array.isArray(party) ? party.length : null,
