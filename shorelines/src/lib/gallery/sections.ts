@@ -129,3 +129,36 @@ export function groupIntoSections<
   }
   return out;
 }
+
+/**
+ * The guest gallery as one feed, not event sections: the photos placed in one
+ * of `allowedIds` (the guest's own tier's events), oldest capture first.
+ *
+ * Placement still decides *whether* a photo shows — so approval-first holds and
+ * nothing Uncategorized ever reaches a guest, and a photo from a ceremony
+ * outside their invite stays out — but no heading names an event any more.
+ * `eventId`-style placement data is untouched; only the presentation is flat.
+ */
+export function guestGalleryPhotos<
+  T extends {
+    capturedAt: Date | null;
+    uploadedAt: Date | null;
+    eventOverride?: string | null;
+  },
+>(
+  photos: readonly T[],
+  events: readonly EventWindow[],
+  allowedIds: ReadonlySet<string>
+): T[] {
+  const time = (d: Date | null) => (d ? d.getTime() : 0);
+  return photos
+    .filter((photo) => {
+      const place = placeOf(photo, events);
+      return place !== null && allowedIds.has(place);
+    })
+    .sort(
+      (a, b) =>
+        time(a.capturedAt) - time(b.capturedAt) ||
+        time(a.uploadedAt) - time(b.uploadedAt)
+    );
+}

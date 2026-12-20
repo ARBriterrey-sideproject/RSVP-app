@@ -3,6 +3,7 @@ import { captureFromExif } from "../../functions/src/galleryExif";
 import {
   eventAt,
   groupIntoSections,
+  guestGalleryPhotos,
   placeOf,
   UNCATEGORIZED,
   type EventWindow,
@@ -177,5 +178,47 @@ describe("groupIntoSections", () => {
         : e
     );
     expect(groupIntoSections([p], moved)[0].id).toBe("haldi");
+  });
+});
+
+describe("guestGalleryPhotos — one gallery, not event sections", () => {
+  const at = (iso: string | null) => (iso ? new Date(iso) : null);
+  const photo = (id: string, captured: string | null, extra: Record<string, unknown> = {}) => ({
+    id,
+    capturedAt: at(captured),
+    uploadedAt: at("2026-12-31T00:00:00+05:30"),
+    ...extra,
+  });
+  const WINDOWS = [
+    { id: "haldi", startsAt: "2026-12-29T08:00:00+05:30", endsAt: "2026-12-29T11:00:00+05:30" },
+    { id: "sangeet", startsAt: "2026-12-29T18:30:00+05:30", endsAt: "2026-12-29T23:00:00+05:30" },
+    { id: "reception", startsAt: "2026-12-30T18:30:00+05:30", endsAt: "2026-12-30T23:00:00+05:30" },
+  ];
+
+  it("returns one flat list across events, oldest capture first", () => {
+    const out = guestGalleryPhotos(
+      [
+        photo("s1", "2026-12-29T20:00:00+05:30"),
+        photo("h1", "2026-12-29T09:00:00+05:30"),
+        photo("r1", "2026-12-30T19:00:00+05:30"),
+      ],
+      WINDOWS,
+      new Set(["haldi", "sangeet", "reception"])
+    );
+    expect(out.map((p) => p.id)).toEqual(["h1", "s1", "r1"]);
+  });
+
+  it("never shows a photo it can't place, nor one outside the guest's events", () => {
+    const out = guestGalleryPhotos(
+      [
+        photo("nowhere", "2026-12-29T14:00:00+05:30"),
+        photo("notime", null),
+        photo("sangeet", "2026-12-29T20:00:00+05:30"),
+        photo("named", null, { eventOverride: "reception" }),
+      ],
+      WINDOWS,
+      new Set(["reception"])
+    );
+    expect(out.map((p) => p.id)).toEqual(["named"]);
   });
 });

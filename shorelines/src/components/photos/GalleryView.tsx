@@ -1,18 +1,17 @@
 "use client";
 
 /**
- * The guest gallery: every photo staff have approved, in event sections.
+ * The guest gallery: every photo staff have approved, as ONE wedding gallery —
+ * a single grid in capture-time order, with no event headings.
  *
- * Sections come from `groupIntoSections` — a photo sits under the event staff
+ * Placement still decides what a guest is shown (`guestGalleryPhotos`): a photo
+ * counts when it sits in one of the guest's own tier's events — the event staff
  * named when approving it, or else the one its camera-written capture time
- * falls in. A ceremony moved from the dashboard takes its photos with it.
- *
- * Only the guest's own tier's events become sections. A photo placed in an
- * event outside their invite is left out of their view rather than shown under
- * a heading naming a ceremony they weren't asked to — the same reason tier
- * codes in URLs are opaque. Uncategorized photos are never shown to guests:
- * approval requires an event, and anything that still lands nowhere (its event
- * hidden, or its time moved) stays out rather than in a catch-all.
+ * falls in. A photo placed in an event outside their invite is left out, the
+ * same reason tier codes in URLs are opaque. Uncategorized photos are never
+ * shown to guests: approval requires an event, and anything that still lands
+ * nowhere (its event hidden, or its time moved) stays out rather than in a
+ * catch-all. The event stays on the photo's data; only the page is flat.
  *
  * Favourites (docs/face-search/Gallery_Extras.md) filter the same feed, so a
  * hearted photo the couple later hide drops out of the list by itself.
@@ -21,9 +20,8 @@
 import { useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
 import type { WeddingEvent } from "@/content/schema";
-import { eventCopy } from "@/i18n/weddingCopy";
 import type { GalleryPhoto } from "@/lib/firebase/gallery";
-import { groupIntoSections } from "@/lib/gallery/sections";
+import { guestGalleryPhotos } from "@/lib/gallery/sections";
 import { Lightbox } from "./Lightbox";
 import { HeartButton, type DownloadPolicy } from "./PhotoActions";
 import type { Favourites } from "./useFavourites";
@@ -54,7 +52,6 @@ export function GalleryView({
 }) {
   const t = useTranslations("photos");
   const tExtras = useTranslations("galleryExtras");
-  const tWedding = useTranslations("wedding");
   const [chosen, setFilter] = useState<Filter>("all");
   // "Your uploads" is offered only to a guest with an approved photo in the
   // feed: an empty filter is a dead end, and it outlives the Share yours tab,
@@ -62,9 +59,9 @@ export function GalleryView({
   const showMine = uid !== null && (photos ?? []).some((p) => p.ownerUid === uid);
   const filter: Filter = chosen === "mine" && !showMine ? "all" : chosen;
   const options: Filter[] = showMine ? ["all", "mine", "favourites"] : ["all", "favourites"];
-  const [open, setOpen] = useState<{ section: string; index: number } | null>(null);
+  const [open, setOpen] = useState<number | null>(null);
 
-  const sections = useMemo(() => {
+  const feed = useMemo(() => {
     if (!photos) return [];
     const shown =
       filter === "mine"
@@ -73,15 +70,8 @@ export function GalleryView({
           ? photos.filter((p) => favourites.ids.has(p.id))
           : photos;
     const allowed = new Set<string>(events.map((e) => e.id));
-    return groupIntoSections(shown, allEvents).filter((s) => allowed.has(s.id));
+    return guestGalleryPhotos(shown, allEvents, allowed);
   }, [photos, filter, uid, favourites.ids, events, allEvents]);
-
-  const eventById = useMemo(
-    () => new Map<string, WeddingEvent>(allEvents.map((event) => [event.id, event])),
-    [allEvents]
-  );
-
-  const openSection = open ? sections.find((s) => s.id === open.section) : undefined;
 
   return (
     <div>
@@ -136,7 +126,7 @@ export function GalleryView({
         <p className="pt-8 text-center font-sans text-sm text-driftwood-faint">
           {t("gallery.loading")}
         </p>
-      ) : sections.length === 0 ? (
+      ) : feed.length === 0 ? (
         <p className="pt-8 text-center font-sans text-sm text-driftwood-faint">
           {filter === "mine"
             ? t("gallery.emptyMine")
@@ -145,56 +135,46 @@ export function GalleryView({
               : t("gallery.empty")}
         </p>
       ) : (
-        sections.map((section) => {
-          const event = eventById.get(section.id);
-          if (!event) return null;
-          const title = eventCopy(tWedding, event).name;
-          return (
-            <section key={section.id} className="mt-7">
-              <h2 className="flex items-baseline justify-between font-serif text-xl text-deeptide">
-                <span>{title}</span>
-                <span className="font-sans text-[12px] text-driftwood-faint">
-                  {t("gallery.count", { count: section.photos.length })}
-                </span>
-              </h2>
-              <ul className="mt-3 grid grid-cols-3 gap-1.5">
-                {section.photos.map((photo, index) => (
-                  <li key={photo.id} className="relative aspect-square overflow-hidden rounded-[6px] bg-shell">
-                    <button
-                      type="button"
-                      onClick={() => setOpen({ section: section.id, index })}
-                      className="block h-full w-full"
-                    >
-                      {photo.thumbUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element -- token URLs from Storage
-                        <img
-                          src={photo.thumbUrl}
-                          alt=""
-                          loading="lazy"
-                          decoding="async"
-                          className="h-full w-full object-cover"
-                        />
-                      ) : null}
-                    </button>
-                    <HeartButton
-                      tone="tile"
-                      on={favourites.isFavourite(photo.id)}
-                      onToggle={() => favourites.toggle(photo.id)}
-                      className="absolute right-1 bottom-1 h-7 w-7"
+        <section data-testid="guest-gallery" className="mt-7">
+          <p className="text-right font-sans text-[12px] text-driftwood-faint">
+            {t("gallery.count", { count: feed.length })}
+          </p>
+          <ul className="mt-3 grid grid-cols-3 gap-1.5">
+            {feed.map((photo, index) => (
+              <li key={photo.id} className="relative aspect-square overflow-hidden rounded-[6px] bg-shell">
+                <button
+                  type="button"
+                  onClick={() => setOpen(index)}
+                  className="block h-full w-full"
+                >
+                  {photo.thumbUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element -- token URLs from Storage
+                    <img
+                      src={photo.thumbUrl}
+                      alt=""
+                      loading="lazy"
+                      decoding="async"
+                      className="h-full w-full object-cover"
                     />
-                  </li>
-                ))}
-              </ul>
-            </section>
-          );
-        })
+                  ) : null}
+                </button>
+                <HeartButton
+                  tone="tile"
+                  on={favourites.isFavourite(photo.id)}
+                  onToggle={() => favourites.toggle(photo.id)}
+                  className="absolute right-1 bottom-1 h-7 w-7"
+                />
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
-      {open && openSection ? (
+      {open !== null && feed.length > 0 ? (
         <Lightbox
-          photos={openSection.photos}
-          index={Math.min(open.index, openSection.photos.length - 1)}
-          onIndex={(index) => setOpen({ section: open.section, index })}
+          photos={feed}
+          index={Math.min(open, feed.length - 1)}
+          onIndex={(index) => setOpen(index)}
           onClose={() => setOpen(null)}
           favourites={favourites}
           downloads={downloads}
