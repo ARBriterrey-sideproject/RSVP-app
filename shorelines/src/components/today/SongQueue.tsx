@@ -24,6 +24,7 @@
  * `setSongVote` / `submitSongRequest` callables — nothing here is the guard.
  */
 
+import { CARD_SHADOW } from "@/components/levels";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { onAuthStateChanged } from "firebase/auth";
@@ -155,7 +156,7 @@ export function SongQueue({
   const reduceMotion = useReducedMotion();
 
   return (
-    <div className="rounded-card border border-driftwood/[0.08] bg-foam px-5 py-4.5">
+    <div className={`rounded-card bg-card ${CARD_SHADOW} px-5 py-4.5`}>
       <button
         type="button"
         aria-expanded={open}
@@ -329,7 +330,7 @@ export function NowPlaying({ event, t }: { event: WeddingEvent; t: Lookup }) {
   if (startedAt !== undefined && now - startedAt > NOW_PLAYING_STALE_MS) return null;
   return (
     <div
-      className="flex items-center gap-3 rounded-card border border-driftwood/[0.08] bg-foam px-5 py-3.5"
+      className={`flex items-center gap-3 rounded-card bg-card ${CARD_SHADOW} px-5 py-3.5`}
       aria-live="polite"
     >
       <Music2 aria-hidden className="size-4.5 flex-none text-coral-ink" />

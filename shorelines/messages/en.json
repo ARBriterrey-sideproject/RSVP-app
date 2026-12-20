@@ -360,6 +360,10 @@
     "actions": {
       "polls": "Polls",
       "songRequests": "Song requests"
+    },
+    "sections": {
+      "conditions": "Weather & dress",
+      "joinIn": "Join in"
     }
   },
   "upcoming": {

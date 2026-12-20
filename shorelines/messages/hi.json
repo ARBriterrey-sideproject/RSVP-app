@@ -474,6 +474,10 @@
     "actions": {
       "polls": "पोल",
       "songRequests": "गाने का अनुरोध"
+    },
+    "sections": {
+      "conditions": "मौसम और पहनावा",
+      "joinIn": "शामिल हों"
     }
   },
   "upcoming": {

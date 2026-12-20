@@ -474,6 +474,10 @@
     "actions": {
       "polls": "ಪೋಲ್‌ಗಳು",
       "songRequests": "ಹಾಡಿನ ವಿನಂತಿಗಳು"
+    },
+    "sections": {
+      "conditions": "ಹವಾಮಾನ ಮತ್ತು ಉಡುಗೆ",
+      "joinIn": "ಭಾಗವಹಿಸಿ"
     }
   },
   "upcoming": {

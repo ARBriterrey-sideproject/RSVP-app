@@ -33,6 +33,14 @@ import {
 } from "@/lib/firebase/polls";
 import { NowPlaying, SongQueue } from "@/components/today/SongQueue";
 import {
+  Card,
+  GROUP_GAP,
+  HeroCard,
+  PlainList,
+  SectionHeading,
+  WITHIN_GAP,
+} from "@/components/levels";
+import {
   forecastable,
   readWeather,
   weatherPoint,
@@ -136,7 +144,7 @@ function LaterRow({
   const dotClass = isMeal ? "bg-hairline" : ACCENT_FILL[entry.event.accent];
 
   return (
-    <div className="flex items-center gap-3 border-b border-driftwood/[0.07] py-3 last:border-b-0">
+    <div className="flex items-center gap-3 py-3">
       <div className="w-[46px] flex-none font-sans text-[13px] text-driftwood">
         {timeParts(entry.at, locale, timeZone).main}
       </div>
@@ -190,8 +198,8 @@ const SONG_REQUEST_CUTOFF_MS = 30 * 60 * 1000;
  */
 function SongRequestRsvpPrompt({ tier, t }: { tier: Tier; t: Lookup }) {
   return (
-    <div className="rounded-card border border-driftwood/[0.08] bg-foam px-5 py-4.5">
-      <p className="font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-faint">
+    <Card className="px-5 py-4.5">
+      <p className="font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-soft">
         {t("songRequests.title")}
       </p>
       <p className="mt-1.5 font-sans text-[13px] leading-[1.5] text-driftwood-soft">
@@ -203,11 +211,38 @@ function SongRequestRsvpPrompt({ tier, t }: { tier: Tier; t: Lookup }) {
       >
         {t("songRequests.rsvpCta")}
       </Link>
-    </div>
+    </Card>
   );
 }
 
 const SONG_SECTION_ID = "song-requests";
+
+/** A level-3 link: a row in a plain list, no box. */
+function PlainLinkRow({
+  href,
+  title,
+  body,
+  cta,
+}: {
+  href: string;
+  title: string;
+  body: string;
+  cta: string;
+}) {
+  return (
+    <Link href={href} className="flex items-center justify-between gap-3 py-3.5">
+      <div className="min-w-0">
+        <p className="font-sans text-[14px] leading-[1.3] text-driftwood">{title}</p>
+        <p className="mt-0.5 font-sans text-[12.5px] leading-[1.5] text-driftwood-soft">
+          {body}
+        </p>
+      </div>
+      <span className="flex-none font-sans text-[11.5px] font-medium text-coral-ink">
+        {cta}
+      </span>
+    </Link>
+  );
+}
 
 export function TodayScreen({
   tier,
@@ -554,38 +589,35 @@ export function TodayScreen({
 
         {nextEvent && (
           <section className="px-6 pt-4.5">
-            <div className="relative overflow-hidden rounded-card bg-[linear-gradient(150deg,var(--color-sunbleach)_0%,var(--color-card)_70%)] px-5 py-5">
-              <div className="absolute -right-6 -top-6 size-28 rounded-full bg-coral/[0.18]" />
-              <div className="relative flex items-start justify-between gap-3">
-                <div>
-                  <p className="font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-coral-ink">
-                    {t("upNext")}
-                  </p>
-                  <p className="mt-2 font-display text-[32px] leading-none text-driftwood">
-                    {eventCopy(tWedding, nextEvent).name}
-                  </p>
-                  <p className="mt-1.5 font-sans text-[13px] text-driftwood-soft">
-                    {timeParts(nextEvent.startsAt, locale, timeZone).main}{" "}
+            <HeroCard>
+              <p className="font-sans text-[10px] font-semibold uppercase tracking-[0.28em] text-foam/85">
+                {t("upNext")}
+              </p>
+              <p className="mt-2 font-display text-[32px] leading-[1.05] text-foam">
+                {eventCopy(tWedding, nextEvent).name}
+              </p>
+              <div className="mt-3 flex flex-wrap items-end justify-between gap-x-4 gap-y-1">
+                <p className="flex items-baseline gap-1.5" data-testid="up-next-time">
+                  <span className="font-serif text-[46px] font-medium leading-none text-foam">
+                    {timeParts(nextEvent.startsAt, locale, timeZone).main}
+                  </span>
+                  <span className="font-sans text-[13px] font-medium uppercase tracking-[0.08em] text-foam/90">
                     {timeParts(nextEvent.startsAt, locale, timeZone).meridiem}
-                    {" · "}
-                    {eventCopy(tWedding, nextEvent).venueShort}
-                  </p>
-                </div>
-                <div className="flex-none text-right">
-                  <p className="font-serif text-[30px] leading-none text-deeptide">
-                    {countdown}
-                  </p>
-                  <p className="mt-1.5 font-sans text-[10px] uppercase tracking-[0.16em] text-driftwood-faint">
-                    {t("fromNow")}
-                  </p>
-                </div>
+                  </span>
+                </p>
+                <p className="pb-1 font-sans text-[12.5px] text-foam/90">
+                  {countdown} {t("fromNow")}
+                </p>
               </div>
+              <p className="mt-1.5 font-sans text-[13px] text-foam/90">
+                {eventCopy(tWedding, nextEvent).venueShort}
+              </p>
               {showPollsAction || showSongAction ? (
-                <div className="relative mt-3.5 flex gap-2">
+                <div className="mt-4 flex gap-2">
                   {showPollsAction ? (
                     <Link
                       href={`/polls?tier=${tierCode(effectiveTier)}`}
-                      className="flex-1 rounded-pill bg-deeptide px-3 py-3 text-center font-sans text-[12.5px] font-medium text-foam"
+                      className="flex-1 rounded-pill bg-foam px-3 py-3 text-center font-sans text-[12.5px] font-medium text-deeptide"
                     >
                       {t("actions.polls")}
                     </Link>
@@ -595,124 +627,115 @@ export function TodayScreen({
                       type="button"
                       onClick={openSongRequests}
                       aria-controls={SONG_SECTION_ID}
-                      className="flex-1 rounded-pill border border-deeptide/40 px-3 py-2.5 text-center font-sans text-[12.5px] font-medium text-deeptide"
+                      className="flex-1 rounded-pill border border-foam/60 px-3 py-2.5 text-center font-sans text-[12.5px] font-medium text-foam"
                     >
                       {t("actions.songRequests")}
                     </button>
                   ) : null}
                 </div>
               ) : null}
-            </div>
+            </HeroCard>
           </section>
         )}
 
-        {weather && (
-          <section className="px-6 pt-3.5">
-            <div className="flex items-center gap-4 rounded-card bg-card px-5 py-4.5">
-              <div className="flex-none text-center">
-                <p className="font-serif text-[34px] leading-none text-driftwood">
-                  {weather.tempC}°
-                </p>
-                <p className="mt-1.5 font-sans text-[10px] uppercase tracking-[0.14em] text-driftwood-faint">
-                  {t(`weather.condition.${weather.condition}`)}
-                </p>
-                {weather.forecast ? (
-                  <p className="mt-1 font-sans text-[10px] text-driftwood-faint">
-                    {t("weather.forecastHigh")}
-                  </p>
-                ) : null}
-              </div>
-              <div className="h-13 w-px flex-none bg-driftwood/10" />
-              <div className="flex flex-1 flex-col gap-1.5 font-sans text-[12.5px] text-driftwood-soft">
-                <div className="flex justify-between">
-                  <span>{t("weather.feelsLike")}</span>
-                  <span className="text-driftwood">{weather.apparentC}°</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>{t("weather.sunset")}</span>
-                  <span className="text-driftwood">{weather.sunsetLabel}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span>{t("weather.seaBreeze")}</span>
-                  <span className="text-driftwood">
-                    {weather.windKmh} km/h {weather.windCompass}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </section>
-        )}
-
-        {dressCodes.length > 0 && (
-          <section className="px-6 pt-3.5">
-            <div className="rounded-card border border-driftwood/[0.08] bg-foam px-5 py-4.5">
-              <div className="flex items-baseline justify-between">
-                <p className="font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-faint">
-                  {t("dressCode.title")}
-                </p>
-                <Link
-                  href={`/schedule?tier=${tierCode(effectiveTier)}`}
-                  className="font-sans text-[11.5px] text-coral-ink"
-                >
-                  {t("dressCode.fullGuide")}
-                </Link>
-              </div>
-              <ul className="mt-3 flex flex-col gap-3.5">
-                {dressCodes.map((d) => (
-                  <li key={d.id}>
-                    {dressCodes.length > 1 && (
-                      <p className="mb-1.5 font-display text-[20px] leading-none text-driftwood">
-                        {d.name}
+        {weather || dressCodes.length > 0 ? (
+          <section className={`px-6 ${GROUP_GAP}`}>
+            <SectionHeading>{t("sections.conditions")}</SectionHeading>
+            <div className={`flex flex-col ${WITHIN_GAP}`}>
+              {weather && (
+                <Card className="flex items-center gap-4 px-5 py-4.5">
+                  <div className="flex-none text-center">
+                    <p className="font-serif text-[34px] leading-none text-driftwood">
+                      {weather.tempC}°
+                    </p>
+                    <p className="mt-1.5 font-sans text-[10px] uppercase tracking-[0.14em] text-driftwood-soft">
+                      {t(`weather.condition.${weather.condition}`)}
+                    </p>
+                    {weather.forecast ? (
+                      <p className="mt-1 font-sans text-[10px] text-driftwood-soft">
+                        {t("weather.forecastHigh")}
                       </p>
-                    )}
-                    <DressColours
-                      defaultOpen
-                      palette={d.palette}
-                      accent={d.accent}
-                      dressCode={d.label}
-                      colourLabel={(name) => colourName(tWedding, name)}
-                      seeLabel={tLanding("seeColours")}
-                      hideLabel={tLanding("hideColours")}
-                    />
-                  </li>
-                ))}
-              </ul>
-              <p className="mt-3 font-sans text-[12px] leading-[1.6] text-driftwood-soft">
-                {t("dressCode.footnote")}
-              </p>
+                    ) : null}
+                  </div>
+                  <div className="h-13 w-px flex-none bg-driftwood/10" />
+                  <div className="flex min-w-0 flex-1 flex-col gap-1.5 font-sans text-[12.5px] text-driftwood-soft">
+                    <div className="flex justify-between gap-2">
+                      <span>{t("weather.feelsLike")}</span>
+                      <span className="text-driftwood">{weather.apparentC}°</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span>{t("weather.sunset")}</span>
+                      <span className="text-driftwood">{weather.sunsetLabel}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span>{t("weather.seaBreeze")}</span>
+                      <span className="whitespace-nowrap text-driftwood">
+                        {weather.windKmh} km/h {weather.windCompass}
+                      </span>
+                    </div>
+                  </div>
+                </Card>
+              )}
+
+              {dressCodes.length > 0 && (
+                <Card
+                  accent={dressCodes.length === 1 ? dressCodes[0].accent : undefined}
+                  className="px-5 py-4.5"
+                >
+                  <div className="flex items-baseline justify-between gap-3">
+                    <p className="font-sans text-[10px] font-semibold uppercase tracking-[0.24em] text-driftwood-soft">
+                      {t("dressCode.title")}
+                    </p>
+                    <Link
+                      href={`/schedule?tier=${tierCode(effectiveTier)}`}
+                      className="flex-none font-sans text-[11.5px] text-coral-ink"
+                    >
+                      {t("dressCode.fullGuide")}
+                    </Link>
+                  </div>
+                  <ul className="mt-3 flex flex-col gap-3.5">
+                    {dressCodes.map((d) => (
+                      <li
+                        key={d.id}
+                        className={dressCodes.length > 1 ? "relative pl-3.5" : undefined}
+                      >
+                        {dressCodes.length > 1 && (
+                          <>
+                            {/* One strip per ceremony when a day has several. */}
+                            <span
+                              aria-hidden
+                              className={`absolute inset-y-0.5 left-0 w-[3px] rounded-full ${ACCENT_FILL[d.accent]}`}
+                            />
+                            <p className="mb-1.5 font-display text-[20px] leading-none text-driftwood">
+                              {d.name}
+                            </p>
+                          </>
+                        )}
+                        <DressColours
+                          defaultOpen
+                          palette={d.palette}
+                          accent={d.accent}
+                          dressCode={d.label}
+                          colourLabel={(name) => colourName(tWedding, name)}
+                          seeLabel={tLanding("seeColours")}
+                          hideLabel={tLanding("hideColours")}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-3 font-sans text-[12px] leading-[1.6] text-driftwood-soft">
+                    {t("dressCode.footnote")}
+                  </p>
+                </Card>
+              )}
             </div>
           </section>
-        )}
-
-        {currentEvent?.id === "sangeet" && !songQueueOffEventIds.includes(currentEvent.id) && (
-          <section className="px-6 pt-3.5">
-            <NowPlaying event={currentEvent} t={t} />
-          </section>
-        )}
-
-        {songEvent && songRequestsOpen && (
-          <section id={SONG_SECTION_ID} className="scroll-mt-4 px-6 pt-3.5">
-            {verified && perEventAttendance ? (
-              <SongQueue
-                key={songOpenRequest}
-                defaultOpen={songOpenRequest > 0}
-                event={songEvent}
-                eventLabel={eventCopy(tWedding, songEvent).name}
-                overrideActive={songRequestsOverrideActive}
-                t={t}
-              />
-            ) : (
-              <SongRequestRsvpPrompt tier={effectiveTier} t={t} />
-            )}
-          </section>
-        )}
+        ) : null}
 
         {laterEntries.length > 0 && (
-          <section className="px-6 pt-5.5">
-            <p className="mb-2.5 font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-faint">
-              {t("laterToday")}
-            </p>
-            <div className="flex flex-col">
+          <section className={`px-6 ${GROUP_GAP}`}>
+            <SectionHeading>{t("laterToday")}</SectionHeading>
+            <PlainList>
               {laterEntries.map((entry) => (
                 <LaterRow
                   key={entry.kind === "meal" ? `meal-${entry.item.id}` : `event-${entry.event.id}`}
@@ -722,69 +745,73 @@ export function TodayScreen({
                   timeZone={timeZone}
                 />
               ))}
+            </PlainList>
+          </section>
+        )}
+
+        <section className={`px-6 ${GROUP_GAP}`}>
+          <SectionHeading>{t("sections.joinIn")}</SectionHeading>
+          {(currentEvent?.id === "sangeet" && !songQueueOffEventIds.includes(currentEvent.id)) ||
+          (songEvent && songRequestsOpen) ? (
+            <div className={`mb-4 flex flex-col ${WITHIN_GAP}`}>
+              {currentEvent?.id === "sangeet" && !songQueueOffEventIds.includes(currentEvent.id) && (
+                <NowPlaying event={currentEvent} t={t} />
+              )}
+              {songEvent && songRequestsOpen && (
+                <div id={SONG_SECTION_ID} className="scroll-mt-4">
+                  {verified && perEventAttendance ? (
+                    <SongQueue
+                      key={songOpenRequest}
+                      defaultOpen={songOpenRequest > 0}
+                      event={songEvent}
+                      eventLabel={eventCopy(tWedding, songEvent).name}
+                      overrideActive={songRequestsOverrideActive}
+                      t={t}
+                    />
+                  ) : (
+                    <SongRequestRsvpPrompt tier={effectiveTier} t={t} />
+                  )}
+                </div>
+              )}
             </div>
-          </section>
-        )}
+          ) : null}
 
-        {!remote && shownPolls.length > 0 && (
-          <section className="px-6 pt-5.5">
-            <Link
-              href={`/polls?tier=${tierCode(effectiveTier)}`}
-              className="block rounded-card border border-driftwood/[0.08] bg-foam px-5 py-4.5"
-            >
-              <p className="font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-faint">
-                {t("polls.title")}
-              </p>
-              <div className="mt-2.5 flex flex-col gap-3">
-                {shownPolls.slice(0, 2).map((poll) => (
-                  <PollMiniRow key={poll.id} poll={poll} />
-                ))}
-              </div>
-              <p className="mt-3 font-sans text-[11.5px] font-medium text-coral-ink">
-                {t("polls.cta")}
-              </p>
-            </Link>
-          </section>
-        )}
-
-        {hasStream && (
-          <section className="px-6 pt-5.5">
-            <Link
-              href={`/live?tier=${tierCode(effectiveTier)}`}
-              className="flex items-center justify-between gap-3 rounded-card border border-driftwood/[0.08] bg-foam px-5 py-4.5"
-            >
-              <div>
-                <p className="font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-faint">
-                  {tLive("card.title")}
+          <PlainList>
+            {!remote && shownPolls.length > 0 && (
+              <Link
+                href={`/polls?tier=${tierCode(effectiveTier)}`}
+                className="block py-3.5"
+              >
+                <p className="flex items-baseline justify-between gap-3 font-sans text-[14px] text-driftwood">
+                  <span>{t("polls.title")}</span>
+                  <span className="flex-none text-[11.5px] font-medium text-coral-ink">
+                    {t("polls.cta")}
+                  </span>
                 </p>
-                <p className="mt-1.5 font-sans text-[13px] leading-[1.5] text-driftwood-soft">
-                  {tLive("card.body")}
-                </p>
-              </div>
-              <span className="flex-none font-sans text-[11.5px] font-medium text-coral-ink">
-                {tLive("card.cta")}
-              </span>
-            </Link>
-          </section>
-        )}
+                <div className="mt-2.5 flex flex-col gap-3">
+                  {shownPolls.slice(0, 2).map((poll) => (
+                    <PollMiniRow key={poll.id} poll={poll} />
+                  ))}
+                </div>
+              </Link>
+            )}
 
-        <section className="px-6 pt-5.5">
-          <Link
-            href={`/memories?tier=${tierCode(effectiveTier)}`}
-            className="flex items-center justify-between gap-3 rounded-card border border-driftwood/[0.08] bg-foam px-5 py-4.5"
-          >
-            <div>
-              <p className="font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-faint">
-                {t("memories.title")}
-              </p>
-              <p className="mt-1.5 font-sans text-[13px] leading-[1.5] text-driftwood-soft">
-                {t("memories.body")}
-              </p>
-            </div>
-            <span className="flex-none font-sans text-[11.5px] font-medium text-coral-ink">
-              {t("memories.cta")}
-            </span>
-          </Link>
+            {hasStream && (
+              <PlainLinkRow
+                href={`/live?tier=${tierCode(effectiveTier)}`}
+                title={tLive("card.title")}
+                body={tLive("card.body")}
+                cta={tLive("card.cta")}
+              />
+            )}
+
+            <PlainLinkRow
+              href={`/memories?tier=${tierCode(effectiveTier)}`}
+              title={t("memories.title")}
+              body={t("memories.body")}
+              cta={t("memories.cta")}
+            />
+          </PlainList>
         </section>
 
         <div className="flex flex-col items-center gap-2 px-6 pb-6 pt-7 text-center">

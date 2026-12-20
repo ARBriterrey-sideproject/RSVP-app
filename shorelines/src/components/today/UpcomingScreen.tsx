@@ -35,6 +35,7 @@ import {
 import { eventCopy, override } from "@/i18n/weddingCopy";
 import { BOTTOM_TAB_BAR_HEIGHT } from "@/components/nav/BottomTabBar";
 import { GuestSignOut } from "@/components/auth/GuestSignOut";
+import { Card, GROUP_GAP, PlainList, SectionHeading } from "@/components/levels";
 import { AppShell } from "@/components/layout/AppShell";
 import { LocationCard } from "@/components/invite/LocationCard";
 import { MorphSurface } from "@/components/ui/morph-surface";
@@ -171,12 +172,10 @@ export function UpcomingScreen({
         {/* Your reply. Held back until the lookup settles rather than flashing
             "you haven't replied" at a guest who has. */}
         {loaded && (
-          <section className="px-6 pt-4.5">
-            <div className="rounded-card border border-driftwood/[0.08] bg-foam px-5 py-4.5">
-              <p className="font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-faint">
-                {t("reply.title")}
-              </p>
-              <p className="mt-2 font-sans text-[13px] leading-[1.55] text-driftwood-soft">
+          <section className={`px-6 ${GROUP_GAP}`}>
+            <SectionHeading>{t("reply.title")}</SectionHeading>
+            <Card className="px-5 py-4.5">
+              <p className="font-sans text-[13px] leading-[1.55] text-driftwood-soft">
                 {hasReplied
                   ? t("reply.done", {
                       party: partySize ?? 1,
@@ -195,7 +194,7 @@ export function UpcomingScreen({
               >
                 {hasReplied ? t("reply.changeCta") : t("reply.cta")}
               </Link>
-            </div>
+            </Card>
           </section>
         )}
 
@@ -204,10 +203,8 @@ export function UpcomingScreen({
             name line is a heading, and the full postal address is what the
             map link is for. */}
         {firstEvent && (
-          <section className="px-6 pt-5.5">
-            <p className="mb-2.5 font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-faint">
-              {t("gettingThere.title")}
-            </p>
+          <section className={`px-6 ${GROUP_GAP}`}>
+            <SectionHeading>{t("gettingThere.title")}</SectionHeading>
             <LocationCard
               href={mapsUrl(firstEvent)}
               name={eventCopy(tWedding, firstEvent).venueShort}
@@ -218,23 +215,25 @@ export function UpcomingScreen({
         )}
 
         {hasStream && (
-          <section className="px-6 pt-5.5">
-            <Link
-              href={`/live?tier=${tierCode(effectiveTier)}`}
-              className="flex items-center justify-between gap-3 rounded-card border border-driftwood/[0.08] bg-foam px-5 py-4.5"
-            >
-              <div>
-                <p className="font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-faint">
-                  {tLive("card.title")}
-                </p>
-                <p className="mt-1.5 font-sans text-[13px] leading-[1.5] text-driftwood-soft">
-                  {tLive("card.body")}
-                </p>
-              </div>
-              <span className="flex-none font-sans text-[11.5px] font-medium text-coral-ink">
-                {tLive("card.cta")}
-              </span>
-            </Link>
+          <section className={`px-6 ${GROUP_GAP}`}>
+            <PlainList className="border-y border-hairline/60">
+              <Link
+                href={`/live?tier=${tierCode(effectiveTier)}`}
+                className="flex items-center justify-between gap-3 py-3.5"
+              >
+                <div className="min-w-0">
+                  <p className="font-sans text-[14px] leading-[1.3] text-driftwood">
+                    {tLive("card.title")}
+                  </p>
+                  <p className="mt-0.5 font-sans text-[12.5px] leading-[1.5] text-driftwood-soft">
+                    {tLive("card.body")}
+                  </p>
+                </div>
+                <span className="flex-none font-sans text-[11.5px] font-medium text-coral-ink">
+                  {tLive("card.cta")}
+                </span>
+              </Link>
+            </PlainList>
           </section>
         )}
 

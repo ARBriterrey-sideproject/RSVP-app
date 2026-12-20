@@ -474,6 +474,10 @@
     "actions": {
       "polls": "ପୋଲ୍",
       "songRequests": "ଗୀତ ଅନୁରୋଧ"
+    },
+    "sections": {
+      "conditions": "ପାଣିପାଗ ଓ ପୋଷାକ",
+      "joinIn": "ଯୋଗ ଦିଅନ୍ତୁ"
     }
   },
   "upcoming": {

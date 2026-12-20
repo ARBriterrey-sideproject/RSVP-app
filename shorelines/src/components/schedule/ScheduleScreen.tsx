@@ -20,7 +20,6 @@ import { onAuthStateChanged } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import { getFirebase } from "@/lib/firebase/client";
 import {
-  ACCENT_FILL,
   dayKey,
   eventsForTier,
   isTier,
@@ -45,6 +44,13 @@ import { EventInfoSheet } from "@/components/event/EventInfoSheet";
 import { BOTTOM_TAB_BAR_HEIGHT } from "@/components/nav/BottomTabBar";
 import { AppShell } from "@/components/layout/AppShell";
 import { SingleWave } from "@/components/motifs";
+import {
+  Card,
+  GROUP_GAP,
+  PlainList,
+  SectionHeading,
+  WITHIN_GAP,
+} from "@/components/levels";
 
 function timeParts(iso: string, locale: string, timeZone: string) {
   const parts = new Intl.DateTimeFormat(locale, {
@@ -77,23 +83,6 @@ function TimeCol({ at, locale, timeZone }: { at: string; locale: string; timeZon
   );
 }
 
-function ConnectorCol({ tone }: { tone: "minor" | "event" | "wedding" }) {
-  const dot =
-    tone === "wedding"
-      ? "size-[11px] bg-deeptide shadow-[0_0_0_5px_rgba(31,111,115,0.18)]"
-      : tone === "event"
-        ? "size-[9px] bg-deeptide"
-        : "size-[6px] bg-hairline";
-  return (
-    <div className="relative w-[18px] flex-none self-stretch">
-      <span className="absolute left-1/2 top-0 bottom-0 w-px -translate-x-1/2 bg-hairline" />
-      <span
-        className={`absolute left-1/2 top-2 -translate-x-1/2 rounded-full ${dot}`}
-      />
-    </div>
-  );
-}
-
 function EventCard({
   event,
   t,
@@ -114,10 +103,7 @@ function EventCard({
     : null;
 
   return (
-    <div className="relative overflow-hidden rounded-card bg-card px-4 py-4">
-      <div
-        className={`absolute -right-4 -top-4 size-20 rounded-full opacity-[0.12] ${ACCENT_FILL[event.accent]}`}
-      />
+    <Card accent={event.accent} data-testid="schedule-event">
       <p className="relative font-display text-[27px] leading-none text-driftwood">
         {copy.name}
       </p>
@@ -143,7 +129,7 @@ function EventCard({
       <div className="relative">
         <EventInfoSheet event={event} label={infoLabel} />
       </div>
-    </div>
+    </Card>
   );
 }
 
@@ -168,27 +154,29 @@ function WeddingCard({
     ? timeParts(event.highlight.at, locale, timeZone)
     : null;
 
+  /*
+   * A card like the others (the hero level is "Up next" alone); the wedding
+   * keeps its "main event" eyebrow and a larger name instead of a teal fill.
+   */
   return (
-    <div className="relative overflow-hidden rounded-card bg-[linear-gradient(160deg,var(--color-deeptide)_0%,var(--color-shallows-bright)_60%,var(--color-warmgold)_100%)] px-5 py-6 text-foam">
-      <div className="animate-tide pointer-events-none absolute inset-0 bg-[radial-gradient(55%_60%_at_30%_30%,rgba(255,255,255,0.35),transparent_70%)]" />
-      <p className="relative font-sans text-[10.5px] font-semibold uppercase tracking-[0.32em] text-foam/80">
+    <Card accent={event.accent} className="py-5" data-testid="schedule-event">
+      <p className="relative font-sans text-[10.5px] font-semibold uppercase tracking-[0.28em] text-coral-ink">
         {mainEventLabel}
       </p>
-      <p className="relative mt-2 font-display text-[38px] leading-none">
+      <p className="relative mt-2 font-display text-[34px] leading-none text-driftwood">
         {copy.name}
       </p>
-      <p className="relative mt-2 font-sans text-[13px] text-foam/85">
+      <p className="relative mt-1.5 font-sans text-[12.5px] text-driftwood-soft">
         {copy.daypart} · {copy.venueShort}
       </p>
       {copy.highlightLabel && highlightTime && (
-        <div className="relative mt-3 flex flex-wrap gap-1.5">
-          <span className="rounded-pill bg-white/20 px-2.5 py-1 font-sans text-[10.5px] font-medium text-foam">
+        <div className="relative mt-2.5 flex flex-wrap gap-1.5">
+          <span className="rounded-pill bg-warmgold/15 px-2.5 py-1 font-sans text-[10.5px] font-medium text-clay">
             {copy.highlightLabel} · {highlightTime.main} {highlightTime.meridiem}
           </span>
         </div>
       )}
       <DressColours
-        onDark
         className="relative mt-3"
         palette={event.dressPalette}
         accent={event.accent}
@@ -198,16 +186,16 @@ function WeddingCard({
         hideLabel={tl("hideColours")}
       />
       <div className="relative">
-        <EventInfoSheet event={event} label={infoLabel} tone="onDark" />
+        <EventInfoSheet event={event} label={infoLabel} />
       </div>
-    </div>
+    </Card>
   );
 }
 
 function MealRow({ entry, t }: { entry: Extract<TimelineEntry, { kind: "meal" }>; t: Lookup }) {
   const copy = scheduleCopy(t, entry.item);
   return (
-    <p className="pt-1.5 font-sans text-[13.5px] leading-[1.5] text-driftwood-soft">
+    <p className="font-sans text-[13.5px] leading-[1.5] text-driftwood-soft">
       {copy.name}
       {copy.note ? ` · ${copy.note}` : ""}
     </p>
@@ -239,9 +227,8 @@ function PrivateEventsSection({
   directions: string;
 }) {
   return (
-    <section className="mt-8 scroll-mt-6">
-      <h2 className="font-serif text-[19px] font-medium text-deeptide">{title}</h2>
-      <SingleWave className="mt-2 mb-1.5 h-2 w-14 text-driftwood-faint opacity-70" />
+    <section className={`scroll-mt-6 ${GROUP_GAP}`}>
+      <SectionHeading className="mb-1.5">{title}</SectionHeading>
       <p className="mb-4 font-sans text-[12.5px] leading-snug text-driftwood-soft">
         {intro}
       </p>
@@ -258,11 +245,7 @@ function PrivateEventsSection({
           }).format(new Date(event.startsAt));
 
           return (
-            <div
-              key={event.id}
-              className="relative overflow-hidden rounded-card bg-card px-4 py-4 ring-1 ring-deeptide/15"
-            >
-              <div className="absolute -right-4 -top-4 size-20 rounded-full bg-deeptide opacity-[0.12]" />
+            <Card key={event.id} accent="deeptide">
               <p className="relative font-display text-[27px] leading-none text-driftwood">
                 {event.name}
               </p>
@@ -292,7 +275,7 @@ function PrivateEventsSection({
                   {directions}
                 </a>
               )}
-            </div>
+            </Card>
           );
         })}
       </div>
@@ -334,31 +317,32 @@ function DaySection({
 
   return (
     <div ref={registerRef} className="scroll-mt-6">
-      <h2 className="font-serif text-[19px] font-medium text-deeptide">
-        {heading}
-      </h2>
-      <SingleWave className="mt-2 mb-4 h-2 w-14 text-driftwood-faint opacity-70" />
+      <SectionHeading>{heading}</SectionHeading>
 
-      <div className="flex flex-col">
-        {entries.map((entry) => {
-          if (entry.kind === "meal") {
+      <div className={`flex flex-col ${WITHIN_GAP}`}>
+        {groupMeals(entries).map((group) => {
+          if (group.kind === "meals") {
+            // Level 3: meals are plain rows with thin rules, no box.
             return (
-              <div key={`meal-${entry.item.id}`} className="flex gap-3 pb-3">
-                <TimeCol at={entry.at} locale={locale} timeZone={timeZone} />
-                <ConnectorCol tone="minor" />
-                <div className="flex-1">
-                  <MealRow entry={entry} t={t} />
-                </div>
-              </div>
+              <PlainList key={`meals-${group.entries[0].item.id}`}>
+                {group.entries.map((entry) => (
+                  <div key={`meal-${entry.item.id}`} className="flex gap-3 py-2.5">
+                    <TimeCol at={entry.at} locale={locale} timeZone={timeZone} />
+                    <div className="flex-1 pt-0.5">
+                      <MealRow entry={entry} t={t} />
+                    </div>
+                  </div>
+                ))}
+              </PlainList>
             );
           }
 
+          const entry = group.entry;
           const isWedding = entry.event.id === "wedding";
           return (
-            <div key={`event-${entry.event.id}`} className="flex gap-3 pb-5">
+            <div key={`event-${entry.event.id}`} className="flex gap-3">
               <TimeCol at={entry.at} locale={locale} timeZone={timeZone} />
-              <ConnectorCol tone={isWedding ? "wedding" : "event"} />
-              <div className="flex-1">
+              <div className="min-w-0 flex-1">
                 {isWedding ? (
                   <WeddingCard
                     event={entry.event}
@@ -384,15 +368,32 @@ function DaySection({
       </div>
 
       {signOff && (
-        <div className="flex flex-col items-center gap-3 pb-8 pt-4 text-center">
-          <SingleWave className="w-16 text-driftwood-faint opacity-60" />
-          <p className="font-display text-[24px] leading-none text-driftwood-soft">
-            {signOff}
-          </p>
-        </div>
+        <p className="pb-8 pt-10 text-center font-display text-[24px] leading-none text-driftwood-soft">
+          {signOff}
+        </p>
       )}
     </div>
   );
+}
+
+type MealEntry = Extract<TimelineEntry, { kind: "meal" }>;
+type EventEntry = Extract<TimelineEntry, { kind: "event" }>;
+
+/** Runs of consecutive meals become one plain list; each event stands alone. */
+function groupMeals(
+  entries: TimelineEntry[]
+): Array<{ kind: "meals"; entries: MealEntry[] } | { kind: "event"; entry: EventEntry }> {
+  const out: Array<{ kind: "meals"; entries: MealEntry[] } | { kind: "event"; entry: EventEntry }> = [];
+  for (const entry of entries) {
+    if (entry.kind === "meal") {
+      const last = out[out.length - 1];
+      if (last?.kind === "meals") last.entries.push(entry);
+      else out.push({ kind: "meals", entries: [entry] });
+    } else {
+      out.push({ kind: "event", entry });
+    }
+  }
+  return out;
 }
 
 export function ScheduleScreen({
@@ -551,6 +552,12 @@ export function ScheduleScreen({
       >
         {days.map(([key, entries], dayIndex) => (
           <div key={key} id={`day-${key}`}>
+            {dayIndex > 0 ? (
+              // The wave parts days, and only days — never cards.
+              <div data-testid="day-divider" className="my-9 flex justify-center">
+                <SingleWave className="h-2 w-16 text-driftwood-faint opacity-70" />
+              </div>
+            ) : null}
             <DaySection
               entries={entries}
               locale={locale}
