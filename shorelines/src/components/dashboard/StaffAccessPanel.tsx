@@ -41,14 +41,14 @@ const ROLE_LABEL: Record<string, string> = {
   couple: "Couple",
   coordinator: "Coordinator",
   photographer: "Photographer (review only)",
-  dj: "DJ (songs only)",
+  dj: "DJ (song queue)",
 };
 
 export function StaffAccessPanel() {
   const { state } = useStaffAuth();
   const viewerRole = state.status === "ready" ? state.role : null;
-  // The couple decide coordinator and photographer requests; couple and admin
-  // stay with an admin. decideStaffAccess enforces the same line server-side.
+  // The couple decide coordinator, photographer and DJ requests; couple and
+  // admin stay with an admin. decideStaffAccess enforces the same line server-side.
   const grantable = grantableRoles(viewerRole);
   const [roster, setRoster] = useState<StaffRosterResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -150,7 +150,8 @@ export function StaffAccessPanel() {
   }
 
   function photoToggle(kind: "email" | "phone", value: string, role: string) {
-    if (role !== "coordinator") return null;
+    // setStaffPhotoAccess is admin rank; the couple see the roster without it.
+    if (role !== "coordinator" || viewerRole !== "admin") return null;
     const key = `${kind}:${value}`;
     const granted = roster?.photoAccess[key] === true;
     return (

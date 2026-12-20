@@ -33,6 +33,7 @@ import {
   parseInstant,
   isDj,
   rankOf,
+  rejectDjIfGuestOff,
   rejectPhotographer,
   rosterIdentity,
   rotateDownloadToken,
@@ -534,6 +535,7 @@ export const submitRsvp = onCall(
       );
     }
     rejectPhotographer(request.auth);
+    await rejectDjIfGuestOff(request.auth);
 
     const payload = (request.data ?? {}) as SubmitRsvpPayload;
 
@@ -942,6 +944,7 @@ export const getMyPrivateEvents = onCall(
       throw new HttpsError("unauthenticated", "Sign in first.");
     }
     rejectPhotographer(request.auth);
+    await rejectDjIfGuestOff(request.auth);
 
     const guest = await db.collection("rsvps").doc(uid).get();
     const ids = guest.get("invitedPrivateEventIds");
@@ -1578,6 +1581,7 @@ export const sendChatMessage = onCall(
       throw new HttpsError("unauthenticated", "Sign in before sending a message.");
     }
     rejectPhotographer(request.auth);
+    await rejectDjIfGuestOff(request.auth);
 
     const rank = rankOf(request.auth?.token.role);
     const isStaffCaller = rank >= RANK.coordinator;
@@ -2032,6 +2036,7 @@ export const castVote = onCall(
       throw new HttpsError("unauthenticated", "Sign in before voting.");
     }
     rejectPhotographer(request.auth);
+    await rejectDjIfGuestOff(request.auth);
 
     const { pollId, optionId } = (request.data ?? {}) as {
       pollId?: unknown;
@@ -2629,6 +2634,7 @@ export const submitSongRequest = onCall(
       throw new HttpsError("unauthenticated", "Sign in before requesting a song.");
     }
     rejectPhotographer(request.auth);
+    await rejectDjIfGuestOff(request.auth);
 
     const { eventId: rawEventId, title, artist, note, trackId, album, artworkUrl } =
       (request.data ?? {}) as {
@@ -2794,6 +2800,7 @@ export const setSongVote = onCall(
     if (!uid) {
       throw new HttpsError("unauthenticated", "Sign in before voting.");
     }
+    await rejectDjIfGuestOff(request.auth);
 
     const { songId, voted } = (request.data ?? {}) as {
       songId?: unknown;
@@ -2982,6 +2989,7 @@ export const updateWeddingLive = onCall(
       chatAnonymousOff,
       pollWalkInsAtJoinOff,
       venueRsvpCheckOff,
+      djGuestFeatures,
     } = (request.data ?? {}) as {
       events?: unknown;
       schedule?: unknown;
@@ -3001,6 +3009,7 @@ export const updateWeddingLive = onCall(
       chatAnonymousOff?: unknown;
       pollWalkInsAtJoinOff?: unknown;
       venueRsvpCheckOff?: unknown;
+      djGuestFeatures?: unknown;
     };
 
     const touchesTimes = events !== undefined || schedule !== undefined;
@@ -3021,6 +3030,7 @@ export const updateWeddingLive = onCall(
     const touchesChatAnonymous = chatAnonymousOff !== undefined;
     const touchesPollVoters =
       pollWalkInsAtJoinOff !== undefined || venueRsvpCheckOff !== undefined;
+    const touchesDjGuest = djGuestFeatures !== undefined;
     assert(
       touchesTimes ||
         touchesContacts ||
@@ -3031,7 +3041,8 @@ export const updateWeddingLive = onCall(
         touchesGallery ||
         touchesSongQueueOff ||
         touchesChatAnonymous ||
-        touchesPollVoters,
+        touchesPollVoters ||
+        touchesDjGuest,
       "Nothing to update."
     );
 
@@ -3076,16 +3087,16 @@ export const updateWeddingLive = onCall(
     if (touchesSongOverride && rank < RANK.couple) {
       throw new HttpsError(
         "permission-denied",
-        "Only the couple can change the song-request cutoff."
+        "Only the couple or an admin can change the song-request cutoff."
       );
     }
 
-    // toggleSongQueue = admin. Keep in sync with CAPABILITIES in
-    // src/lib/auth/roles.ts.
-    if (touchesSongQueueOff && rank < RANK.admin) {
+    // toggleSongQueue = couple (it also covers djGuestFeatures). Keep in sync
+    // with CAPABILITIES in src/lib/auth/roles.ts.
+    if ((touchesSongQueueOff || touchesDjGuest) && rank < RANK.couple) {
       throw new HttpsError(
         "permission-denied",
-        "Only an admin can switch song queues on or off."
+        "Only the couple or an admin can change the DJ's settings."
       );
     }
 
@@ -3224,6 +3235,12 @@ export const updateWeddingLive = onCall(
         "songRequestsOverride must be a boolean"
       );
       update.songRequestsOverride = songRequestsOverride;
+    }
+
+    // Whether a DJ account also gets guest features (the DJ is often a guest).
+    if (touchesDjGuest) {
+      assert(typeof djGuestFeatures === "boolean", "djGuestFeatures must be a boolean");
+      update.djGuestFeatures = djGuestFeatures;
     }
 
     /*
@@ -3458,6 +3475,7 @@ export const getWeddingLive = onRequest(
         chatAnonymousOff: data.chatAnonymousOff,
         pollWalkInsAtJoinOff: data.pollWalkInsAtJoinOff,
         venueRsvpCheckOff: data.venueRsvpCheckOff,
+        djGuestFeatures: data.djGuestFeatures,
         updatedAt: data.updatedAt,
         updatedBy: data.updatedBy,
       });

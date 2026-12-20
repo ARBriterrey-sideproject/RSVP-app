@@ -673,13 +673,18 @@ describe("syncRole", () => {
 
 describe("getStaffRoster", () => {
   it("refuses anyone below couple", async () => {
-    for (const role of ["coordinator", "photographer"]) {
+    for (const role of ["coordinator", "photographer", "dj"]) {
       const res = await callFunction("getStaffRoster", {}, forgedToken(freshUid("staff"), { role }));
       expect(res.status).toBe(403);
     }
   });
 
   it("lets the couple read it, since they decide requests below their rank", async () => {
+    const res = await callFunction("getStaffRoster", {}, forgedToken(freshUid("staff"), { role: "couple" }));
+    expect(res.status).toBe(200);
+  });
+
+  it("lets the couple read it", async () => {
     const res = await callFunction("getStaffRoster", {}, forgedToken(freshUid("staff"), { role: "couple" }));
     expect(res.status).toBe(200);
   });
@@ -757,7 +762,7 @@ describe("requestStaffAccess / decideStaffAccess", () => {
     const user = await seedRequester();
     await callFunction("requestStaffAccess", {}, forgedToken(user.uid, { email: REQUESTER, email_verified: true }));
 
-    for (const role of ["coordinator", "photographer"]) {
+    for (const role of ["coordinator", "photographer", "dj"]) {
       const res = await callFunction(
         "decideStaffAccess",
         { identity: IDENTITY, role: "coordinator" },
@@ -770,7 +775,7 @@ describe("requestStaffAccess / decideStaffAccess", () => {
     expect(doc.get("status")).toBe("pending");
   });
 
-  it("lets the couple grant coordinator and photographer, but never couple or admin", async () => {
+  it("lets the couple grant coordinator, photographer and DJ, but never couple or admin", async () => {
     const user = await seedRequester();
     await callFunction("requestStaffAccess", {}, forgedToken(user.uid, { email: REQUESTER, email_verified: true }));
     const couple = forgedToken(freshUid("couple"), { role: "couple", email: "bride@example.com" });
@@ -792,6 +797,10 @@ describe("requestStaffAccess / decideStaffAccess", () => {
     );
     expect(photog.status).toBe(200);
     expect((await adminAuth().getUser(user.uid)).customClaims?.role).toBe("photographer");
+
+    const dj = await callFunction("decideStaffAccess", { identity: IDENTITY, role: "dj" }, couple);
+    expect(dj.status).toBe(200);
+    expect((await adminAuth().getUser(user.uid)).customClaims?.role).toBe("dj");
   });
 
   it("refuses the couple demoting or revoking a row approved at couple or admin", async () => {
@@ -1660,10 +1669,10 @@ describe("song queue: submitSongRequest + setSongVote", () => {
     expect(bad.status).toBe(400);
   });
 
-  it("refuses requests and votes for an event whose queue an admin switched off", async () => {
+  it("refuses requests and votes for an event whose queue the couple switched off", async () => {
     const g = await seedGuest({ reception: true, sangeet: true });
     const { queueId } = await request(g.token, "switched off");
-    const adminToken = forgedToken(freshUid("staff"), { role: "admin" });
+    const adminToken = forgedToken(freshUid("staff"), { role: "couple" });
 
     const coordinator = await callFunction(
       "updateWeddingLive",
@@ -1697,10 +1706,10 @@ describe("song queue: submitSongRequest + setSongVote", () => {
 });
 
 /*
- * The DJ ranks 1 — below coordinator. Every guest-facing callable checks
- * RANK.coordinator or higher, so a DJ token must bounce off all of them. The
- * cases are deliberately the ones that would leak guests' data or change what
- * guests see if a check ever compared against a literal `>= 1` instead.
+ * The DJ is a lane at rank 0, below every staff rung. Every staff callable
+ * checks RANK.coordinator or higher, so a DJ token must bounce off all of
+ * them. The cases are deliberately the ones that would leak guests' data or
+ * change what guests see if a check ever compared against a literal `>= 0`.
  */
 describe("the dj role — song controls only", () => {
   const djToken = () => forgedToken(freshUid("dj"), { role: "dj" });
@@ -1732,11 +1741,67 @@ describe("the dj role — song controls only", () => {
       { events: { wedding: { startsAt: "2026-12-29T11:28:00+05:30", endsAt: "2026-12-29T13:00:00+05:30" } } },
       { songRequestsOverride: true },
       { songQueueOffEventIds: ["reception"] },
+      { djGuestFeatures: false },
     ]) {
       const res = await callFunction("updateWeddingLive", data, djToken());
       expect(res.status).toBe(403);
     }
     expect((await adminDb().collection("config").doc("live").get()).exists).toBe(false);
+  });
+
+  it("keeps guest features until the couple switch djGuestFeatures off", async () => {
+    const uid = freshUid("dj");
+    const token = forgedToken(uid, { role: "dj" });
+    await adminDb().collection("rsvps").doc(uid).set({ ownerUid: uid, perEventAttendance: { reception: true } });
+
+    // Absent means on.
+    expect((await callFunction("getMyPrivateEvents", {}, token)).status).toBe(200);
+
+    const coordinator = await callFunction(
+      "updateWeddingLive",
+      { djGuestFeatures: false },
+      forgedToken(freshUid("staff"), { role: "coordinator" })
+    );
+    expect(coordinator.status).toBe(403);
+
+    const off = await callFunction(
+      "updateWeddingLive",
+      { djGuestFeatures: false },
+      forgedToken(freshUid("staff"), { role: "couple" })
+    );
+    expect(off.status).toBe(200);
+
+    for (const [name, data] of [
+      ["getMyPrivateEvents", {}],
+      ["submitSongRequest", { eventId: "reception", title: "staff only now" }],
+      ["castVote", { pollId: "p1", optionId: "a" }],
+    ] as const) {
+      const res = await callFunction(name, data, token);
+      expect(res.status).toBe(403);
+    }
+
+    // The DJ's own lane is untouched by the switch.
+    const lane = await callFunction("setSongStatus", { songId: "missing", status: "playing" }, token);
+    expect(lane.status).not.toBe(403);
+
+    const on = await callFunction(
+      "updateWeddingLive",
+      { djGuestFeatures: true },
+      forgedToken(freshUid("staff"), { role: "admin" })
+    );
+    expect(on.status).toBe(200);
+    expect((await callFunction("getMyPrivateEvents", {}, token)).status).toBe(200);
+
+    await adminDb().collection("rsvps").doc(uid).delete();
+  });
+
+  it("rejects a non-boolean djGuestFeatures", async () => {
+    const res = await callFunction(
+      "updateWeddingLive",
+      { djGuestFeatures: "no" },
+      forgedToken(freshUid("staff"), { role: "admin" })
+    );
+    expect(res.status).toBe(400);
   });
 });
 

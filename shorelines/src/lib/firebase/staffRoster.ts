@@ -29,7 +29,7 @@ export interface StaffRosterResult {
   requests: StaffAccessRequest[];
 }
 
-/** Read-only view of the roster. Admin rank only — see functions/src/index.ts. */
+/** Read-only view of the roster. Couple rank and up — see functions/src/index.ts. */
 export async function getStaffRoster(): Promise<StaffRosterResult> {
   const { functions } = getFirebase();
   const call = httpsCallable<Record<string, never>, StaffRosterResult>(

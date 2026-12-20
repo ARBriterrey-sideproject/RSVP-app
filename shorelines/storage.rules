@@ -9,11 +9,20 @@ service firebase.storage {
     }
 
     // Guest-facing sign-in. The photographer role is the venue laptop's
-    // reviewer only, so it is NOT a guest here: polls, chat, memories, the
-    // gallery and every other guest path refuse it. Mirrors rejectPhotographer
-    // in functions/src/shared.ts. roleRank() uses hasAccount(), not this.
+    // reviewer only, so it is NOT a guest here. A DJ account uploads as a guest
+    // only while config/live.djGuestFeatures isn't false (a cross-service read,
+    // short-circuited so only DJ accounts make it; get() rather than exists():
+    // the emulator's exists() reported a present config/live as missing).
+    // Mirrors isSignedIn() in firestore.rules. roleRank() uses hasAccount().
     function isSignedIn() {
-      return hasAccount() && request.auth.token.get('role', '') != 'photographer';
+      return hasAccount()
+        && request.auth.token.get('role', '') != 'photographer'
+        && (request.auth.token.get('role', '') != 'dj' || djGuestOn());
+    }
+
+    function djGuestOn() {
+      let live = firestore.get(/databases/(default)/documents/config/live);
+      return live == null || live.data.get('djGuestFeatures', true) != false;
     }
 
     /*

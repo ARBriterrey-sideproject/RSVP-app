@@ -29,7 +29,7 @@ import { PanelNote } from "./panelKit";
  * doesn't need to refresh — the `onSnapshot` listeners re-render it when the
  * write lands, the same way guests' phones update.
  *
- * The cutoff switch (`overrideSongDeadline`, admin) is unchanged: requests and
+ * The cutoff switch (`overrideSongDeadline`, couple) is unchanged: requests and
  * votes close 30 minutes before each event unless it's lifted.
  */
 
@@ -208,6 +208,32 @@ export function SongRequestsPanel({
   }
   const queueOn = eventId !== null && !offIds.includes(eventId);
 
+  // Whether a DJ account also gets guest features — for a DJ who is also on
+  // the guest list. Absent means on; same sync-during-render pattern.
+  const overlayDjGuest = overlay?.djGuestFeatures !== false;
+  const [djGuest, setDjGuest] = useState(overlayDjGuest);
+  const [syncedDjGuest, setSyncedDjGuest] = useState(overlayDjGuest);
+  const [savingDjGuest, setSavingDjGuest] = useState(false);
+  if (overlayDjGuest !== syncedDjGuest) {
+    setSyncedDjGuest(overlayDjGuest);
+    setDjGuest(overlayDjGuest);
+  }
+
+  async function toggleDjGuest() {
+    if (savingDjGuest) return;
+    setSavingDjGuest(true);
+    setToggleError(null);
+    const next = !djGuest;
+    try {
+      await updateWeddingLive({ djGuestFeatures: next });
+      setDjGuest(next);
+    } catch (cause) {
+      setToggleError(cause instanceof Error ? cause.message : "That didn't save.");
+    } finally {
+      setSavingDjGuest(false);
+    }
+  }
+
   async function toggleQueueOn() {
     if (!eventId || savingOff) return;
     setSavingOff(true);
@@ -350,6 +376,30 @@ export function SongRequestsPanel({
             className="shrink-0 rounded-pill bg-coral px-4 py-2 font-sans text-[13px] font-medium text-foam transition-colors hover:bg-coral-deep disabled:opacity-40"
           >
             {toggling ? "Saving…" : override ? "Restore cutoff" : "Lift cutoff"}
+          </button>
+        </div>
+      ) : null}
+      {canToggleQueue ? (
+        <div className="mt-3 flex items-center justify-between gap-3 rounded-card bg-white p-3.5 ring-1 ring-hairline/50">
+          <div>
+            <p className="font-sans text-[13.5px] font-medium leading-snug text-driftwood">
+              {djGuest ? "DJ is also a guest" : "DJ is staff only"}
+            </p>
+            <p className="mt-0.5 font-sans text-[11.5px] leading-snug text-driftwood-faint">
+              {djGuest
+                ? "DJ accounts can RSVP, chat, vote and request songs like any guest."
+                : "DJ accounts see the song queue and the DJ display, nothing else."}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={djGuest}
+            disabled={savingDjGuest}
+            onClick={() => void toggleDjGuest()}
+            className="shrink-0 rounded-pill px-4 py-2 font-sans text-[13px] font-medium text-driftwood-soft ring-1 ring-hairline/60 hover:text-driftwood disabled:opacity-40"
+          >
+            {savingDjGuest ? "Saving…" : djGuest ? "Turn off" : "Turn on"}
           </button>
         </div>
       ) : null}

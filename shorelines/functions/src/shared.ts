@@ -125,6 +125,25 @@ export function isDj(role: unknown): boolean {
   return role === "dj" || rankOf(role) >= RANK.coordinator;
 }
 
+/**
+ * The DJ is often a guest helping out, so a DJ account keeps guest features
+ * unless the couple/admin switch `djGuestFeatures` off in config/live (absent
+ * means on). Called by every guest callable; mirrors isSignedIn() in
+ * firestore.rules and storage.rules.
+ */
+export async function rejectDjIfGuestOff(
+  auth: { token?: Record<string, unknown> } | undefined
+): Promise<void> {
+  if (auth?.token?.role !== "dj") return;
+  const live = await db.collection("config").doc("live").get();
+  if (live.get("djGuestFeatures") === false) {
+    throw new HttpsError(
+      "permission-denied",
+      "The DJ account can't use guest features right now."
+    );
+  }
+}
+
 /** A camera's folder name; the same shape `PHOTOGRAPHER_SLUG` checks at ingest. */
 export const CAMERA_SLUG = /^[a-z0-9-]{1,32}$/;
 export const MAX_CAMERAS_PER_ACCOUNT = 10;

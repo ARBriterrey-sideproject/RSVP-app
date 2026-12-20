@@ -25,6 +25,10 @@
  *   dj               a lane too: the song queue and the DJ display, nothing
  *                    about guests — `lane("dj")`.
  *
+ * The DJ may also be a guest (a friend from the list helping out), so whether
+ * a DJ account keeps guest features — RSVP, chat, polls, song requests — is a
+ * couple/admin toggle (`djGuestFeatures` in config/live), not part of the role.
+ *
  * Code compares symbolic ranks (RANK.couple), never numbers. A new ladder role
  * gets a number in all four tables; a new lane role gets none, just its own
  * `isX()` helper in the rules and `lane("x")` entries here.
@@ -116,7 +120,7 @@ const CAPABILITIES = {
 
   /**
    * The Staff access panel. The couple decide requests for the roles below
-   * them (coordinator, photographer) so a helper on the day doesn't wait on
+   * them (coordinator, photographer, dj) so a helper on the day doesn't wait on
    * the admin; couple and admin access stay with an admin, so a phished
    * couple account still can't mint more admins. `grantableRoles` holds that
    * line in the UI and decideStaffAccess holds it on the server.
@@ -130,7 +134,7 @@ const CAPABILITIES = {
   moderateChat: RANK.coordinator,
   /** The song-request queue, guests' notes and the DJ display. */
   viewSongRequests: lane("dj"),
-  /** Past the 1-hour cutoff, for every event. The couple's call, like the playlist. */
+  /** Past the 30-minute cutoff, for every event. The couple's call, like the playlist. */
   overrideSongDeadline: RANK.couple,
   /**
    * Write polls and run them on the night: staff (coordinator and up), since
@@ -150,10 +154,11 @@ const CAPABILITIES = {
    */
   runSongQueue: lane("dj"),
   /**
-   * Switch an event's song queue on or off for guests. Admin-only. Mirrors
-   * the `songQueueOffEventIds` check in `updateWeddingLive`.
+   * Switch an event's song queue on or off for guests, and whether a DJ
+   * account keeps guest features. Couple rank. Mirrors the
+   * `songQueueOffEventIds` / `djGuestFeatures` checks in `updateWeddingLive`.
    */
-  toggleSongQueue: RANK.admin,
+  toggleSongQueue: RANK.couple,
   /**
    * The single wedding gallery: open it to guests, approve/hide/star/delete
    * photos, set the sharing close date. Couple, not admin (plan decision D4):
