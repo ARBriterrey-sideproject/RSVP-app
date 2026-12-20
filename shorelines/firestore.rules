@@ -138,6 +138,19 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // ---- Event terms acceptance --------------------------------------------
+    // One doc per uid ({version, acceptedAt}), written only by the
+    // acceptEventTerms callable. Anonymous sessions accept too (photos never
+    // asks a guest to verify a number), so the owner check is on uid alone.
+    // The owner may `get` their own doc so the /photos toggle restores itself
+    // on a second device; there is no `list` and no client write, admin
+    // included. Storage rules deliberately do NOT consult this document.
+    match /termsAcceptances/{uid} {
+      allow get: if isOwner(uid);
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
     // ---- Song requests (v2) ------------------------------------------------
     // Cutoff (1 hour before the event, or open indefinitely if the couple/admin
     // has set config/live.songRequestsOverride) is checked server-side in the

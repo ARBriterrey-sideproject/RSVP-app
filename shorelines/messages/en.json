@@ -92,7 +92,51 @@
     "choosePhoto": "Choose a photo",
     "sent": "Added — thank you!",
     "sendFailed": "That didn’t upload. Try again.",
-    "sharedCount": "{count, plural, =1 {1 photo shared so far} other {# photos shared so far}}"
+    "sharedCount": "{count, plural, =1 {1 photo shared so far} other {# photos shared so far}}",
+    "termsLabel": "I accept the terms for this event",
+    "termsLink": "Read the terms",
+    "termsSaving": "Saving…",
+    "termsFailed": "We couldn’t save that. Check your connection and try again.",
+    "termsNeeded": "Accept the terms above to add photos."
+  },
+  "terms": {
+    "title": "Terms for this event",
+    "back": "Back",
+    "intro": "These are the ground rules for sharing photos and taking part in {couple}’s celebration. By ticking “I accept the terms” on the Photos page, you agree to them.",
+    "uploading": {
+      "title": "Uploading photos",
+      "b1": "Upload only photos you took yourself, or that you have the right to share.",
+      "b2": "Please don’t share anyone’s private moments: nobody who hasn’t chosen to be photographed, and nothing of yourself that you wouldn’t want shared.",
+      "b3": "The couple may use the photos you share. They can keep them, show them to family and guests, and use them in albums or a short film of the celebration.",
+      "b4": "You keep ownership of your photos. By uploading, you give the couple a free, non-exclusive licence to use them in the ways above.",
+      "b5": "To have a photo of yours removed, just ask (see “Contact” below). We’ll take it down as soon as we can."
+    },
+    "gallery": {
+      "title": "Gallery and face search",
+      "b1": "Photos you share may appear in the event gallery, which is open to guests of this event.",
+      "b2": "If face search is offered, it is optional and has its own separate consent. Accepting these terms does not switch it on.",
+      "b3": "The gallery and any face-search data are kept until {date}, after which they are deleted unless the couple tell you otherwise."
+    },
+    "children": {
+      "title": "Photos of children",
+      "b1": "Take extra care with photos of children. Share a child’s photo only if you are their parent or guardian, or you have a parent’s or guardian’s say-so.",
+      "b2": "A parent or guardian can ask for any photo of their child to be removed, at any time."
+    },
+    "phone": {
+      "title": "Your phone number",
+      "b1": "If you verify a phone number in this app, it is used to recognise your reply and nothing else.",
+      "b2": "It is never shown to other guests or put on the photos you share."
+    },
+    "conduct": {
+      "title": "Chat and messages",
+      "b1": "Be kind in chat and in your messages to the couple. No harassment, spam or anything that would spoil the day for someone else.",
+      "b2": "The coordinators can hide messages that break this, and may remove a guest from chat."
+    },
+    "contact": {
+      "title": "Contact",
+      "body": "To ask for a photo to be removed, or with any question about these terms, message the coordinators in Chat.",
+      "link": "Open Chat"
+    }
   },
   "schedule": {
     "title": "The schedule",

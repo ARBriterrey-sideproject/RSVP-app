@@ -311,6 +311,49 @@ function assert(condition: boolean, message: string): asserts condition {
 }
 
 /**
+ * The version of the event terms (/terms) this build asks guests to accept.
+ * Mirrors TERMS_VERSION in src/lib/terms.ts — this package can't import from
+ * the app, and tests/functions/terms.test.ts pins the two together. Bump both
+ * when the wording changes.
+ */
+const TERMS_VERSION = 1;
+
+/**
+ * Records that this uid accepted the event terms (the toggle on /photos).
+ *
+ * Anonymous sessions are accepted on purpose: /photos never asks a guest to
+ * verify a number, so requiring a phone-auth token here would lock the toggle
+ * for exactly the guests it exists for. Idempotent — a repeat call for the
+ * same version leaves the original `acceptedAt` alone.
+ *
+ * This is a record, not a gate: storage.rules does not check it.
+ */
+export const acceptEventTerms = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const uid = request.auth?.uid;
+    if (!uid) {
+      throw new HttpsError("unauthenticated", "Open the app again to accept the terms.");
+    }
+
+    const { version } = (request.data ?? {}) as { version?: unknown };
+    assert(
+      typeof version === "number" && version === TERMS_VERSION,
+      "Those aren't the current terms."
+    );
+
+    const ref = db.collection("termsAcceptances").doc(uid);
+    await db.runTransaction(async (tx) => {
+      const existing = await tx.get(ref);
+      if (existing.exists && existing.get("version") === version) return;
+      tx.set(ref, { version, acceptedAt: FieldValue.serverTimestamp() });
+    });
+
+    return { ok: true };
+  }
+);
+
+/**
  * Firestore `Timestamp`s don't survive a callable's JSON round-trip as
  * anything useful, so anything shipped to a client goes out as ISO-8601.
  */

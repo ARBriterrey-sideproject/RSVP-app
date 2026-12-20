@@ -14,7 +14,8 @@
  * never trusted from the URL or a prop default.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslations } from "next-intl";
 import { onAuthStateChanged, signInAnonymously } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
@@ -22,11 +23,33 @@ import { BOTTOM_TAB_BAR_HEIGHT } from "@/components/nav/BottomTabBar";
 import { AppShell } from "@/components/layout/AppShell";
 import { getFirebase } from "@/lib/firebase/client";
 import { uploadPhoto } from "@/lib/firebase/photos";
-import { eventsForTier, isTier, type Tier } from "@/content/wedding";
+import { acceptEventTerms, hasAcceptedEventTerms } from "@/lib/firebase/terms";
+import { termsStorageKey } from "@/lib/terms";
+import { eventsForTier, isTier, tierCode, type Tier } from "@/content/wedding";
 import { eventCopy } from "@/i18n/weddingCopy";
 import type { WeddingConfig, WeddingEvent } from "@/content/schema";
 
 let signInStarted = false;
+
+// localStorage copy of the terms tick (`terms:v1`), as an external store.
+const termsLocalListeners = new Set<() => void>();
+function subscribeTermsLocal(listener: () => void) {
+  termsLocalListeners.add(listener);
+  return () => void termsLocalListeners.delete(listener);
+}
+function readTermsLocal() {
+  try {
+    return localStorage.getItem(termsStorageKey()) === "1";
+  } catch {
+    return false; // storage blocked: the server doc still decides
+  }
+}
+function writeTermsLocal() {
+  try {
+    localStorage.setItem(termsStorageKey(), "1");
+  } catch {}
+  termsLocalListeners.forEach((listener) => listener());
+}
 
 type UploadState = { fraction: number } | "done" | "error" | null;
 
@@ -89,8 +112,72 @@ export function PhotoUploadScreen({
   const [upload, setUpload] = useState<UploadState>(null);
   const [sharedCount, setSharedCount] = useState(0);
 
+  // Terms gate. This is a UI gate only: storage.rules deliberately do NOT
+  // check `termsAcceptances` (see the note in firestore.rules), so a
+  // hand-built upload would still succeed. The server doc is the record that
+  // the guest ticked, not an access control. The local copy is read through
+  // useSyncExternalStore so the server render (unticked) and the first client
+  // render agree, then it flips once hydrated.
+  const localAccepted = useSyncExternalStore(
+    subscribeTermsLocal,
+    readTermsLocal,
+    () => false
+  );
+  const [serverAccepted, setServerAccepted] = useState(false);
+  const [termsSaving, setTermsSaving] = useState(false);
+  const [termsError, setTermsError] = useState(false);
+  const termsAccepted = localAccepted || serverAccepted;
+
+  // One backfill attempt per uid per mount. The local tick can outlive the
+  // server record (a new anonymous uid with localStorage intact), which would
+  // leave the guest unlocked with no `termsAcceptances/{uid}` behind it.
+  const backfilledFor = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!uid) return;
+    let cancelled = false;
+    hasAcceptedEventTerms(uid)
+      .then((accepted) => {
+        if (cancelled) return;
+        if (accepted) {
+          setServerAccepted(true);
+          writeTermsLocal();
+          return;
+        }
+        if (readTermsLocal() && backfilledFor.current !== uid) {
+          backfilledFor.current = uid;
+          // Quiet: a failure must not lock the guest out (the local tick still
+          // unlocks the picker); the next mount retries.
+          acceptEventTerms().then(
+            () => {
+              if (!cancelled) setServerAccepted(true);
+            },
+            () => {}
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [uid]);
+
+  async function acceptTerms() {
+    setTermsSaving(true);
+    setTermsError(false);
+    try {
+      await acceptEventTerms();
+      setServerAccepted(true);
+      writeTermsLocal();
+    } catch {
+      setTermsError(true);
+    } finally {
+      setTermsSaving(false);
+    }
+  }
+
   async function handleFiles(fileList: FileList | null) {
-    if (!fileList || !uid || !active) return;
+    if (!fileList || !uid || !active || !termsAccepted) return;
     const files = Array.from(fileList);
     if (files.length === 0) return;
     setUpload({ fraction: 0 });
@@ -155,7 +242,43 @@ export function PhotoUploadScreen({
                   {t("uploadFor", { event: eventCopy(tWedding, active).name })}
                 </p>
 
-                <label className="mt-4 flex cursor-pointer flex-col items-center justify-center rounded-card border border-dashed border-hairline-dashed px-4 py-8 text-center">
+                <div className="mt-4">
+                  <label className="flex items-start gap-3 font-sans text-[13px] leading-snug text-driftwood">
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      checked={termsAccepted}
+                      // Acceptance is a record, not a preference: once ticked
+                      // the switch stays on.
+                      disabled={!uid || termsSaving || termsAccepted}
+                      onChange={(event) => {
+                        if (event.target.checked) void acceptTerms();
+                      }}
+                      className="mt-0.5 h-4 w-4 flex-none accent-deeptide"
+                    />
+                    <span>
+                      {termsSaving ? t("termsSaving") : t("termsLabel")}{" "}
+                      <Link
+                        href={`/terms?tier=${tierCode(effectiveTier)}`}
+                        className="font-medium text-deeptide underline underline-offset-2"
+                      >
+                        {t("termsLink")}
+                      </Link>
+                    </span>
+                  </label>
+                  {termsError ? (
+                    <p role="alert" className="mt-2 font-sans text-[13px] text-coral-ink">
+                      {t("termsFailed")}
+                    </p>
+                  ) : null}
+                </div>
+
+                <label
+                  aria-disabled={!termsAccepted}
+                  className={`mt-4 flex flex-col items-center justify-center rounded-card border border-dashed border-hairline-dashed px-4 py-8 text-center ${
+                    termsAccepted ? "cursor-pointer" : "cursor-not-allowed opacity-50"
+                  }`}
+                >
                   <span className="font-sans text-[13px] font-medium text-deeptide">
                     {t("choosePhoto")}
                   </span>
@@ -163,10 +286,16 @@ export function PhotoUploadScreen({
                     type="file"
                     accept="image/*"
                     multiple
+                    disabled={!termsAccepted}
                     className="hidden"
                     onChange={(event) => void handleFiles(event.target.files)}
                   />
                 </label>
+                {!termsAccepted ? (
+                  <p className="mt-2 text-center font-sans text-[12.5px] text-driftwood-faint">
+                    {t("termsNeeded")}
+                  </p>
+                ) : null}
 
                 {upload && typeof upload === "object" ? (
                   <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-driftwood/10">
