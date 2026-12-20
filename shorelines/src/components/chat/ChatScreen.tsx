@@ -103,6 +103,10 @@ export function ChatScreen({ tier, chatOpen }: { tier: Tier; chatOpen: boolean }
   const [error, setError] = useState<ChatErrorKey | null>(null);
   // The server said the room is closed before the one-minute cached read did.
   const [closedByServer, setClosedByServer] = useState(false);
+  // The composer is fixed over the message list and its height changes (error
+  // line, paused notice, verify link), so it is measured rather than assumed.
+  const composerRef = useRef<HTMLDivElement | null>(null);
+  const [composerHeight, setComposerHeight] = useState(0);
 
   const { storedTier, guestName, loaded, perEventAttendance } = useGuestRsvp();
   const remote = isRemoteGuest({ loaded, perEventAttendance });
@@ -113,6 +117,14 @@ export function ChatScreen({ tier, chatOpen }: { tier: Tier; chatOpen: boolean }
       setUser(next);
       setAuthSettled(true);
     });
+  }, []);
+
+  useEffect(() => {
+    const composer = composerRef.current;
+    if (!composer) return;
+    const observer = new ResizeObserver(() => setComposerHeight(composer.offsetHeight));
+    observer.observe(composer);
+    return () => observer.disconnect();
   }, []);
 
   const uid = user?.uid ?? null;
@@ -149,6 +161,9 @@ export function ChatScreen({ tier, chatOpen }: { tier: Tier; chatOpen: boolean }
   const showComposer =
     roomId !== null &&
     (activeTab === "concierge" || (!groupPaused && verified));
+
+  // Everything covering the bottom of the list, plus a little air.
+  const bottomInset = BOTTOM_TAB_BAR_HEIGHT + composerHeight + 12;
 
   return (
     <AppShell tab="chat" tier={tier}>
@@ -202,15 +217,15 @@ export function ChatScreen({ tier, chatOpen }: { tier: Tier; chatOpen: boolean }
           emptyLabel={activeTab === "group" ? t("emptyGroup") : t("emptyConcierge")}
           staffLabel={t("staffBadge")}
           onReportError={(key) => setError(key)}
+          bottomInset={bottomInset}
         />
       ) : (
-        <div
-          className="flex-1"
-          style={{ paddingBottom: BOTTOM_TAB_BAR_HEIGHT + 24 }}
-        />
+        <div className="flex-1" style={{ paddingBottom: bottomInset }} />
       )}
 
       <div
+        ref={composerRef}
+        data-testid="chat-composer"
         className="fixed inset-x-0 z-30 mx-auto w-full max-w-content bg-sand/[0.96] px-4 pt-2 backdrop-blur-md"
         style={{
           bottom: BOTTOM_TAB_BAR_HEIGHT,
@@ -278,6 +293,7 @@ function ChatMessageList({
   emptyLabel,
   staffLabel,
   onReportError,
+  bottomInset,
 }: {
   roomId: string;
   uid: string | null;
@@ -285,12 +301,15 @@ function ChatMessageList({
   emptyLabel: string;
   staffLabel: string;
   onReportError: (key: ChatErrorKey) => void;
+  bottomInset: number;
 }) {
   const t = useTranslations("chat");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [reported, setReported] = useState<ReadonlySet<string>>(new Set());
   const [reporting, setReporting] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  // Whether the reader is at the newest message rather than back in history.
+  const pinnedRef = useRef(true);
 
   useEffect(() => {
     const { db } = getFirebase();
@@ -312,6 +331,13 @@ function ChatMessageList({
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
   }, [messages]);
 
+  // A taller composer must not cover the newest message, but it also must not
+  // yank someone who has scrolled up to read.
+  useEffect(() => {
+    if (!pinnedRef.current) return;
+    listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
+  }, [bottomInset]);
+
   async function report(message: ChatMessage) {
     if (reporting) return;
     setReporting(message.id);
@@ -328,8 +354,12 @@ function ChatMessageList({
   return (
     <div
       ref={listRef}
+      onScroll={(event) => {
+        const list = event.currentTarget;
+        pinnedRef.current = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+      }}
       className="flex-1 space-y-3 overflow-y-auto px-6 pt-1"
-      style={{ paddingBottom: BOTTOM_TAB_BAR_HEIGHT + 24 }}
+      style={{ paddingBottom: bottomInset }}
     >
       {messages.length === 0 ? (
         <p className="pt-8 text-center text-sm text-driftwood-faint">{emptyLabel}</p>
