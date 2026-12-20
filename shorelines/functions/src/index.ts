@@ -2998,6 +2998,7 @@ export const updateWeddingLive = onCall(
       songRequestsOverride,
       songQueueOffEventIds,
       hiddenEventIds,
+      mealsHidden,
       stream,
       chatOpen,
       galleryOpen,
@@ -3018,6 +3019,7 @@ export const updateWeddingLive = onCall(
       songRequestsOverride?: unknown;
       songQueueOffEventIds?: unknown;
       hiddenEventIds?: unknown;
+      mealsHidden?: unknown;
       stream?: unknown;
       chatOpen?: unknown;
       galleryOpen?: unknown;
@@ -3038,6 +3040,7 @@ export const updateWeddingLive = onCall(
     const touchesSongOverride = songRequestsOverride !== undefined;
     const touchesSongQueueOff = songQueueOffEventIds !== undefined;
     const touchesHidden = hiddenEventIds !== undefined;
+    const touchesMeals = mealsHidden !== undefined;
     const touchesStream = stream !== undefined;
     const touchesChatOpen = chatOpen !== undefined;
     const touchesGallery =
@@ -3057,6 +3060,7 @@ export const updateWeddingLive = onCall(
         touchesContacts ||
         touchesSongOverride ||
         touchesHidden ||
+        touchesMeals ||
         touchesStream ||
         touchesChatOpen ||
         touchesGallery ||
@@ -3096,7 +3100,7 @@ export const updateWeddingLive = onCall(
 
     // editSchedule = couple (3). Keep in sync with CAPABILITIES in
     // src/lib/auth/roles.ts.
-    if ((touchesTimes || touchesHidden) && rank < RANK.couple) {
+    if ((touchesTimes || touchesHidden || touchesMeals) && rank < RANK.couple) {
       throw new HttpsError(
         "permission-denied",
         "Only the couple can change the schedule."
@@ -3331,6 +3335,13 @@ export const updateWeddingLive = onCall(
       update.hiddenEventIds = [...new Set(ids as string[])];
     }
 
+    // Meals hidden from guests: a flat boolean, so neither merge-mask trap
+    // applies. Staff still see them (the dashboard reads includeHidden).
+    if (touchesMeals) {
+      assert(typeof mealsHidden === "boolean", "mealsHidden must be true or false");
+      update.mealsHidden = mealsHidden;
+    }
+
     /*
      * The ceremony's live stream. `null` removes the field outright
      * (FieldValue.delete) rather than storing a null, so "no stream" is the
@@ -3484,6 +3495,7 @@ export const getWeddingLive = onRequest(
         songRequestsOverride: data.songRequestsOverride,
         songQueueOffEventIds: data.songQueueOffEventIds,
         hiddenEventIds: data.hiddenEventIds,
+        mealsHidden: data.mealsHidden,
         stream: data.stream,
         chatOpen: data.chatOpen,
         galleryOpen: data.galleryOpen,

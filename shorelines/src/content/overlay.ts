@@ -45,7 +45,16 @@ export function applyOverlay(
   }
 
   const merged = mergeEvents(config.events, overlay);
-  const schedule = mergeSchedule(config.schedule, overlay);
+  /*
+   * Hidden meals: the schedule items go, below every derivation, so
+   * `mealsForEvents` and `scheduleTimeline` hand every guest screen an empty
+   * meal list with no per-screen code. Staff (`includeHidden`) keep them, so
+   * the dashboard can still move a meal and show them again.
+   */
+  const schedule =
+    !includeHidden && mealsHidden(overlay)
+      ? []
+      : mergeSchedule(config.schedule, overlay);
 
   /*
    * Hidden events go *after* the time merge and before anything derives from
@@ -121,6 +130,11 @@ export function hiddenEventIds(
 ): string[] {
   if (Array.isArray(overlay?.hiddenEventIds)) return overlay.hiddenEventIds;
   return config?.hiddenEventIds ?? [];
+}
+
+/** Whether the couple have hidden the meals from guests. Absent means shown. */
+export function mealsHidden(overlay: WeddingOverlay | null | undefined): boolean {
+  return overlay?.mealsHidden === true;
 }
 
 /**

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { COUPLE } from "@/content/wedding";
 import type { WeddingConfig, WeddingOverlay } from "@/content/schema";
-import { hiddenEventIds } from "@/content/overlay";
+import { hiddenEventIds, mealsHidden } from "@/content/overlay";
 import { ROLE_COPY, type Capability } from "@/lib/auth/roles";
 import { HelpPanel } from "./HelpPanel";
 import { EmergencyContactsPanel } from "./EmergencyContactsPanel";
@@ -83,6 +83,7 @@ const PANELS = [
       <SchedulePanel
         config={config}
         hiddenEventIds={hiddenEventIds(overlay, config)}
+        mealsHidden={mealsHidden(overlay)}
       />
     ),
   },

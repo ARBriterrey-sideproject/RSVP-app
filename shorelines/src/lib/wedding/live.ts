@@ -166,6 +166,7 @@ function decodeOverlay(raw: unknown): WeddingOverlay | null {
     djGuestFeatures:
       typeof raw.djGuestFeatures === "boolean" ? raw.djGuestFeatures : undefined,
     hiddenEventIds: asKnownEventIds(raw.hiddenEventIds),
+    mealsHidden: typeof raw.mealsHidden === "boolean" ? raw.mealsHidden : undefined,
     stream: asStream(raw.stream),
     chatOpen: typeof raw.chatOpen === "boolean" ? raw.chatOpen : true,
     galleryOpen: typeof raw.galleryOpen === "boolean" ? raw.galleryOpen : undefined,

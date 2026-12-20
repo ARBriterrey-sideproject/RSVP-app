@@ -432,6 +432,12 @@ export interface WeddingOverlay {
    * Replies are untouched: a guest's attendance for a hidden event is kept,
    * and un-hiding it restores the event exactly as it was.
    */
+  /**
+   * The couple have taken the meals off every guest screen (schedule, Today,
+   * the shared invite). The ceremonies are untouched, and staff still see the
+   * meals on the dashboard. Absent or `false` means shown. Couple rank.
+   */
+  mealsHidden?: boolean;
   hiddenEventIds?: string[];
   /** The ceremony's live stream, if the couple have set one. */
   stream?: { videoId: string; event: "wedding" } | null;

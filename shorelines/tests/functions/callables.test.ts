@@ -1025,6 +1025,46 @@ describe("updateWeddingLive", () => {
   });
 });
 
+describe("updateWeddingLive mealsHidden", () => {
+  const liveDoc = () => adminDb().collection("config").doc("live");
+
+  afterEach(async () => {
+    await liveDoc().delete().catch(() => {});
+  });
+
+  it("lets the couple hide and show the meals, and getWeddingLive returns it", async () => {
+    const couple = forgedToken(freshUid("staff"), { role: "couple" });
+    const hide = await callFunction("updateWeddingLive", { mealsHidden: true }, couple);
+    expect(hide.status).toBe(200);
+    expect((await liveDoc().get()).get("mealsHidden")).toBe(true);
+
+    const res = await fetch(`http://127.0.0.1:5001/demo-shorelines/asia-south1/getWeddingLive`);
+    expect((await res.json()).mealsHidden).toBe(true);
+
+    const show = await callFunction("updateWeddingLive", { mealsHidden: false }, couple);
+    expect(show.status).toBe(200);
+    expect((await liveDoc().get()).get("mealsHidden")).toBe(false);
+  });
+
+  it("refuses a coordinator, a DJ and a guest, and a non-boolean", async () => {
+    for (const claims of [{ role: "coordinator" }, { role: "dj" }, {}]) {
+      const res = await callFunction(
+        "updateWeddingLive",
+        { mealsHidden: true },
+        forgedToken(freshUid("staff"), claims)
+      );
+      expect(res.status).toBe(403);
+    }
+    const bad = await callFunction(
+      "updateWeddingLive",
+      { mealsHidden: "yes" },
+      forgedToken(freshUid("staff"), { role: "couple" })
+    );
+    expect(bad.status).toBe(400);
+    expect((await liveDoc().get()).exists).toBe(false);
+  });
+});
+
 describe("updateWeddingLive stream/chatOpen", () => {
   const VIDEO_ID = "dQw4w9WgXcQ";
   const liveDoc = () => adminDb().collection("config").doc("live");

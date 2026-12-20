@@ -46,6 +46,8 @@ export interface LiveConfigUpdate {
    * Couple rank, like the times.
    */
   hiddenEventIds?: string[];
+  /** Take the meals off every guest screen (`true`) or show them. Couple rank. */
+  mealsHidden?: boolean;
   /**
    * The ceremony's live stream (an 11-character YouTube video id). `null`
    * clears it. Couple rank.
