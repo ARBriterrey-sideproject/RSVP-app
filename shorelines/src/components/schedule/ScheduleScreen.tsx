@@ -41,6 +41,7 @@ import {
   type Lookup,
 } from "@/i18n/weddingCopy";
 import { DressColours } from "@/components/DressColours";
+import { EventInfoSheet } from "@/components/event/EventInfoSheet";
 import { BOTTOM_TAB_BAR_HEIGHT } from "@/components/nav/BottomTabBar";
 import { AppShell } from "@/components/layout/AppShell";
 import { SingleWave } from "@/components/motifs";
@@ -98,11 +99,13 @@ function EventCard({
   t,
   locale,
   timeZone,
+  infoLabel,
 }: {
   event: WeddingEvent;
   t: Lookup;
   locale: string;
   timeZone: string;
+  infoLabel: string;
 }) {
   const tl = useTranslations("landing");
   const copy = eventCopy(t, event);
@@ -137,6 +140,9 @@ function EventCard({
         seeLabel={tl("seeColours")}
         hideLabel={tl("hideColours")}
       />
+      <div className="relative">
+        <EventInfoSheet event={event} label={infoLabel} />
+      </div>
     </div>
   );
 }
@@ -147,12 +153,14 @@ function WeddingCard({
   locale,
   timeZone,
   mainEventLabel,
+  infoLabel,
 }: {
   event: WeddingEvent;
   t: Lookup;
   locale: string;
   timeZone: string;
   mainEventLabel: string;
+  infoLabel: string;
 }) {
   const tl = useTranslations("landing");
   const copy = eventCopy(t, event);
@@ -189,6 +197,9 @@ function WeddingCard({
         seeLabel={tl("seeColours")}
         hideLabel={tl("hideColours")}
       />
+      <div className="relative">
+        <EventInfoSheet event={event} label={infoLabel} tone="onDark" />
+      </div>
     </div>
   );
 }
@@ -295,6 +306,7 @@ function DaySection({
   timeZone,
   t,
   mainEventLabel,
+  infoLabel,
   signOff,
   registerRef,
 }: {
@@ -303,6 +315,13 @@ function DaySection({
   timeZone: string;
   t: Lookup;
   mainEventLabel: string;
+  /**
+   * Resolved by the parent from the `eventInfo` namespace, threaded rather than
+   * looked up here for the same reason `mainEventLabel` is: the cards take
+   * their `wedding`-scoped translator as `t`, and a second translator wired
+   * into the same components would be a second convention for one string.
+   */
+  infoLabel: string;
   signOff: string | null;
   registerRef: (el: HTMLDivElement | null) => void;
 }) {
@@ -347,6 +366,7 @@ function DaySection({
                     locale={locale}
                     timeZone={timeZone}
                     mainEventLabel={mainEventLabel}
+                    infoLabel={infoLabel}
                   />
                 ) : (
                   <EventCard
@@ -354,6 +374,7 @@ function DaySection({
                     t={t}
                     locale={locale}
                     timeZone={timeZone}
+                    infoLabel={infoLabel}
                   />
                 )}
               </div>
@@ -390,6 +411,7 @@ export function ScheduleScreen({
 }) {
   const t = useTranslations("schedule");
   const tWedding = useTranslations("wedding");
+  const tInfo = useTranslations("eventInfo");
   const locale = useLocale();
   const timeZone = config.dates.timeZone;
 
@@ -532,6 +554,7 @@ export function ScheduleScreen({
               timeZone={timeZone}
               t={tWedding}
               mainEventLabel={t("mainEvent")}
+              infoLabel={tInfo("learnMore")}
               signOff={dayIndex === days.length - 1 ? t("signOff") : null}
               registerRef={(el) => {
                 if (el) {

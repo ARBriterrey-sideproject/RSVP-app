@@ -11,6 +11,18 @@
     "description": "Barefoot on the same stretch of sand."
   },
   "wedding": {},
+  "eventInfo": {
+    "learnMore": "About this event",
+    "learnMoreShort": "Info",
+    "close": "Close",
+    "about": "What it is",
+    "dress": "What to wear",
+    "expect": "What to expect",
+    "tip": "A tip",
+    "timing": "Why the timing matters",
+    "rituals": "Rituals to watch for",
+    "etiquette": "A couple of etiquette notes"
+  },
   "nav": {
     "today": "Today",
     "schedule": "Schedule",
@@ -172,7 +184,8 @@
       "eligibleTitle": "Your days with us"
     },
     "gettingThere": {
-      "title": "Getting there"
+      "title": "Getting there",
+      "subtitle": "Where your first event is"
     },
     "viewInvitation": "See the invitation",
     "signOff": "we can't wait to have you there"
