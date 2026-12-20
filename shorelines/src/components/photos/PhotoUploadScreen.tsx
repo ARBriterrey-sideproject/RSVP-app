@@ -17,19 +17,17 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslations } from "next-intl";
-import { onAuthStateChanged, signInAnonymously } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import { BOTTOM_TAB_BAR_HEIGHT } from "@/components/nav/BottomTabBar";
 import { AppShell } from "@/components/layout/AppShell";
 import { getFirebase } from "@/lib/firebase/client";
+import { watchGuestSession } from "@/lib/firebase/guestSession";
 import { uploadPhoto } from "@/lib/firebase/photos";
 import { acceptEventTerms, hasAcceptedEventTerms } from "@/lib/firebase/terms";
 import { termsStorageKey } from "@/lib/terms";
 import { eventsForTier, isTier, tierCode, type Tier } from "@/content/wedding";
 import { eventCopy } from "@/i18n/weddingCopy";
 import type { WeddingConfig, WeddingEvent } from "@/content/schema";
-
-let signInStarted = false;
 
 // localStorage copy of the terms tick (`terms:v1`), as an external store.
 const termsLocalListeners = new Set<() => void>();
@@ -76,11 +74,7 @@ export function PhotoUploadScreen({
 
   useEffect(() => {
     const { auth } = getFirebase();
-    if (!auth.currentUser && !signInStarted) {
-      signInStarted = true;
-      void signInAnonymously(auth);
-    }
-    return onAuthStateChanged(auth, async (user) => {
+    return watchGuestSession(auth, async (user) => {
       setUid(user?.uid ?? null);
       if (!user) return;
       const { db } = getFirebase();

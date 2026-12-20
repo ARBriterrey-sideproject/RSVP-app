@@ -25,12 +25,13 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { onAuthStateChanged, signInAnonymously, type User } from "firebase/auth";
+import type { User } from "firebase/auth";
 import { onSnapshot } from "firebase/firestore";
 import { BOTTOM_TAB_BAR_HEIGHT } from "@/components/nav/BottomTabBar";
 import { AppShell } from "@/components/layout/AppShell";
 import { useGuestRsvp } from "@/components/today/useGuestRsvp";
 import { getFirebase } from "@/lib/firebase/client";
+import { isVerified, watchGuestSession } from "@/lib/firebase/guestSession";
 import {
   chatMessagesQuery,
   conciergeRoomId,
@@ -44,18 +45,6 @@ import { rsvpHref, type Tier } from "@/content/wedding";
 type RoomTab = "group" | "concierge";
 
 const MAX_CHAT_LEN = 500;
-
-// Module-level, not component state, so React Strict Mode's double-invoke
-// can't fire signInAnonymously twice — same guard PollsScreen uses.
-let signInStarted = false;
-
-/**
- * Same test as RsvpFlow's `isVerified`: an anonymous session from /polls,
- * /photos or this screen is a session, not a proven number.
- */
-function isVerified(user: User | null): boolean {
-  return user !== null && !user.isAnonymous;
-}
 
 /** The message keys under `chat.errors` — never a raw server code. */
 type ChatErrorKey =
@@ -120,15 +109,7 @@ export function ChatScreen({ tier, chatOpen }: { tier: Tier; chatOpen: boolean }
 
   useEffect(() => {
     const { auth } = getFirebase();
-    return onAuthStateChanged(auth, (next) => {
-      if (!next && !signInStarted) {
-        signInStarted = true;
-        // A failed sign-in (flaky venue network) must be retryable.
-        signInAnonymously(auth).catch(() => {
-          signInStarted = false;
-        });
-        return;
-      }
+    return watchGuestSession(auth, (next) => {
       setUser(next);
       setAuthSettled(true);
     });
