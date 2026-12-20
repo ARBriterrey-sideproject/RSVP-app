@@ -35,6 +35,12 @@
     "body": "This opens once the wedding weekend begins.",
     "cta": "Back to the invite"
   },
+  "guestAuth": {
+    "signedInAs": "Signed in as {who}",
+    "notYou": "Not you?",
+    "signOut": "Sign out",
+    "signingOut": "Signing out…"
+  },
   "chat": {
     "title": "Chat",
     "tabEveryone": "Everyone",
@@ -62,8 +68,17 @@
       "notFound": "That message is no longer here.",
       "invalid": "That message couldn’t be sent. Check it and try again.",
       "sendFailed": "That didn’t send. Try again.",
-      "reportFailed": "That report didn’t go through. Try again."
-    }
+      "reportFailed": "That report didn’t go through. Try again.",
+      "anonymousOff": "Anonymous posting is switched off right now — your message will show your name."
+    },
+    "signInTitle": "Sign in to join the chat",
+    "signInBody": "Signing in lets you talk with everyone and message the coordinators.",
+    "signInCta": "Sign in",
+    "anonymousToggle": "Post anonymously",
+    "anonymousHint": "others see “Anonymous”. The coordinators can still see it’s you.",
+    "anonymousName": "Anonymous",
+    "youAnonymously": "You, anonymously",
+    "placeholderAnonymous": "Message everyone anonymously"
   },
   "memories": {
     "back": "Back",
@@ -82,7 +97,14 @@
     "closed": "Closed",
     "closedSection": "Closed polls",
     "voteCount": "{count, plural, =0 {No votes yet} =1 {1 vote} other {# votes}}",
-    "voteFailed": "That didn’t send. Try again."
+    "voteFailed": "That didn’t send. Try again.",
+    "turnout": "{count} of {total} have voted",
+    "opensAtStart": "Opens when {event} starts",
+    "voted": "You voted for {choice}. Results show when the poll closes.",
+    "signInToVote": "Sign in to vote.",
+    "upcomingSection": "Coming up",
+    "rsvpCheck": "Before you vote, tell us whether you RSVP'd.",
+    "rsvpCheckLink": "Answer now"
   },
   "photos": {
     "title": "Photos",
@@ -304,16 +326,33 @@
     },
     "songRequests": {
       "title": "Song requests",
-      "body": "Tell the DJ what to play at {event}.",
-      "cta": "Request a song",
+      "body": "Add a song or upvote what's queued for {event}. Most votes play first.",
+      "cta": "See the queue",
       "overrideNote": "Normally closed by now — open a little longer tonight.",
-      "titleLabel": "Song title",
+      "signIn": "Sign in to request a song",
+      "searchLabel": "Search a song or artist",
+      "searching": "Searching…",
+      "noResults": "No matches found. You can still send it as typed.",
+      "searchFailed": "Search isn’t available right now. You can still send it as typed.",
+      "asTyped": "Request “{query}” as typed",
+      "change": "Change",
       "artistLabel": "Artist (optional)",
       "noteLabel": "Note for the DJ (optional)",
       "submit": "Send request",
       "submitting": "Sending…",
       "sendFailed": "That didn’t send. Try again.",
-      "sent": "Sent — thanks!"
+      "sent": "Sent — thanks!",
+      "close": "Close",
+      "queueHeading": "Up next",
+      "loading": "Loading the queue…",
+      "queueEmpty": "No songs yet. Be the first.",
+      "upvote": "Upvote {song}",
+      "removeVote": "Remove your vote for {song}",
+      "voteFailed": "That vote didn't go through. Try again.",
+      "addHeading": "Add a song",
+      "merged": "Already in the queue, so your request was added to it.",
+      "nowPlaying": "Now playing",
+      "artworkCredit": "Artwork: Apple Music"
     }
   },
   "upcoming": {
@@ -510,6 +549,44 @@
       "androidBody": "Tap ⋮ in Chrome, then \"Add to home screen\" or \"Install\".",
       "cta": "Add to home screen",
       "dismiss": "Dismiss"
+    }
+  },
+  "join": {
+    "title": "Join the celebration",
+    "intro": "Sign in to chat, share photos, vote in polls and request songs during the wedding.",
+    "checking": "One moment…",
+    "google": "Continue with Google",
+    "signingIn": "Signing in…",
+    "or": "or",
+    "usePhone": "Use my phone number instead",
+    "numberLabel": "Mobile number",
+    "numberHint": "We’ll text you a code. Indian numbers need no country code.",
+    "codeIntro": "Enter the 6-digit code we sent to {phone}.",
+    "codeLabel": "6-digit code",
+    "send": "Send code",
+    "sending": "Sending…",
+    "verify": "Verify",
+    "verifying": "Verifying…",
+    "resend": "Resend code",
+    "changeNumber": "Change number",
+    "footnote": "This isn’t an RSVP — it just lets you into the live features.",
+    "signedInTitle": "You’re in",
+    "signedInBody": "Taking you to the celebration…",
+    "continue": "Continue",
+    "rsvpCheckTitle": "Did you RSVP?",
+    "rsvpCheckBody": "If you replied to the invitation with your phone number, sign in with that number so your votes are only counted once.",
+    "rsvpCheckYes": "Yes, use my RSVP number",
+    "rsvpCheckNo": "No, I didn't RSVP",
+    "rsvpCheckNumberHint": "The number you RSVP'd with. We'll text you a code.",
+    "rsvpCheckBack": "Back",
+    "switching": "Finding your RSVP…",
+    "errors": {
+      "generic": "Something went wrong. Please try again.",
+      "badNumber": "Please enter a valid mobile number.",
+      "badCode": "That code isn’t right. Check it and try again.",
+      "expired": "That code has expired. Ask for a new one.",
+      "tooMany": "Too many attempts. Please wait a little and try again.",
+      "network": "Can’t connect. Check your internet and try again."
     }
   },
   "shared": {

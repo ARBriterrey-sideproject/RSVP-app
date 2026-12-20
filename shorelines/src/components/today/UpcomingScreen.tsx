@@ -34,6 +34,7 @@ import {
 } from "@/content/wedding";
 import { eventCopy, override } from "@/i18n/weddingCopy";
 import { BOTTOM_TAB_BAR_HEIGHT } from "@/components/nav/BottomTabBar";
+import { GuestSignOut } from "@/components/auth/GuestSignOut";
 import { AppShell } from "@/components/layout/AppShell";
 import { LocationCard } from "@/components/invite/LocationCard";
 import { MorphSurface } from "@/components/ui/morph-surface";
@@ -252,6 +253,7 @@ export function UpcomingScreen({
           <p className="mt-1 font-display text-[19px] leading-none text-driftwood-faint">
             {t("signOff")}
           </p>
+          <GuestSignOut className="mt-5" />
         </div>
       </div>
       {perEventAttendance && <InstallBanner recoveryCode={recoveryCode} />}

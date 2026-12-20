@@ -126,14 +126,14 @@ const PANELS = [
     title: "Live chat",
     description: "The group room, plus every guest's private thread with you.",
     group: "Live & engagement",
-    render: () => <LiveChatPanel />,
+    render: ({ overlay }) => <LiveChatPanel overlay={overlay} />,
   },
   {
     capability: "managePolls",
     title: "Polls",
     description: "Ask the room something. Watch the answers come in live.",
     group: "Live & engagement",
-    render: ({ config }) => <PollsPanel config={config} />,
+    render: ({ config, overlay }) => <PollsPanel config={config} overlay={overlay} />,
   },
   {
     capability: "viewSongRequests",

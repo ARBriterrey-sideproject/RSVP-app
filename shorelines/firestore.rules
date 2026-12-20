@@ -40,6 +40,8 @@ service cloud.firestore {
      *   photographer     a lane, not a rung: ranks 0 on the ladder and passes
      *                    only isPhotographer(), i.e. isReviewer() and the
      *                    slideshow read.
+     *   dj               a lane too: ranks 0 on the ladder and passes only
+     *                    isDj(), i.e. the song queue (songRequests, songVotes).
      *
      * An unknown or absent role ranks 0, so a signed-in stranger gets nothing.
      */
@@ -70,6 +72,15 @@ service cloud.firestore {
     function ownsCamera(camera) {
       return isStaff() ||
         (isPhotographer() && camera in request.auth.token.get('cameras', []));
+    }
+
+    /**
+     * The DJ lane: the dj role, or coordinator and up. Use ONLY for the song
+     * queue (songRequests, songVotes): a DJ ranks 0 on the ladder and sees
+     * nothing about guests.
+     */
+    function isDj() {
+      return isStaff() || (hasAccount() && request.auth.token.get('role', '') == 'dj');
     }
 
     /**
@@ -170,17 +181,48 @@ service cloud.firestore {
     }
 
     // ---- Polls (v2) --------------------------------------------------------
+    // Staff (coordinator and up) write the question, options and settings.
+    // Everything that moves a poll along (status, openedAt, voteCount,
+    // eligibleCount, closedAt, closeReason) is the server's: a new poll must
+    // start "scheduled", and an edit may touch only the authored fields.
+    // See "Live polls" in functions/src/index.ts.
     match /polls/{pollId} {
       allow read: if isSignedIn();
-      allow write: if isCouple();
+      allow create: if isStaff()
+        && request.resource.data.status == 'scheduled'
+        && request.resource.data.keys().hasOnly(
+          ['question', 'options', 'eventId', 'settings', 'status', 'createdAt', 'createdBy']);
+      allow update: if isStaff()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['question', 'options', 'settings']);
+      allow delete: if isStaff();
     }
 
-    // One vote per uid per poll is enforced by the compound doc
-    // id (`{pollId}_{ownerUid}`) plus the castVote callable's `.create()`, which
-    // throws if that id already exists — no transaction needed. Reads are open
-    // to signed-in guests so results render live.
+    // Vote counts. Hidden from guests until the poll closes — that's the
+    // reveal. Staff see them live.
+    match /pollTallies/{pollId} {
+      allow read: if isStaff()
+        || (isSignedIn()
+          && get(/databases/$(database)/documents/polls/$(pollId)).data.status == 'closed');
+      allow write: if false;
+    }
+
+    // One vote per uid per poll: the doc id is `{pollId}_{ownerUid}` and the
+    // castVote callable refuses if it exists. A guest may read only their own
+    // vote (to show "you voted"), so nobody can tally the rest early.
     match /pollVotes/{voteId} {
-      allow read: if isSignedIn();
+      allow get: if isSignedIn() && voteId.matches('.+_' + request.auth.uid);
+      allow write: if false;
+    }
+
+    // Which venue Google sign-ins answered "did you RSVP?". Server only.
+    match /venueCheckIns/{uid} {
+      allow read, write: if false;
+    }
+
+    // Walk-in counts per event, for polls whose voter pool includes them.
+    match /pollPools/{eventId}/{document=**} {
+      allow read: if isStaff();
       allow write: if false;
     }
 
@@ -198,13 +240,34 @@ service cloud.firestore {
     }
 
     // ---- Song requests (v2) ------------------------------------------------
-    // Cutoff (1 hour before the event, or open indefinitely if the couple/admin
-    // has set config/live.songRequestsOverride) is checked server-side in the
+    // Cutoff (30 minutes before the event, or open indefinitely if staff have
+    // set config/live.songRequestsOverride) is checked server-side in the
     // submitSongRequest callable, against the event's real, overlay-adjusted
     // start time — never against anything the client sends.
     match /songRequests/{requestId} {
-      // Whoever is running the music on the night — coordinator included.
-      allow read: if isStaff();
+      // Whoever is running the music on the night — the DJ and up.
+      allow read: if isDj();
+      allow write: if false;
+    }
+
+    // The public, upvotable queue. One doc per distinct song per event (doc id
+    // is derived from the title, so duplicate requests merge server-side). It
+    // carries no uid and no note — those stay in staff-only songRequests —
+    // so any signed-in guest may read it. Every write goes through
+    // submitSongRequest / setSongVote, which is where one-vote-per-song lives.
+    match /songQueue/{songId} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    // One doc per vote: songVotes/{songId}_{uid}. Its existence IS the vote,
+    // written and deleted only by setSongVote's transaction. A guest may read
+    // their own votes (to colour the arrows they've tapped), never anyone
+    // else's: `get` by the uid suffix on the id, `list` only when the query
+    // itself is filtered to their own ownerUid.
+    match /songVotes/{voteId} {
+      allow get: if isDj() || (isSignedIn() && voteId.matches('.*_' + request.auth.uid));
+      allow list: if isDj() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
       allow write: if false;
     }
 
@@ -270,6 +333,15 @@ service cloud.firestore {
     // query, so widening this past isStaff() would only grant a guest the one
     // thing the nested rule exists to withhold — everyone else's DMs.
     match /{path=**}/messages/{messageId} {
+      allow read: if isStaff();
+      allow write: if false;
+    }
+
+    // Who really sent each anonymous group-chat post, keyed by message id.
+    // Written only by sendChatMessage (in the same batch as the post) and
+    // deleted with it by moderateChatMessage. Staff only: a guest reading this
+    // would undo anonymous posting for everyone.
+    match /chatAnonAuthors/{messageId} {
       allow read: if isStaff();
       allow write: if false;
     }

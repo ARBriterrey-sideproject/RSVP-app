@@ -162,6 +162,7 @@ function decodeOverlay(raw: unknown): WeddingOverlay | null {
       typeof raw.songRequestsOverride === "boolean"
         ? raw.songRequestsOverride
         : undefined,
+    songQueueOffEventIds: asKnownEventIds(raw.songQueueOffEventIds),
     hiddenEventIds: asKnownEventIds(raw.hiddenEventIds),
     stream: asStream(raw.stream),
     chatOpen: typeof raw.chatOpen === "boolean" ? raw.chatOpen : true,
@@ -181,6 +182,12 @@ function decodeOverlay(raw: unknown): WeddingOverlay | null {
       raw.photographerGalleryUrl.startsWith("https://")
         ? raw.photographerGalleryUrl
         : undefined,
+    chatAnonymousOff:
+      typeof raw.chatAnonymousOff === "boolean" ? raw.chatAnonymousOff : undefined,
+    pollWalkInsAtJoinOff:
+      typeof raw.pollWalkInsAtJoinOff === "boolean" ? raw.pollWalkInsAtJoinOff : undefined,
+    venueRsvpCheckOff:
+      typeof raw.venueRsvpCheckOff === "boolean" ? raw.venueRsvpCheckOff : undefined,
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : undefined,
     updatedBy: typeof raw.updatedBy === "string" ? raw.updatedBy : undefined,
   };

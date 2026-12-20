@@ -414,6 +414,12 @@ export interface WeddingOverlay {
    */
   songRequestsOverride?: boolean;
   /**
+   * Events whose song queue the admin has switched off on the dashboard.
+   * Absent or empty means every event has one. Enforced server-side in
+   * submitSongRequest / setSongVote; guests' screens just hide the banner.
+   */
+  songQueueOffEventIds?: string[];
+  /**
    * Ceremonies the couple have hidden from guests — for one they aren't sure
    * will happen. `applyOverlay` drops them below every derivation, so every
    * guest screen loses them at once; the dashboard reads with `includeHidden`.
@@ -441,6 +447,22 @@ export interface WeddingOverlay {
   originalDownloads?: boolean;
   /** YYYY-MM-DD; how long the gallery stays online. Admin rank (an extension). */
   galleryKeepUntil?: string;
+  /**
+   * Coordinators have switched anonymous posting off in the group chat.
+   * Absent or `false` means guests may post as "Anonymous". Enforced in
+   * sendChatMessage; the chat screen just hides the switch.
+   */
+  chatAnonymousOff?: boolean;
+  /**
+   * Admin: count a poll walk-in only once they open the polls page, not as
+   * soon as they sign in at the venue QR. Absent or `false` = at the QR.
+   */
+  pollWalkInsAtJoinOff?: boolean;
+  /**
+   * Admin: stop asking Google sign-ins at the venue whether they already
+   * RSVP'd by phone. Absent or `false` = ask, so nobody is counted twice.
+   */
+  venueRsvpCheckOff?: boolean;
   /** ISO 8601. Written server-side; shown in the dashboard as "last edited". */
   updatedAt?: string;
   /** The staff uid that last wrote this. Audit only, never rendered to guests. */

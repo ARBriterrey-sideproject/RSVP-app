@@ -147,6 +147,20 @@ export function songRequestsOverride(
   return overlay?.songRequestsOverride === true;
 }
 
+/** Event ids whose song queue is switched off. Absent means none are. */
+export function songQueueOffEventIds(
+  overlay: WeddingOverlay | null | undefined
+): string[] {
+  return overlay?.songQueueOffEventIds ?? [];
+}
+
+/** Whether guests may post anonymously in the group chat. On unless switched off. */
+export function chatAnonymousAllowed(
+  overlay: WeddingOverlay | null | undefined
+): boolean {
+  return overlay?.chatAnonymousOff !== true;
+}
+
 function mergeEvents(
   events: WeddingEvent[],
   overlay: WeddingOverlay

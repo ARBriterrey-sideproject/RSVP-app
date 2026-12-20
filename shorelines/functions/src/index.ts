@@ -31,6 +31,7 @@ import {
   hasPhotoAccess,
   parseHttpsUrl,
   parseInstant,
+  isDj,
   rankOf,
   rejectPhotographer,
   rosterIdentity,
@@ -38,6 +39,13 @@ import {
   saveDerivedCopy,
   storageTokenUrl,
 } from "./shared";
+import { onSchedule } from "firebase-functions/v2/scheduler";
+import {
+  closeReason,
+  parsePollSettings,
+  type CloseReason,
+  type PollSettings,
+} from "./pollRules";
 
 const TIERS = ["full", "wedding_only", "reception_only"] as const;
 type Tier = (typeof TIERS)[number];
@@ -58,7 +66,7 @@ const LOCALES = ["en", "hi", "kn", "or"] as const;
  * six lines for a six-person wedding, and it can't be edited by anything that
  * compromises the app — only by someone who can already deploy.
  *
- * Set STAFF_ROSTER as JSON: {"bride@example.com":"couple","dj@example.com":"coordinator"}
+ * Set STAFF_ROSTER as JSON: {"bride@example.com":"couple","dj@example.com":"dj"}
  * Locally that lives in functions/.env.local (emulator-only, never deployed).
  */
 function staffRoster(): Record<string, StaffRole> {
@@ -1532,7 +1540,7 @@ const CHAT_COOLDOWN_MS = 3_000;
 const MAX_CHAT_LEN = 500;
 const MAX_SONG_LEN = 120;
 const MAX_ARTIST_LEN = 120;
-const SONG_REQUEST_CUTOFF_MS = 60 * 60 * 1000;
+const SONG_REQUEST_CUTOFF_MS = 30 * 60 * 1000;
 
 /**
  * Whether the caller proved a phone number — what the RSVP gate requires and
@@ -1574,10 +1582,12 @@ export const sendChatMessage = onCall(
     const rank = rankOf(request.auth?.token.role);
     const isStaffCaller = rank >= RANK.coordinator;
 
-    const { roomId, text, name } = (request.data ?? {}) as {
+    const { roomId, text, name, anonymous, messageId } = (request.data ?? {}) as {
       roomId?: unknown;
       text?: unknown;
       name?: unknown;
+      anonymous?: unknown;
+      messageId?: unknown;
     };
     assert(
       typeof roomId === "string" && isValidRoomId(roomId),
@@ -1613,6 +1623,43 @@ export const sendChatMessage = onCall(
       throw new HttpsError("permission-denied", "verify_required");
     }
 
+    // `null` counts as absent: the callable SDK sends an `undefined` field as null.
+    assert(
+      anonymous == null || typeof anonymous === "boolean",
+      "anonymous must be true or false"
+    );
+    const isAnonymous = anonymous === true;
+    // The client may pick the message id (a Firestore auto-id it generated) so
+    // it knows which post is its own before the snapshot arrives — needed for
+    // anonymous posts, which carry no uid to recognise them by. `create`
+    // below refuses an id that is already taken, so it can't overwrite.
+    assert(
+      messageId == null ||
+        (typeof messageId === "string" && /^[A-Za-z0-9]{20}$/.test(messageId)),
+      "messageId is not recognised"
+    );
+    if (isAnonymous) {
+      // Staff speak for the wedding and must stay identifiable, and a
+      // concierge thread is already private to the guest and the coordinators,
+      // so there is nobody to be anonymous from.
+      assert(!isStaffCaller, "Staff can't post anonymously.");
+      assert(roomId === "group", "Anonymous posts are for the group room only.");
+      // Anonymous to other guests, never to staff: a guest who only holds a
+      // throwaway anonymous session has no phone or Google account behind it,
+      // so staff would have nobody to find. They can still post by name.
+      if (request.auth?.token.firebase?.sign_in_provider === "anonymous") {
+        throw new HttpsError(
+          "failed-precondition",
+          "Sign in with your phone or Google to post anonymously."
+        );
+      }
+      const live = await db.collection("config").doc("live").get();
+      if (live.get("chatAnonymousOff") === true) {
+        // A code, not a sentence: the chat screen maps it to a translated line.
+        throw new HttpsError("failed-precondition", "anonymous_off");
+      }
+    }
+
     // Length first: the profanity regexes must never run over unbounded text.
     const cleanText = cleanString(text, MAX_CHAT_LEN, "text");
     if (isGroupRoom && !isStaffCaller && isProfane(cleanText)) {
@@ -1643,27 +1690,72 @@ export const sendChatMessage = onCall(
       await cooldownRef.set({ lastSentAt: FieldValue.serverTimestamp() });
     }
 
-    const ref = await db
-      .collection("chats")
-      .doc(roomId)
-      .collection("messages")
-      .add({
-        ownerUid: uid,
-        authorRole: isStaffCaller ? "staff" : "guest",
-        name: displayName,
-        text: cleanText,
-        createdAt: FieldValue.serverTimestamp(),
-        flagged: false,
-        // Guests read the group room through `where("hidden", "==", false)`,
-        // and the rules refuse them any message without it — so every message
-        // is born with the field, never left to default.
-        hidden: false,
-        reportCount: 0,
-      });
+    const messages = db.collection("chats").doc(roomId).collection("messages");
+    const ref = typeof messageId === "string" ? messages.doc(messageId) : messages.doc();
+
+    if (!isAnonymous) {
+      await refuseTakenId(
+        ref.create({
+          ownerUid: uid,
+          authorRole: isStaffCaller ? "staff" : "guest",
+          name: displayName,
+          text: cleanText,
+          createdAt: FieldValue.serverTimestamp(),
+          flagged: false,
+          // Guests read the group room through `where("hidden", "==", false)`,
+          // and the rules refuse them any message without it.
+          hidden: false,
+          reportCount: 0,
+        })
+      );
+      return { ok: true, id: ref.id };
+    }
+
+    /*
+     * Anonymous: the message every guest can read carries no uid and no name —
+     * a uid there would undo the whole thing, because the same guest's named
+     * messages carry it too. Who really sent it goes in chatAnonAuthors, which
+     * the rules let staff read and nobody write, so a coordinator can still
+     * see who is behind a post and moderate it. One batch, so there is never
+     * an anonymous message whose author staff can't find.
+     */
+    const batch = db.batch();
+    batch.create(ref, {
+      ownerUid: null,
+      authorRole: "guest",
+      name: "Anonymous",
+      anonymous: true,
+      text: cleanText,
+      createdAt: FieldValue.serverTimestamp(),
+      flagged: false,
+      // Guests read the group room through `where("hidden", "==", false)`,
+      // and the rules refuse them any message without it.
+      hidden: false,
+      reportCount: 0,
+    });
+    batch.set(db.collection("chatAnonAuthors").doc(ref.id), {
+      roomId,
+      ownerUid: uid,
+      name: displayName,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    await refuseTakenId(batch.commit());
 
     return { ok: true, id: ref.id };
   }
 );
+
+/** A client-picked message id that's already in use is a clean 409, not a 500. */
+async function refuseTakenId(write: Promise<unknown>): Promise<void> {
+  try {
+    await write;
+  } catch (error) {
+    if ((error as { code?: unknown }).code === 6) {
+      throw new HttpsError("already-exists", "That message id is already taken.");
+    }
+    throw error;
+  }
+}
 
 /**
  * Flag, unflag or delete a chat message. Coordinator and up — the same rank
@@ -1708,7 +1800,11 @@ export const moderateChatMessage = onCall(
     assert(snap.exists, "That message doesn't exist.");
 
     if (action === "delete") {
-      await ref.delete();
+      // An anonymous post's author record goes with it; a no-op otherwise.
+      const batch = db.batch();
+      batch.delete(ref);
+      batch.delete(db.collection("chatAnonAuthors").doc(messageId));
+      await batch.commit();
     } else if (action === "hide" || action === "unhide") {
       // Hidden, not deleted: the message stays for staff (the rules let them
       // read it) and can be put back, while guests stop seeing it at once.
@@ -1720,6 +1816,87 @@ export const moderateChatMessage = onCall(
     return { ok: true, roomId, messageId, action };
   }
 );
+
+/*
+ * ---- Live polls --------------------------------------------------------------
+ *
+ * A poll belongs to one event. Staff write the question, options and settings
+ * straight to `polls/{pollId}` (status "scheduled"); everything after that is
+ * the server's:
+ *
+ *   scheduled → open    when the event's real start time passes (sweepPolls),
+ *                       or staff press "Open now" (setPollState)
+ *   open      → closed  when a close rule in pollRules.ts trips (checked on
+ *                       every vote and every minute), or staff close it
+ *
+ * Answers stay hidden until close. Votes sit in `pollVotes` (a guest can read
+ * only their own) and counts in `pollTallies/{pollId}`, which guests can read
+ * only once the poll is closed. The poll doc carries just `voteCount` and
+ * `eligibleCount` so guests can see "23 of 50 have voted" without seeing how.
+ *
+ * The voter pool (pollRules.ts VoterPool) is either the households that RSVP'd
+ * yes to the event, or those plus walk-ins: any other signed-in, non-anonymous
+ * account that opens the polls page or votes. Walk-ins are counted once per
+ * event in `pollPools/{eventId}` (`walkIns`, plus a `members/{uid}` doc each),
+ * so the pool, and with it every percentage, grows as they turn up. By
+ * default they're counted as soon as they sign in at the venue QR
+ * (venueCheckIn); an admin can switch that to "only once they open the polls
+ * page". A Google sign-in is first asked whether it already RSVP'd by phone,
+ * so one household isn't counted twice (needsRsvpCheck).
+ */
+
+type PollStatus = "scheduled" | "open" | "closed";
+
+function eventStartMs(
+  overlaySnap: FirebaseFirestore.DocumentSnapshot,
+  eventId: string
+): number {
+  return Date.parse(
+    (overlaySnap.get(`events.${eventId}.startsAt`) as string | undefined) ??
+      EVENT_START_TIMES[eventId].startsAt
+  );
+}
+
+function isKnownEvent(eventId: unknown): eventId is string {
+  return (
+    typeof eventId === "string" &&
+    Object.prototype.hasOwnProperty.call(EVENT_START_TIMES, eventId)
+  );
+}
+
+/** Households that replied yes to this event. A count query: no docs are read. */
+async function rsvpYesCount(eventId: string): Promise<number> {
+  const snap = await db
+    .collection("rsvps")
+    .where(`perEventAttendance.${eventId}`, "==", true)
+    .count()
+    .get();
+  return snap.data().count;
+}
+
+function poolSize(
+  settings: PollSettings,
+  rsvpYes: number,
+  walkIns: number
+): number {
+  return settings.voterPool === "everyone" ? rsvpYes + walkIns : rsvpYes;
+}
+
+function tallyCounts(
+  tally: FirebaseFirestore.DocumentSnapshot,
+  options: { id: string }[]
+): number[] {
+  const counts = (tally.get("counts") ?? {}) as Record<string, number>;
+  return options.map((option) => counts[option.id] ?? 0);
+}
+
+function closeFields(reason: CloseReason | "staff") {
+  return {
+    status: "closed" as PollStatus,
+    closedAt: FieldValue.serverTimestamp(),
+    closeReason: reason,
+  };
+}
 
 /**
  * A verified guest reports a group-room message. Two distinct reporters hide
@@ -1785,16 +1962,73 @@ export const reportChatMessage = onCall(
 );
 
 /**
- * One vote per guest per poll, enforced without a transaction: the vote doc's
- * id is deterministically `${pollId}_${ownerUid}`, and `.create()` throws
- * `already-exists` if it's already there — the same trick a transaction would
- * buy, for free, because the id collision IS the invariant.
+ * Open a poll inside a transaction: stamps `openedAt` (the time rule counts
+ * from it) and makes sure its tally exists. Reopening a closed poll keeps the
+ * votes already cast but restarts the clock.
+ */
+function openPollInTx(
+  tx: FirebaseFirestore.Transaction,
+  pollRef: FirebaseFirestore.DocumentReference,
+  tallyRef: FirebaseFirestore.DocumentReference,
+  tally: FirebaseFirestore.DocumentSnapshot,
+  eventId: string,
+  rsvpYes: number,
+  walkIns: number,
+  settings: PollSettings
+) {
+  const total = (tally.get("total") as number | undefined) ?? 0;
+  if (!tally.exists) {
+    tx.set(tallyRef, { pollId: pollRef.id, eventId, counts: {}, total: 0, rsvpYes });
+  } else {
+    tx.update(tallyRef, { rsvpYes });
+  }
+  tx.update(pollRef, {
+    status: "open",
+    openedAt: FieldValue.serverTimestamp(),
+    closedAt: null,
+    closeReason: null,
+    voteCount: total,
+    eligibleCount: Math.max(poolSize(settings, rsvpYes, walkIns), total),
+  });
+}
+
+/**
+ * Adds a non-RSVP account to the event's walk-in count, once. Returns whether
+ * it was new. Must run inside the caller's transaction, after its reads.
+ */
+function addWalkInInTx(
+  tx: FirebaseFirestore.Transaction,
+  poolRef: FirebaseFirestore.DocumentReference,
+  memberRef: FirebaseFirestore.DocumentReference,
+  member: FirebaseFirestore.DocumentSnapshot
+): boolean {
+  if (member.exists) return false;
+  tx.set(memberRef, { joinedAt: FieldValue.serverTimestamp() });
+  tx.set(poolRef, { walkIns: FieldValue.increment(1) }, { merge: true });
+  return true;
+}
+
+function isAnonymous(
+  auth: { token: { firebase?: { sign_in_provider?: string } } } | undefined
+): boolean {
+  return auth?.token.firebase?.sign_in_provider === "anonymous";
+}
+
+/**
+ * One vote per guest per poll. The vote doc's id is `${pollId}_${uid}`, and
+ * the transaction refuses if it already exists. The same transaction bumps the
+ * tally and checks the close rules, so the vote that settles a poll is the
+ * one that closes it, and no vote can land after that.
+ *
+ * Who may vote: a household that RSVP'd yes to the poll's event. If the poll's
+ * pool is "everyone", any other signed-in, non-anonymous account may too, and
+ * its first vote (or visit, joinPollPool) adds it to the walk-in count.
  */
 export const castVote = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
     const uid = request.auth?.uid;
-    if (!uid) {
+    if (!uid || isAnonymous(request.auth)) {
       throw new HttpsError("unauthenticated", "Sign in before voting.");
     }
     rejectPhotographer(request.auth);
@@ -1809,41 +2043,583 @@ export const castVote = onCall(
       "optionId is required"
     );
 
-    const pollSnap = await db.collection("polls").doc(pollId).get();
-    assert(pollSnap.exists, "That poll doesn't exist.");
-    assert(pollSnap.get("status") === "open", "That poll is closed.");
-
-    const options =
-      (pollSnap.get("options") as { id: string }[] | undefined) ?? [];
-    assert(
-      options.some((option) => option.id === optionId),
-      "That's not an option on this poll."
-    );
-
-    try {
-      await db
-        .collection("pollVotes")
-        .doc(`${pollId}_${uid}`)
-        .create({
-          pollId,
-          optionId,
-          ownerUid: uid,
-          createdAt: FieldValue.serverTimestamp(),
-        });
-    } catch {
-      throw new HttpsError("already-exists", "You've already voted on this poll.");
+    if (await needsRsvpCheck(request.auth!, await db.collection("config").doc("live").get())) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Tell us whether you RSVP'd before voting.",
+        { reason: "rsvp-check" }
+      );
     }
 
+    const pollRef = db.collection("polls").doc(pollId);
+    const tallyRef = db.collection("pollTallies").doc(pollId);
+    const voteRef = db.collection("pollVotes").doc(`${pollId}_${uid}`);
+
+    return db.runTransaction(async (tx) => {
+      const poll = await tx.get(pollRef);
+      assert(poll.exists, "That poll doesn't exist.");
+      if (poll.get("status") !== "open") {
+        throw new HttpsError("failed-precondition", "That poll isn't open.");
+      }
+      const eventId = poll.get("eventId");
+      assert(isKnownEvent(eventId), "That poll has no event.");
+      const options = (poll.get("options") as { id: string }[] | undefined) ?? [];
+      assert(
+        options.some((option) => option.id === optionId),
+        "That's not an option on this poll."
+      );
+      const settings = parsePollSettings(poll.get("settings"));
+
+      const poolRef = db.collection("pollPools").doc(eventId);
+      const memberRef = poolRef.collection("members").doc(uid);
+      const [tally, vote, rsvp, pool, member] = await Promise.all([
+        tx.get(tallyRef),
+        tx.get(voteRef),
+        tx.get(db.collection("rsvps").doc(uid)),
+        tx.get(poolRef),
+        tx.get(memberRef),
+      ]);
+      if (vote.exists) {
+        throw new HttpsError("already-exists", "You've already voted on this poll.");
+      }
+
+      const repliedYes = rsvp.get(`perEventAttendance.${eventId}`) === true;
+      let walkIns = (pool.get("walkIns") as number | undefined) ?? 0;
+      if (!repliedYes) {
+        if (settings.voterPool !== "everyone") {
+          throw new HttpsError(
+            "permission-denied",
+            "This poll is for guests who RSVP'd to this event."
+          );
+        }
+        if (addWalkInInTx(tx, poolRef, memberRef, member)) walkIns += 1;
+      }
+
+      tx.create(voteRef, {
+        pollId,
+        optionId,
+        ownerUid: uid,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+
+      const counts = tallyCounts(tally, options).map((n, i) =>
+        options[i].id === optionId ? n + 1 : n
+      );
+      const total = counts.reduce((sum, n) => sum + n, 0);
+      const rsvpYes = (tally.get("rsvpYes") as number | undefined) ?? 0;
+      const eligible = Math.max(poolSize(settings, rsvpYes, walkIns), total);
+
+      tx.set(
+        tallyRef,
+        { pollId, eventId, counts: { [optionId]: FieldValue.increment(1) }, total },
+        { merge: true }
+      );
+
+      const openedAt = poll.get("openedAt") as Timestamp | null | undefined;
+      const reason = closeReason({
+        counts,
+        eligible,
+        settings,
+        openedAtMs: openedAt ? openedAt.toMillis() : null,
+        nowMs: Date.now(),
+      });
+      tx.update(pollRef, {
+        voteCount: total,
+        eligibleCount: eligible,
+        ...(reason ? closeFields(reason) : {}),
+      });
+
+      return { ok: true, closed: reason !== null };
+    });
+  }
+);
+
+/**
+ * Adds a non-RSVP account to one event's walk-in count, once. A household that
+ * RSVP'd yes to that event is already in the pool, so it's skipped. Returns
+ * whether the count went up.
+ */
+async function countWalkIn(uid: string, eventId: string): Promise<boolean> {
+  const poolRef = db.collection("pollPools").doc(eventId);
+  const memberRef = poolRef.collection("members").doc(uid);
+  return db.runTransaction(async (tx) => {
+    const [rsvp, member] = await Promise.all([
+      tx.get(db.collection("rsvps").doc(uid)),
+      tx.get(memberRef),
+    ]);
+    if (rsvp.get(`perEventAttendance.${eventId}`) === true) return false;
+    return addWalkInInTx(tx, poolRef, memberRef, member);
+  });
+}
+
+/**
+ * Count a walk-in toward an event's voter pool when they open the polls page.
+ * With the default settings they were usually counted already, when they
+ * signed in at the venue QR (venueCheckIn); this catches anyone who wasn't.
+ * Does nothing for an anonymous session (can't vote).
+ */
+export const joinPollPool = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const uid = request.auth?.uid;
+    if (!uid || isAnonymous(request.auth)) return { counted: false };
+    const { eventId } = (request.data ?? {}) as { eventId?: unknown };
+    assert(isKnownEvent(eventId), "eventId is not a recognised event");
+
+    const counted = await countWalkIn(uid, eventId);
+    if (counted) await refreshOpenPolls(eventId);
+    return { counted };
+  }
+);
+
+/**
+ * Events a guest scanning the venue QR right now is there for: from two hours
+ * before an event starts until an hour after it ends, using the real,
+ * overlay-adjusted times, and leaving out hidden events.
+ */
+function eventsAtVenueNow(
+  overlaySnap: FirebaseFirestore.DocumentSnapshot,
+  nowMs: number
+): string[] {
+  const hidden = effectiveHiddenIds(overlaySnap.get("hiddenEventIds"));
+  return Object.keys(EVENT_START_TIMES).filter((eventId) => {
+    if (hidden.includes(eventId)) return false;
+    const startsAt = eventStartMs(overlaySnap, eventId);
+    const endsAt = Date.parse(
+      (overlaySnap.get(`events.${eventId}.endsAt`) as string | undefined) ??
+        EVENT_START_TIMES[eventId].endsAt
+    );
+    return nowMs >= startsAt - 2 * 60 * 60 * 1000 && nowMs <= endsAt + 60 * 60 * 1000;
+  });
+}
+
+/**
+ * A Google sign-in carries no phone number, so the server can't tell whether
+ * the person behind it already RSVP'd by phone under another account. Unless
+ * an admin switched it off (config/live.venueRsvpCheckOff), such an account
+ * is asked once, at the venue QR, and isn't counted or allowed to vote until
+ * it answers. Saying yes moves them onto their RSVP account (on the phone, in
+ * JoinScreen); saying no is recorded in `venueCheckIns/{uid}`.
+ */
+async function needsRsvpCheck(
+  auth: { uid: string; token: Record<string, unknown> & { firebase?: { sign_in_provider?: string } } },
+  overlaySnap: FirebaseFirestore.DocumentSnapshot
+): Promise<boolean> {
+  if (overlaySnap.get("venueRsvpCheckOff") === true) return false;
+  if (auth.token.firebase?.sign_in_provider !== "google.com") return false;
+  if (auth.token.phone_number) return false;
+  const checkIn = await db.collection("venueCheckIns").doc(auth.uid).get();
+  return !checkIn.exists;
+}
+
+/**
+ * The venue QR's sign-in, after the guest is in. Asks the RSVP question when
+ * needsRsvpCheck says so; otherwise counts them as a walk-in for every event
+ * on at the venue now, unless an admin set walk-ins to count only once they
+ * open the polls page (config/live.pollWalkInsAtJoinOff).
+ *
+ * `declinedRsvp: true` is the guest answering "No, I didn't RSVP".
+ */
+export const venueCheckIn = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const auth = request.auth;
+    if (!auth?.uid || isAnonymous(auth)) {
+      throw new HttpsError("unauthenticated", "Sign in first.");
+    }
+    const { declinedRsvp } = (request.data ?? {}) as { declinedRsvp?: unknown };
+    const overlaySnap = await db.collection("config").doc("live").get();
+
+    if (declinedRsvp === true) {
+      await db
+        .collection("venueCheckIns")
+        .doc(auth.uid)
+        .set({ rsvpCheck: "declined", answeredAt: FieldValue.serverTimestamp() });
+    } else if (await needsRsvpCheck(auth, overlaySnap)) {
+      return { askRsvp: true, counted: [] as string[] };
+    }
+
+    if (overlaySnap.get("pollWalkInsAtJoinOff") === true) {
+      return { askRsvp: false, counted: [] as string[] };
+    }
+    const counted: string[] = [];
+    for (const eventId of eventsAtVenueNow(overlaySnap, Date.now())) {
+      if (await countWalkIn(auth.uid, eventId)) counted.push(eventId);
+    }
+    await Promise.all(counted.map((eventId) => refreshOpenPolls(eventId)));
+    return { askRsvp: false, counted };
+  }
+);
+
+/**
+ * Takes this account back out of every walk-in count, for a guest who has
+ * just proved (by phone, in JoinScreen) that they already RSVP'd under another
+ * account and is about to switch to it. Any event where this account already
+ * voted keeps its count, so the pool never drops below the votes cast.
+ */
+export const releaseWalkIn = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const uid = request.auth?.uid;
+    if (!uid) throw new HttpsError("unauthenticated", "Sign in first.");
+
+    const votes = await db.collection("pollVotes").where("ownerUid", "==", uid).get();
+    const votedEvents = new Set<string>();
+    await Promise.all(
+      votes.docs.map(async (vote) => {
+        const poll = await db.collection("polls").doc(vote.get("pollId") as string).get();
+        const eventId = poll.get("eventId");
+        if (typeof eventId === "string") votedEvents.add(eventId);
+      })
+    );
+
+    const released: string[] = [];
+    for (const eventId of Object.keys(EVENT_START_TIMES)) {
+      if (votedEvents.has(eventId)) continue;
+      const poolRef = db.collection("pollPools").doc(eventId);
+      const memberRef = poolRef.collection("members").doc(uid);
+      const removed = await db.runTransaction(async (tx) => {
+        const member = await tx.get(memberRef);
+        if (!member.exists) return false;
+        tx.delete(memberRef);
+        tx.set(poolRef, { walkIns: FieldValue.increment(-1) }, { merge: true });
+        return true;
+      });
+      if (removed) released.push(eventId);
+    }
+    await Promise.all(released.map((eventId) => refreshOpenPolls(eventId)));
+    return { released };
+  }
+);
+
+/**
+ * Staff controls: open a scheduled poll early, close one by hand, or reopen a
+ * closed one (votes kept, clock restarted). Coordinator and up.
+ */
+export const setPollState = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (rankOf(request.auth?.token.role) < RANK.coordinator) {
+      throw new HttpsError("permission-denied", "Staff only.");
+    }
+    const { pollId, action } = (request.data ?? {}) as {
+      pollId?: unknown;
+      action?: unknown;
+    };
+    assert(typeof pollId === "string" && pollId.length > 0, "pollId is required");
+    assert(action === "open" || action === "close", "action must be open or close");
+
+    const pollRef = db.collection("polls").doc(pollId);
+    const tallyRef = db.collection("pollTallies").doc(pollId);
+    const first = await pollRef.get();
+    assert(first.exists, "That poll doesn't exist.");
+    const eventId = first.get("eventId");
+    assert(isKnownEvent(eventId), "That poll has no event.");
+    const rsvpYes = action === "open" ? await rsvpYesCount(eventId) : 0;
+    const poolRef = db.collection("pollPools").doc(eventId);
+
+    await db.runTransaction(async (tx) => {
+      const [poll, tally, pool] = await Promise.all([
+        tx.get(pollRef),
+        tx.get(tallyRef),
+        tx.get(poolRef),
+      ]);
+      const status = poll.get("status") as PollStatus;
+      if (action === "close") {
+        if (status !== "closed") tx.update(pollRef, closeFields("staff"));
+        return;
+      }
+      if (status === "open") return;
+      openPollInTx(
+        tx,
+        pollRef,
+        tallyRef,
+        tally,
+        eventId,
+        rsvpYes,
+        (pool.get("walkIns") as number | undefined) ?? 0,
+        parsePollSettings(poll.get("settings"))
+      );
+    });
     return { ok: true };
   }
 );
 
 /**
- * A DJ song request. Cutoff is 1 hour before the event's real, possibly
- * overlay-adjusted start time — read the same overlay-first-then-literal way
- * the client does, never trusting a client-sent time — unless the couple/admin
- * has set config/live.songRequestsOverride, which keeps every event's queue
- * open regardless of the clock.
+ * Re-check one open poll against the clock and the current pool size, and
+ * close it if a rule now trips (a time limit ran out, or the pool changed).
+ */
+async function refreshPoll(
+  pollId: string,
+  eventId: string,
+  rsvpYes: number
+): Promise<void> {
+  const pollRef = db.collection("polls").doc(pollId);
+  const tallyRef = db.collection("pollTallies").doc(pollId);
+  const poolRef = db.collection("pollPools").doc(eventId);
+  await db.runTransaction(async (tx) => {
+    const [poll, tally, pool] = await Promise.all([
+      tx.get(pollRef),
+      tx.get(tallyRef),
+      tx.get(poolRef),
+    ]);
+    if (poll.get("status") !== "open") return;
+    const settings = parsePollSettings(poll.get("settings"));
+    const options = (poll.get("options") as { id: string }[] | undefined) ?? [];
+    const counts = tallyCounts(tally, options);
+    const total = counts.reduce((sum, n) => sum + n, 0);
+    const walkIns = (pool.get("walkIns") as number | undefined) ?? 0;
+    const eligible = Math.max(poolSize(settings, rsvpYes, walkIns), total);
+    const openedAt = poll.get("openedAt") as Timestamp | null | undefined;
+    const reason = closeReason({
+      counts,
+      eligible,
+      settings,
+      openedAtMs: openedAt ? openedAt.toMillis() : null,
+      nowMs: Date.now(),
+    });
+    tx.set(tallyRef, { pollId, eventId, rsvpYes }, { merge: true });
+    tx.update(pollRef, {
+      eligibleCount: eligible,
+      ...(reason ? closeFields(reason) : {}),
+    });
+  });
+}
+
+async function refreshOpenPolls(eventId: string): Promise<void> {
+  const open = await db
+    .collection("polls")
+    .where("eventId", "==", eventId)
+    .where("status", "==", "open")
+    .get();
+  if (open.empty) return;
+  const rsvpYes = await rsvpYesCount(eventId);
+  await Promise.all(open.docs.map((doc) => refreshPoll(doc.id, eventId, rsvpYes)));
+}
+
+/**
+ * Every minute: open the polls whose event has started, and close the open
+ * ones whose time is up. Votes close polls on their own; this catches the
+ * rules that trip with nobody voting (time) and refreshes the RSVP count.
+ * Event times come from config/live, same as the song queue's cutoff.
+ */
+export const sweepPolls = onSchedule(
+  { region: REGION, schedule: "every 1 minutes", timeZone: "Asia/Kolkata" },
+  async () => {
+    const snap = await db
+      .collection("polls")
+      .where("status", "in", ["scheduled", "open"])
+      .get();
+    if (snap.empty) return;
+
+    const overlaySnap = await db.collection("config").doc("live").get();
+    const hidden = effectiveHiddenIds(overlaySnap.get("hiddenEventIds"));
+    const nowMs = Date.now();
+    const rsvpByEvent = new Map<string, Promise<number>>();
+    const rsvpFor = (eventId: string) => {
+      if (!rsvpByEvent.has(eventId)) rsvpByEvent.set(eventId, rsvpYesCount(eventId));
+      return rsvpByEvent.get(eventId) as Promise<number>;
+    };
+
+    await Promise.all(
+      snap.docs.map(async (doc) => {
+        const eventId = doc.get("eventId");
+        if (!isKnownEvent(eventId) || hidden.includes(eventId)) return;
+        try {
+          if (doc.get("status") === "open") {
+            await refreshPoll(doc.id, eventId, await rsvpFor(eventId));
+            return;
+          }
+          if (nowMs < eventStartMs(overlaySnap, eventId)) return;
+          const rsvpYes = await rsvpFor(eventId);
+          const tallyRef = db.collection("pollTallies").doc(doc.id);
+          const poolRef = db.collection("pollPools").doc(eventId);
+          await db.runTransaction(async (tx) => {
+            const [poll, tally, pool] = await Promise.all([
+              tx.get(doc.ref),
+              tx.get(tallyRef),
+              tx.get(poolRef),
+            ]);
+            if (poll.get("status") !== "scheduled") return;
+            openPollInTx(
+              tx,
+              doc.ref,
+              tallyRef,
+              tally,
+              eventId,
+              rsvpYes,
+              (pool.get("walkIns") as number | undefined) ?? 0,
+              parsePollSettings(poll.get("settings"))
+            );
+          });
+        } catch (error) {
+          logger.error("sweepPolls: poll failed", { pollId: doc.id, error });
+        }
+      })
+    );
+  }
+);
+
+type SongStatus = "queued" | "playing" | "played" | "removed";
+
+/*
+ * Song identity. DUPLICATED VERBATIM in src/lib/music/songKey.ts — Cloud
+ * Functions can't import from src/, same pattern as `normaliseDietary`. Keep
+ * the two in sync. The server always computes keys itself; it never trusts
+ * one sent by the client.
+ */
+
+/** Fold case and Latin diacritics only — Indic combining marks are meaningful and must survive. */
+function songFold(s: string): string {
+  return s.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase();
+}
+
+/** Punctuation to spaces, whitespace collapsed. \p{M} kept so Devanagari/Odia/Kannada vowel signs survive. */
+function songSquash(s: string): string {
+  return s
+    .replace(/[^\p{L}\p{N}\p{M}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Title-ish text: drops "(From "Film")" / "[Remix]" segments, a trailing
+ * " - Trending Version" style suffix and any "feat./ft." clause.
+ */
+function normaliseSongText(s: string): string {
+  let t = songFold(s);
+  t = t.replace(/\([^)]*\)|\[[^\]]*\]/g, " ");
+  t = t.replace(/\s[-–—]\s.*$/, " ");
+  t = t.replace(/\s(?:feat|ft)\b.*$/, " ");
+  return songSquash(t);
+}
+
+/** First credited artist only: "A, B & C" and "A feat. B" both become "A". */
+function songFirstArtist(artist: string): string {
+  const t = songFold(artist);
+  const first = t.split(/\s*,\s*|\s*&\s*|\s+x\s+|\s+feat\b|\s+ft\b|\s+and\s+/)[0] ?? "";
+  return songSquash(first.replace(/\([^)]*\)|\[[^\]]*\]/g, " "));
+}
+
+/** "title|first artist", both normalised. The identity of a specific recording. */
+function songKey(title: string, artist: string): string {
+  return `${normaliseSongText(title)}|${songFirstArtist(artist ?? "")}`;
+}
+
+/** The title alone, spaces removed too, so "Mr. Brightside" and "mr brightside" meet. */
+function songTitleKey(title: string): string {
+  return normaliseSongText(title).replace(/\s+/g, "");
+}
+
+/**
+ * Queue doc ids are deterministic, so "does this song already exist?" is a
+ * single doc read inside the transaction rather than a query, and two guests
+ * requesting the same song at the same instant land on the same doc.
+ *
+ * Two kinds of id share one shape (`<event>_<24 hex>`):
+ *   - the TITLE id, hash(title key): the first request for a title claims it,
+ *     matched or not. Unmatched requests always land here.
+ *   - the TRACK id, hash(songKey): only used for a matched song whose title
+ *     is already claimed by a *different* artist (two songs, same name).
+ * songKey always contains "|", a title key never does, so they can't collide.
+ */
+function songDocId(eventId: string, key: string): string {
+  const digest = createHash("sha256").update(key).digest("hex");
+  return `${eventId}_${digest.slice(0, 24)}`;
+}
+
+const MAX_ALBUM_LEN = 160;
+
+/** Artwork is hot-linked from Apple's CDN only; anything else is dropped, not rejected. */
+function cleanArtworkUrl(value: unknown): string | null {
+  if (typeof value !== "string" || value.length === 0 || value.length > 500) {
+    return null;
+  }
+  try {
+    const u = new URL(value);
+    if (u.protocol !== "https:") return null;
+    if (!u.hostname.endsWith(".mzstatic.com")) return null;
+    return u.toString();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether the song queue for this event takes requests and votes right now:
+ * until 30 minutes before the event's real, overlay-adjusted start, then
+ * closed — guests should be dancing, not on their phones. Staff can reopen it
+ * with config/live.songRequestsOverride (the "lift cutoff" toggle), which
+ * keeps every event's queue open regardless of the clock.
+ * Times are never taken from the client.
+ */
+function songQueueOpen(
+  overlaySnap: FirebaseFirestore.DocumentSnapshot,
+  eventId: string,
+  nowMs: number
+): boolean {
+  if (overlaySnap.get("songRequestsOverride") === true) return true;
+  const startsAtMs = Date.parse(
+    (overlaySnap.get(`events.${eventId}.startsAt`) as string | undefined) ??
+      EVENT_START_TIMES[eventId].startsAt
+  );
+  return nowMs < startsAtMs - SONG_REQUEST_CUTOFF_MS;
+}
+
+/**
+ * Shared by submitSongRequest and setSongVote. Any signed-in, non-anonymous
+ * account may use the queue — no RSVP needed, so walk-ins who sign in through
+ * the venue QR (/join) can request and vote (owner's call, 2026-12-07). The
+ * event must be real, not hidden, and its queue not switched off on the
+ * dashboard (songQueueOffEventIds).
+ */
+async function assertCanUseSongQueue(
+  auth: { token: { firebase?: { sign_in_provider?: string } } } | undefined,
+  eventId: unknown
+) {
+  if (auth?.token.firebase?.sign_in_provider === "anonymous") {
+    throw new HttpsError("unauthenticated", "Sign in before using the song queue.");
+  }
+  assert(
+    typeof eventId === "string" &&
+      Object.prototype.hasOwnProperty.call(EVENT_START_TIMES, eventId),
+    "eventId is not a recognised event"
+  );
+
+  const overlaySnap = await db.collection("config").doc("live").get();
+  const hidden = effectiveHiddenIds(overlaySnap.get("hiddenEventIds"));
+  assert(!hidden.includes(eventId), "eventId is not a recognised event");
+  const queueOff = overlaySnap.get("songQueueOffEventIds");
+  if (Array.isArray(queueOff) && queueOff.includes(eventId)) {
+    throw new HttpsError("failed-precondition", "There's no song queue for this event.");
+  }
+
+  return { eventId: eventId as string, overlaySnap };
+}
+
+/**
+ * Add a song to an event's public queue (`songQueue`), or merge into the
+ * existing entry for the same song. Every request is also logged privately in
+ * `songRequests` with who asked and their note, for staff — the public queue
+ * carries no uid and no note.
+ *
+ * The phone may first match the request to a real iTunes track (metadata
+ * only: trackId, album, artwork). Which entry a request joins:
+ *   matched  → the entry already holding this exact track (title + first
+ *              artist), else the title's entry if it's unmatched or has the
+ *              same artist (and it gains the track's details), else a new
+ *              entry of its own.
+ *   typed    → the entry for that exact track if the typed artist matches
+ *              one, otherwise the title's entry, new or existing. A typed
+ *              artist is too unreliable to split a song off on its own.
+ * So "kesariya" typed and "Kesariya / Arijit Singh" picked from search end
+ * up as one song, but two different songs that share a name stay apart.
+ *
+ * No per-guest limits (owner's call, 2026-12-07): a guest may add any number
+ * of songs, and asking for the same song again counts again — requestCount
+ * goes up and staff get another log entry. That never touches votes (one per
+ * song per guest, setSongVote) or the order (votes, then first asked).
+ * Requesting does not cast a vote; voting is setSongVote.
  */
 export const submitSongRequest = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
@@ -1854,55 +2630,297 @@ export const submitSongRequest = onCall(
     }
     rejectPhotographer(request.auth);
 
-    const { eventId, title, artist, note } = (request.data ?? {}) as {
-      eventId?: unknown;
-      title?: unknown;
-      artist?: unknown;
-      note?: unknown;
-    };
+    const { eventId: rawEventId, title, artist, note, trackId, album, artworkUrl } =
+      (request.data ?? {}) as {
+        eventId?: unknown;
+        title?: unknown;
+        artist?: unknown;
+        note?: unknown;
+        trackId?: unknown;
+        album?: unknown;
+        artworkUrl?: unknown;
+      };
+    const { eventId, overlaySnap } = await assertCanUseSongQueue(request.auth, rawEventId);
+
     assert(
-      typeof eventId === "string" &&
-        Object.prototype.hasOwnProperty.call(EVENT_START_TIMES, eventId),
-      "eventId is not a recognised event"
+      songQueueOpen(overlaySnap, eventId, Date.now()),
+      "Song requests for this event are closed right now."
     );
 
-    const rsvpSnap = await db.collection("rsvps").doc(uid).get();
+    const cleanTitle = cleanString(title, MAX_SONG_LEN, "title");
+    const cleanArtist = optionalString(artist, MAX_ARTIST_LEN, "artist");
+    const cleanNote = optionalString(note, MAX_NOTE_LEN, "note");
+    const cleanAlbum = optionalString(album, MAX_ALBUM_LEN, "album");
     assert(
-      rsvpSnap.exists && rsvpSnap.get(`perEventAttendance.${eventId}`) === true,
-      "You're not attending that event."
+      trackId === undefined ||
+        trackId === null ||
+        (typeof trackId === "number" && Number.isSafeInteger(trackId) && trackId > 0),
+      "trackId must be a positive integer"
     );
+    const cleanTrackId = typeof trackId === "number" ? trackId : null;
+    const matched = cleanTrackId !== null;
+    // A track without an artist isn't a usable match; treat it as typed.
+    const track = matched && cleanArtist
+      ? {
+          trackId: cleanTrackId,
+          album: cleanAlbum,
+          artworkUrl: cleanArtworkUrl(artworkUrl),
+        }
+      : null;
 
-    const overlaySnap = await db.collection("config").doc("live").get();
-    const hidden = effectiveHiddenIds(overlaySnap.get("hiddenEventIds"));
-    assert(
-      !hidden.includes(eventId),
-      "eventId is not a recognised event"
-    );
-    const overrideStart = overlaySnap.get(`events.${eventId}.startsAt`) as
-      | string
-      | undefined;
-    const startsAtMs = Date.parse(
-      overrideStart ?? EVENT_START_TIMES[eventId as string].startsAt
-    );
+    const titleKey = songTitleKey(cleanTitle);
+    assert(titleKey.length > 0, "title must contain at least one letter or number");
+    const key = cleanArtist ? songKey(cleanTitle, cleanArtist) : null;
 
-    const deadlineLifted = overlaySnap.get("songRequestsOverride") === true;
-    if (!deadlineLifted) {
-      assert(
-        Date.now() < startsAtMs - SONG_REQUEST_CUTOFF_MS,
-        "Song requests for this event have closed."
-      );
-    }
+    const titleRef = db.collection("songQueue").doc(songDocId(eventId, titleKey));
+    const trackRef = key ? db.collection("songQueue").doc(songDocId(eventId, key)) : null;
 
-    const ref = await db.collection("songRequests").add({
-      eventId,
-      ownerUid: uid,
-      title: cleanString(title, MAX_SONG_LEN, "title"),
-      artist: optionalString(artist, MAX_ARTIST_LEN, "artist"),
-      note: optionalString(note, MAX_NOTE_LEN, "note"),
-      createdAt: FieldValue.serverTimestamp(),
+    const result = await db.runTransaction(async (tx) => {
+      const [titleSnap, trackSnap] = await Promise.all([
+        tx.get(titleRef),
+        trackRef ? tx.get(trackRef) : Promise.resolve(null),
+      ]);
+
+      // Pick the entry this request joins (see the doc comment above).
+      let target: FirebaseFirestore.DocumentReference;
+      let existing: FirebaseFirestore.DocumentSnapshot | null;
+      if (trackSnap?.exists) {
+        target = trackRef!;
+        existing = trackSnap;
+      } else if (!titleSnap.exists) {
+        target = titleRef;
+        existing = null;
+      } else {
+        const entryKey = titleSnap.get("songKey") as string | null | undefined;
+        const entryArtist = titleSnap.get("artist") as string | null | undefined;
+        const sameSong =
+          !track || // typed: the title is all we trust, as before matching existed
+          entryKey === key ||
+          (!entryKey && (!entryArtist || songKey(cleanTitle, entryArtist) === key));
+        if (sameSong) {
+          target = titleRef;
+          existing = titleSnap;
+        } else {
+          target = trackRef!;
+          existing = null;
+        }
+      }
+
+      if (existing) {
+        const status = existing.get("status") as SongStatus;
+        if (status === "played" || status === "playing") {
+          throw new HttpsError("failed-precondition", "That song has already been played.");
+        }
+        if (status === "removed") {
+          throw new HttpsError("failed-precondition", "That song can't be requested.");
+        }
+      }
+
+      const logRef = db.collection("songRequests").doc();
+
+      if (existing) {
+        const update: Record<string, unknown> = {
+          requestCount: FieldValue.increment(1),
+        };
+        if (track && !existing.get("trackId")) {
+          // First real match upgrades a typed entry: the track's own title,
+          // artist and artwork replace whatever was typed.
+          update.title = cleanTitle;
+          update.artist = cleanArtist;
+          update.songKey = key;
+          update.trackId = track.trackId;
+          update.album = track.album;
+          update.artworkUrl = track.artworkUrl;
+        } else if (cleanArtist && !existing.get("artist")) {
+          // First guest to name the artist fills it in for everyone.
+          update.artist = cleanArtist;
+        }
+        tx.update(target, update);
+      } else {
+        tx.create(target, {
+          eventId,
+          title: cleanTitle,
+          artist: cleanArtist,
+          // Only a matched entry pins a specific recording; a typed one stays
+          // open for the first match to claim it.
+          songKey: track ? key : null,
+          trackId: track?.trackId ?? null,
+          album: track?.album ?? null,
+          artworkUrl: track?.artworkUrl ?? null,
+          votes: 0,
+          requestCount: 1,
+          status: "queued" satisfies SongStatus,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+      }
+
+      tx.create(logRef, {
+        eventId,
+        ownerUid: uid,
+        title: cleanTitle,
+        artist: cleanArtist,
+        note: cleanNote,
+        trackId: track?.trackId ?? null,
+        matched: track !== null,
+        queueId: target.id,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+
+      return { queueId: target.id, logId: logRef.id, merged: existing !== null };
     });
 
-    return { ok: true, id: ref.id };
+    return { ok: true, id: result.logId, queueId: result.queueId, merged: result.merged };
+  }
+);
+
+/**
+ * Upvote a song, or take the upvote back. One vote per song per guest, and
+ * no cap on how many songs a guest votes for — so mashing the arrow can only
+ * ever toggle the same single vote.
+ *
+ * A vote is its own doc, songVotes/{songId}_{uid}, the same compound-id
+ * pattern pollVotes uses: the doc existing IS the vote. The vote doc and the
+ * song's `votes` counter change in one transaction, so they can't drift apart
+ * even when the same guest's taps race each other.
+ *
+ * Idempotent: `voted: true` when you've already voted (or `false` when you
+ * haven't) is a no-op, not an error, so a double-tap can't fail or
+ * double-count. Voting obeys the same open/closed window as requesting.
+ */
+export const setSongVote = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const uid = request.auth?.uid;
+    if (!uid) {
+      throw new HttpsError("unauthenticated", "Sign in before voting.");
+    }
+
+    const { songId, voted } = (request.data ?? {}) as {
+      songId?: unknown;
+      voted?: unknown;
+    };
+    assert(
+      typeof songId === "string" && /^[a-z]+_[0-9a-f]{24}$/.test(songId),
+      "songId is not recognised"
+    );
+    assert(typeof voted === "boolean", "voted must be true or false");
+
+    // The event comes from the song's own doc, never from the client.
+    const songRef = db.collection("songQueue").doc(songId as string);
+    const preSnap = await songRef.get();
+    if (!preSnap.exists) {
+      throw new HttpsError("not-found", "That song isn't in the queue.");
+    }
+    const { eventId, overlaySnap } = await assertCanUseSongQueue(
+      request.auth,
+      preSnap.get("eventId")
+    );
+    assert(
+      songQueueOpen(overlaySnap, eventId, Date.now()),
+      "Voting for this event is closed right now."
+    );
+
+    const voteRef = db.collection("songVotes").doc(`${songId}_${uid}`);
+
+    await db.runTransaction(async (tx) => {
+      const [songSnap, voteSnap] = await Promise.all([
+        tx.get(songRef),
+        tx.get(voteRef),
+      ]);
+      if (!songSnap.exists) {
+        throw new HttpsError("not-found", "That song isn't in the queue.");
+      }
+      if (voted === voteSnap.exists) return; // already in the state asked for
+
+      if (songSnap.get("status") !== "queued") {
+        throw new HttpsError("failed-precondition", "That song isn't open for votes any more.");
+      }
+
+      if (voted) {
+        tx.create(voteRef, {
+          songId,
+          eventId,
+          ownerUid: uid,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+        tx.update(songRef, { votes: FieldValue.increment(1) });
+      } else {
+        tx.delete(voteRef);
+        tx.update(songRef, { votes: FieldValue.increment(-1) });
+      }
+    });
+
+    return { ok: true, voted };
+  }
+);
+
+const SONG_STATUSES: readonly SongStatus[] = ["queued", "playing", "played", "removed"];
+
+/**
+ * DJ controls: move a queued song to playing / played / removed, or put it
+ * back in the queue. DJ and up (`runSongQueue` in roles.ts — keep in sync).
+ *
+ * Only one song per event is "playing" at a time: starting a song marks
+ * whatever was playing in that event as played, in the same transaction, so
+ * guests never see two "now playing" songs.
+ *
+ * Votes are left as they were. A song put back in the queue keeps its count,
+ * and votes on a played song simply stop mattering because the guest-facing
+ * queue only lists `queued` songs.
+ */
+export const setSongStatus = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!isDj(request.auth?.token.role)) {
+      throw new HttpsError("permission-denied", "Only the DJ or staff can run the song queue.");
+    }
+
+    const { songId, status } = (request.data ?? {}) as {
+      songId?: unknown;
+      status?: unknown;
+    };
+    assert(
+      typeof songId === "string" && /^[a-z]+_[0-9a-f]{24}$/.test(songId),
+      "songId is not recognised"
+    );
+    assert(
+      typeof status === "string" && (SONG_STATUSES as readonly string[]).includes(status),
+      "status must be queued, playing, played or removed"
+    );
+
+    const songRef = db.collection("songQueue").doc(songId as string);
+
+    await db.runTransaction(async (tx) => {
+      const songSnap = await tx.get(songRef);
+      if (!songSnap.exists) {
+        throw new HttpsError("not-found", "That song isn't in the queue.");
+      }
+      const eventId = songSnap.get("eventId") as string;
+
+      if (status === "playing") {
+        const nowPlaying = await tx.get(
+          db
+            .collection("songQueue")
+            .where("eventId", "==", eventId)
+            .where("status", "==", "playing")
+        );
+        for (const doc of nowPlaying.docs) {
+          if (doc.id !== songId) {
+            tx.update(doc.ref, { status: "played", playedAt: FieldValue.serverTimestamp() });
+          }
+        }
+      }
+
+      const update: Record<string, unknown> = {
+        status,
+        statusUpdatedAt: FieldValue.serverTimestamp(),
+        statusUpdatedBy: request.auth?.uid ?? null,
+      };
+      if (status === "played") update.playedAt = FieldValue.serverTimestamp();
+      tx.update(songRef, update);
+    });
+
+    return { ok: true };
   }
 );
 
@@ -1950,6 +2968,7 @@ export const updateWeddingLive = onCall(
       schedule,
       emergencyContacts,
       songRequestsOverride,
+      songQueueOffEventIds,
       hiddenEventIds,
       stream,
       chatOpen,
@@ -1960,11 +2979,15 @@ export const updateWeddingLive = onCall(
       downloadsEnabled,
       originalDownloads,
       galleryKeepUntil,
+      chatAnonymousOff,
+      pollWalkInsAtJoinOff,
+      venueRsvpCheckOff,
     } = (request.data ?? {}) as {
       events?: unknown;
       schedule?: unknown;
       emergencyContacts?: unknown;
       songRequestsOverride?: unknown;
+      songQueueOffEventIds?: unknown;
       hiddenEventIds?: unknown;
       stream?: unknown;
       chatOpen?: unknown;
@@ -1975,11 +2998,15 @@ export const updateWeddingLive = onCall(
       downloadsEnabled?: unknown;
       originalDownloads?: unknown;
       galleryKeepUntil?: unknown;
+      chatAnonymousOff?: unknown;
+      pollWalkInsAtJoinOff?: unknown;
+      venueRsvpCheckOff?: unknown;
     };
 
     const touchesTimes = events !== undefined || schedule !== undefined;
     const touchesContacts = emergencyContacts !== undefined;
     const touchesSongOverride = songRequestsOverride !== undefined;
+    const touchesSongQueueOff = songQueueOffEventIds !== undefined;
     const touchesHidden = hiddenEventIds !== undefined;
     const touchesStream = stream !== undefined;
     const touchesChatOpen = chatOpen !== undefined;
@@ -1991,6 +3018,9 @@ export const updateWeddingLive = onCall(
       downloadsEnabled !== undefined ||
       originalDownloads !== undefined ||
       galleryKeepUntil !== undefined;
+    const touchesChatAnonymous = chatAnonymousOff !== undefined;
+    const touchesPollVoters =
+      pollWalkInsAtJoinOff !== undefined || venueRsvpCheckOff !== undefined;
     assert(
       touchesTimes ||
         touchesContacts ||
@@ -1998,7 +3028,10 @@ export const updateWeddingLive = onCall(
         touchesHidden ||
         touchesStream ||
         touchesChatOpen ||
-        touchesGallery,
+        touchesGallery ||
+        touchesSongQueueOff ||
+        touchesChatAnonymous ||
+        touchesPollVoters,
       "Nothing to update."
     );
 
@@ -2020,6 +3053,15 @@ export const updateWeddingLive = onCall(
       );
     }
 
+    // managePollVoters = admin. Keep in sync with CAPABILITIES in
+    // src/lib/auth/roles.ts.
+    if (touchesPollVoters && rank < RANK.admin) {
+      throw new HttpsError(
+        "permission-denied",
+        "Only an admin can change how poll voters are counted."
+      );
+    }
+
     // editSchedule = couple (3). Keep in sync with CAPABILITIES in
     // src/lib/auth/roles.ts.
     if ((touchesTimes || touchesHidden) && rank < RANK.couple) {
@@ -2035,6 +3077,15 @@ export const updateWeddingLive = onCall(
       throw new HttpsError(
         "permission-denied",
         "Only the couple can change the song-request cutoff."
+      );
+    }
+
+    // toggleSongQueue = admin. Keep in sync with CAPABILITIES in
+    // src/lib/auth/roles.ts.
+    if (touchesSongQueueOff && rank < RANK.admin) {
+      throw new HttpsError(
+        "permission-denied",
+        "Only an admin can switch song queues on or off."
       );
     }
 
@@ -2173,6 +3224,52 @@ export const updateWeddingLive = onCall(
         "songRequestsOverride must be a boolean"
       );
       update.songRequestsOverride = songRequestsOverride;
+    }
+
+    /*
+     * Events whose song queue is switched OFF — absent or `[]` means every
+     * event has one. Stored as the off-list, not an on-list, so a new event
+     * (or a config/live that predates this field) gets a queue by default.
+     * Replaced whole on every save, like hiddenEventIds.
+     */
+    if (touchesSongQueueOff) {
+      assert(Array.isArray(songQueueOffEventIds), "songQueueOffEventIds must be a list");
+      const ids = songQueueOffEventIds as unknown[];
+      assert(ids.length <= EVENT_IDS.length, "Too many events");
+      for (const id of ids) {
+        assert(
+          typeof id === "string" && (EVENT_IDS as readonly string[]).includes(id),
+          "songQueueOffEventIds contains an unknown event"
+        );
+      }
+      update.songQueueOffEventIds = [...new Set(ids as string[])];
+    }
+
+    /*
+     * Switches anonymous posting in the group chat off (or back on). Absent or
+     * `false` means guests may post as "Anonymous". moderateChat = coordinator,
+     * which assertSignedInStaff above already requires: the people who moderate
+     * the room decide whether it allows anonymous posts.
+     */
+    if (touchesChatAnonymous) {
+      assert(typeof chatAnonymousOff === "boolean", "chatAnonymousOff must be true or false");
+      update.chatAnonymousOff = chatAnonymousOff;
+    }
+
+    /*
+     * Poll voter counting (see "Live polls"). Both default on when absent:
+     *   pollWalkInsAtJoinOff — `true` counts a walk-in only once they open the
+     *     polls page, not as soon as they sign in at the venue QR.
+     *   venueRsvpCheckOff    — `true` stops asking Google sign-ins at the
+     *     venue whether they already RSVP'd by phone.
+     */
+    if (pollWalkInsAtJoinOff !== undefined) {
+      assert(typeof pollWalkInsAtJoinOff === "boolean", "pollWalkInsAtJoinOff must be true or false");
+      update.pollWalkInsAtJoinOff = pollWalkInsAtJoinOff;
+    }
+    if (venueRsvpCheckOff !== undefined) {
+      assert(typeof venueRsvpCheckOff === "boolean", "venueRsvpCheckOff must be true or false");
+      update.venueRsvpCheckOff = venueRsvpCheckOff;
     }
 
     /*
@@ -2347,6 +3444,7 @@ export const getWeddingLive = onRequest(
         schedule: data.schedule,
         emergencyContacts: data.emergencyContacts,
         songRequestsOverride: data.songRequestsOverride,
+        songQueueOffEventIds: data.songQueueOffEventIds,
         hiddenEventIds: data.hiddenEventIds,
         stream: data.stream,
         chatOpen: data.chatOpen,
@@ -2357,6 +3455,9 @@ export const getWeddingLive = onRequest(
         downloadsEnabled: data.downloadsEnabled,
         originalDownloads: data.originalDownloads,
         galleryKeepUntil: data.galleryKeepUntil,
+        chatAnonymousOff: data.chatAnonymousOff,
+        pollWalkInsAtJoinOff: data.pollWalkInsAtJoinOff,
+        venueRsvpCheckOff: data.venueRsvpCheckOff,
         updatedAt: data.updatedAt,
         updatedBy: data.updatedBy,
       });

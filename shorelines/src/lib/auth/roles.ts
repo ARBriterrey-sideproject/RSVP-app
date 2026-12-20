@@ -22,13 +22,15 @@
  *                    nothing else. It ranks 0 on the ladder; a capability it
  *                    holds is written `lane("photographer")`, which reads
  *                    "photographer, or coordinator and up".
+ *   dj               a lane too: the song queue and the DJ display, nothing
+ *                    about guests — `lane("dj")`.
  *
  * Code compares symbolic ranks (RANK.couple), never numbers. A new ladder role
  * gets a number in all four tables; a new lane role gets none, just its own
  * `isX()` helper in the rules and `lane("x")` entries here.
  */
 
-export const STAFF_ROLES = ["photographer", "coordinator", "couple", "admin"] as const;
+export const STAFF_ROLES = ["photographer", "dj", "coordinator", "couple", "admin"] as const;
 export type StaffRole = (typeof STAFF_ROLES)[number];
 
 /**
@@ -126,12 +128,32 @@ const CAPABILITIES = {
 
   /** Flag/delete group chat messages, and read+answer concierge threads. */
   moderateChat: RANK.coordinator,
-  /** The song-request queue — read-only for logistics. */
-  viewSongRequests: RANK.coordinator,
+  /** The song-request queue, guests' notes and the DJ display. */
+  viewSongRequests: lane("dj"),
   /** Past the 1-hour cutoff, for every event. The couple's call, like the playlist. */
   overrideSongDeadline: RANK.couple,
-  /** Poll authoring writes `polls/` directly — the couple's call, like the guest list itself. */
-  managePolls: RANK.couple,
+  /**
+   * Write polls and run them on the night: staff (coordinator and up), since
+   * whoever is running the event opens and closes them. Mirrors the
+   * `polls/{pollId}` rule and the check in `setPollState`.
+   */
+  managePolls: RANK.coordinator,
+  /**
+   * When poll walk-ins count, and whether venue Google sign-ins are asked if
+   * they RSVP'd. Admin-only. Mirrors the check in `updateWeddingLive`.
+   */
+  managePollVoters: RANK.admin,
+  /**
+   * DJ controls: mark a song playing / played / removed, or put it back.
+   * The DJ's whole job, so it is the DJ's lane (coordinator and up hold it
+   * too). Mirrors the check in `setSongStatus`.
+   */
+  runSongQueue: lane("dj"),
+  /**
+   * Switch an event's song queue on or off for guests. Admin-only. Mirrors
+   * the `songQueueOffEventIds` check in `updateWeddingLive`.
+   */
+  toggleSongQueue: RANK.admin,
   /**
    * The single wedding gallery: open it to guests, approve/hide/star/delete
    * photos, set the sharing close date. Couple, not admin (plan decision D4):
@@ -202,5 +224,9 @@ export const ROLE_COPY: Record<StaffRole, { label: string; description: string }
     photographer: {
       label: "Photographer",
       description: "Reviewing the official photographers' shots, and nothing else.",
+    },
+    dj: {
+      label: "DJ",
+      description: "The song queue and the DJ display. Nothing about guests.",
     },
   };

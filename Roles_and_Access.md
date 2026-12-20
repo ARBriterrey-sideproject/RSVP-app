@@ -19,7 +19,7 @@ There are **two entirely separate populations**, and nothing crosses between the
 
 A guest never carries a `role`, so every staff rule evaluates to false for them without a special case. That's the reason roles are a claim rather than a field on a document: a claim rides inside the ID token, so the rules can check it without a read.
 
-## Three ranked roles, plus a lane
+## Three ranked roles, plus two lanes
 
 The ladder roles **nest** — they do not overlap. Everything a coordinator may do, the couple may do; everything the couple may do, an admin may do.
 
@@ -31,6 +31,7 @@ The ladder roles **nest** — they do not overlap. Everything a coordinator may 
 | `couple` | 3 | Bride and groom |
 | `coordinator` | 2 | Wedding planner, logistics helpers |
 | `photographer` | 0 *(lane)* | Whoever reviews the official photographers' shots at the venue laptop (and the photographers themselves). The review screen and its panel, **nothing else** — no replies, contacts, recovery links, chat, memories, private events, song requests or gallery |
+| `dj` | 0 *(lane)* | Whoever runs the music — the song queue and the DJ display, nothing about guests. Like the photographer, a lane: rank 0 plus a role check (`lane("dj")` / `isDj()`) |
 | *(absent or unrecognised)* | 0 | A signed-in stranger — no access to anything |
 
 Ranking rather than a permission matrix means every rule is a single `>=` comparison instead of a list of role names to keep aligned across four files. It also matches the real hierarchy: nobody hires a coordinator who is trusted with things the bride isn't.
@@ -40,6 +41,8 @@ Ranking rather than a permission matrix means every rule is a single `>=` compar
 > **Where the ranks live.** The ranks above are duplicated in four places: [`src/lib/auth/roles.ts`](shorelines/src/lib/auth/roles.ts), [`functions/src/shared.ts`](shorelines/functions/src/shared.ts) (`RANK` / `STAFF_ROLES`), [`firestore.rules`](shorelines/firestore.rules) and [`storage.rules`](shorelines/storage.rules) (`roleRank()` and the `isReviewer()` / `isStaff()` / `isCouple()` / `isAdmin()` thresholds). Firestore rules cannot import TypeScript, so this is unavoidable. Each carries one `STAFF RANKS` comment block listing the table — **change them together.** Code elsewhere compares symbolic ranks (`RANK.couple`), never numbers.
 >
 > **Photographer is a lane (11 Dec).** It was briefly rank 1 under coordinator; it is now rank 0 with a role check, so nothing that compares ranks can ever hand it more. Ladder ranks are coordinator 2, couple 3, admin 4. A **coordinator can review official shots too**, through the `|| rank >= coordinator` half of the lane check. In the rules, `isStaff()` means coordinator and up, so it excludes the photographer; `isReviewer()` (`role == 'photographer' || isStaff()`) opens only `officialShots`, `officialPhotographers` and `config/relay`. A photographer account is still a signed-in user, so it can read what *any* signed-in guest can (the group chat room, polls, the open gallery) — those rules ask for a session, not a role.
+>
+> **DJ is a lane too.** It arrived on `feat/chat-polls` as rank 1 under coordinator and became a lane on `feat/dj-lane-role` (11 Dec), the same move the photographer made: it passes only `viewSongRequests` and `runSongQueue`, so nothing that compares ranks can hand it guest data.
 
 ---
 
@@ -47,32 +50,37 @@ Ranking rather than a permission matrix means every rule is a single `>=` compar
 
 Defined in `CAPABILITIES` in [roles.ts](shorelines/src/lib/auth/roles.ts). UI asks `can(role, "managePrivateEvents")`; it never compares role names itself, so moving a capability between roles is a one-line edit in that file.
 
-| Capability | Min rank | Photographer | Coordinator | Couple | Admin | Dashboard panel |
-|---|---|:---:|:---:|:---:|:---:|---|
-| `reviewOfficialShots` | photographer lane, or coordinator | ✅ | ✅ | ✅ | ✅ | Photographer review (and `/dashboard/review`) |
-| `manageRelaySettings` | couple | ❌ | ❌ | ✅ | ✅ | *(settings on `/dashboard/review`)* |
-| `viewResponses` | coordinator | ❌ | ✅ | ✅ | ✅ | Replies |
-| `viewContactDetails` | coordinator | ❌ | ✅ | ✅ | ✅ | Travel & pickups |
-| `copyInviteLinks` | coordinator | ❌ | ✅ | ✅ | ✅ | Invite links |
-| `editEmergencyContacts` | coordinator | ❌ | ✅ | ✅ | ✅ | Emergency contacts |
-| `viewMemories` | couple | ❌ | ❌ | ✅ | ✅ | Messages to you |
-| `managePrivateEvents` | couple | ❌ | ❌ | ✅ | ✅ | Private events |
-| `editSchedule` | couple | ❌ | ❌ | ✅ | ✅ | Schedule |
-| `manageStream` | couple | ❌ | ❌ | ✅ | ✅ | Livestream |
-| `flagResponse` | couple | ❌ | ❌ | ✅ | ✅ | *(within Replies)* |
-| `deleteResponse` | couple | ❌ | ❌ | ✅ | ✅ | *(within Replies)* |
-| `manageStaff` | couple | ❌ | ❌ | ✅ ¹ | ✅ | Staff access |
-| `moderateChat` | coordinator | ❌ | ✅ | ✅ | ✅ | Live chat |
-| `viewHelp` | coordinator | ❌ | ✅ | ✅ | ✅ | Stream-day guide (Help group; read-only text, UI-only, no rules or callable behind it) |
-| `viewSongRequests` | coordinator | ❌ | ✅ | ✅ | ✅ | Song requests |
-| `managePolls` | couple | ❌ | ❌ | ✅ | ✅ | Polls |
-| `overrideSongDeadline` | couple | ❌ | ❌ | ✅ | ✅ | *(within Song requests)* |
-| `manageGallery` | couple | ❌ | ❌ | ✅ | ✅ | Gallery |
-| `viewGalleryAnalytics` | couple | ❌ | ❌ | ✅ | ✅ | Gallery activity |
+| Capability | Min rank | Photographer | DJ | Coordinator | Couple | Admin | Dashboard panel |
+|---|---|:---:|:---:|:---:|:---:|:---:|---|
+| `reviewOfficialShots` | photographer lane, or coordinator | ✅ | ❌ | ✅ | ✅ | ✅ | Photographer review (and `/dashboard/review`) |
+| `manageRelaySettings` | couple | ❌ | ❌ | ❌ | ✅ | ✅ | *(settings on `/dashboard/review`)* |
+| `viewResponses` | coordinator | ❌ | ❌ | ✅ | ✅ | ✅ | Replies |
+| `viewContactDetails` | coordinator | ❌ | ❌ | ✅ | ✅ | ✅ | Travel & pickups |
+| `copyInviteLinks` | coordinator | ❌ | ❌ | ✅ | ✅ | ✅ | Invite links |
+| `editEmergencyContacts` | coordinator | ❌ | ❌ | ✅ | ✅ | ✅ | Emergency contacts |
+| `viewMemories` | couple | ❌ | ❌ | ❌ | ✅ | ✅ | Messages to you |
+| `managePrivateEvents` | couple | ❌ | ❌ | ❌ | ✅ | ✅ | Private events |
+| `editSchedule` | couple | ❌ | ❌ | ❌ | ✅ | ✅ | Schedule |
+| `manageStream` | couple | ❌ | ❌ | ❌ | ✅ | ✅ | Livestream |
+| `flagResponse` | couple | ❌ | ❌ | ❌ | ✅ | ✅ | *(within Replies)* |
+| `deleteResponse` | couple | ❌ | ❌ | ❌ | ✅ | ✅ | *(within Replies)* |
+| `manageStaff` | couple | ❌ | ❌ | ❌ | ✅ ¹ | ✅ | Staff access |
+| `moderateChat` | coordinator | ❌ | ❌ | ✅ | ✅ | ✅ | Live chat |
+| `viewHelp` | coordinator | ❌ | ❌ | ✅ | ✅ | ✅ | Stream-day guide (Help group; read-only text, UI-only, no rules or callable behind it) |
+| `viewSongRequests` | dj lane, or coordinator | ❌ | ✅ | ✅ | ✅ | ✅ | Song requests, and the DJ display (`/dashboard/dj`) |
+| `managePolls` | coordinator | ❌ | ❌ | ✅ | ✅ | ✅ | Polls (write and run them on the night) |
+| `managePollVoters` | admin | ❌ | ❌ | ❌ | ❌ | ✅ | *(within Polls: walk-in counting, the venue RSVP check)* |
+| `runSongQueue` | dj lane, or coordinator | ❌ | ✅ | ✅ | ✅ | ✅ | *(Song requests and the DJ display: Play / Played / Remove / Back to queue)* |
+| `toggleSongQueue` | admin | ❌ | ❌ | ❌ | ❌ | ✅ | *(within Song requests: the per-event queue on/off switch)* |
+| `overrideSongDeadline` | couple | ❌ | ❌ | ❌ | ✅ | ✅ | *(within Song requests)* |
+| `manageGallery` | couple | ❌ | ❌ | ❌ | ✅ | ✅ | Gallery |
+| `viewGalleryAnalytics` | couple | ❌ | ❌ | ❌ | ✅ | ✅ | Gallery activity |
 
-¹ The couple may approve, deny or revoke only roles **below their own** (coordinator, photographer), and cannot touch a row already approved at couple or admin. Only an admin grants couple or admin.
+¹ The couple may approve, deny or revoke only roles **below their own** (coordinator, photographer, DJ), and cannot touch a row already approved at couple or admin. Only an admin grants couple or admin.
 
 A photographer sees exactly **one** panel, Photographer review (the panel moved off `manageGallery` onto `reviewOfficialShots`, so coordinators now see it too). A coordinator individually granted photo access (see below) also sees a view-only "Gallery" entry — it's injected client-side rather than gated through `CAPABILITIES`, since it belongs to one specific person rather than a rank.
+
+A DJ sees exactly **one** panel, Song requests (with a link to the DJ display), and nothing about guests.
 
 ### Why the four non-obvious lines sit where they do
 
@@ -212,7 +220,7 @@ If `syncRole` fails for any reason *other* than `failed-precondition`, the provi
 | | `write` | `isCouple()` | |
 | `pollVotes/{voteId}` | `read` | `isSignedIn()` | Results render for guests |
 | | `write` | `false` | One vote per guest enforced by `castVote` + the compound doc id `{pollId}_{ownerUid}` — identity is anonymous-auth uid, not phone |
-| `songRequests/{id}` | `read` | `isStaff()` | Whoever is running the music, coordinator included |
+| `songRequests/{id}` | `read` | `isDj()` | Whoever is running the music: the DJ and up |
 | | `write` | `false` | Cutoff checked server-side by `submitSongRequest` against the event's real start time, unless `config/live.songRequestsOverride` is set |
 | `memories/{id}` | `read` | `isCouple()` | **Never coordinator** |
 | | `create` | `isSignedIn() && request.resource.data.ownerUid == request.auth.uid` | Guests write only as themselves |
@@ -225,6 +233,8 @@ If `syncRole` fails for any reason *other* than `failed-precondition`, the provi
 | `galleryCredits/{uid}` | `get` | the guest whose uid it is. No list, no client writes, admin included | The guest's "by …" name; written only by `setGalleryCredit` |
 | `galleryEvents/{id}` | `create` | any signed-in user, for their own uid, a known `kind`, `createdAt == request.time`, fixed keys, `meta` limited to `src` and `size: 'web'`. No client read, update or delete, admin included | Read by `getGalleryAnalytics` only |
 | `galleryFavourites/{uid}_{photoId}` | `get/list/create/delete` | the guest whose uid is in the id; create only on a visible, ready photo. No update | Deleted with the photo by `onGalleryPhotoDeleted` |
+| `chatAnonAuthors/{messageId}` | `read` | `isStaff()` | Who really sent each anonymous group post. Never readable by a guest, the author included: one guest reading it would unmask everyone |
+| | `write` | `false` | Written by `sendChatMessage` in the same batch as the anonymous post; deleted with it by `moderateChatMessage` |
 | `staffPhotoAccess/{identity}` | `read`, `write` | `false` | Only `setStaffPhotoAccess` (admin) reads/writes this — same as `config/live`, nobody gets a client path, admin included |
 | `aggregates/{docId}` | `read` | `isStaff()` | |
 | | `write` | `false` | Written by Functions only |
@@ -262,9 +272,11 @@ The per-event albums that came before (`photos/{eventId}/…`, `albumSettings`, 
 | `syncRole` | any signed-in user | Requires a verified email. Grants only what the roster says, for the caller's own address |
 | `getStaffRoster` | rank ≥ `couple` | Returns the parsed `STAFF_ROSTER` / `STAFF_PHONE_ROSTER` env vars, plus a `photoAccess` map (`identity -> boolean`) read from `staffPhotoAccess/`. Backs the Staff access panel. The roster itself has no write path here — granting/revoking a *role* still means editing the secret, see below — but `photoAccess` does, via `setStaffPhotoAccess` |
 | `sendChatMessage` | any signed-in user | A guest may target `group` or only their own `dm_{uid}`; staff may target any room. Rejects a guest under the 3-second send cooldown (`chatCooldowns/{uid}`); staff are exempt |
-| `moderateChatMessage` | rank ≥ `coordinator` | `flag` / `unflag` / `delete` on any message in any room |
+| `moderateChatMessage` | rank ≥ `coordinator` | `flag` / `unflag` / `hide` / `unhide` / `delete` on any message in any room. Deleting an anonymous post deletes its `chatAnonAuthors` record too |
 | `castVote` | any signed-in user | Rejects a second vote on the same poll (`already-exists`) via the compound doc id, and any vote once `polls/{id}.status` isn't `"open"` |
-| `submitSongRequest` | any signed-in user attending that event | Rejects a request inside the 1-hour cutoff before the event's real (overlay-adjusted) start time, unless `config/live.songRequestsOverride` is set |
+| `submitSongRequest` | any signed-in user attending that event | Rejects a request inside the 30-minute cutoff before the event's real (overlay-adjusted) start time, unless `config/live.songRequestsOverride` is set |
+| `setSongStatus` | dj lane, or rank ≥ `coordinator` (`runSongQueue`) | Moves a `songQueue` entry between queued / playing / played / removed; starting one song marks any other song playing in that event as played, in the same transaction |
+| `setSongVote` | any signed-in user attending that song's event | One vote per song per guest (doc `songVotes/{songId}_{uid}`), toggled on/off in a transaction with the song's `votes` counter; same 30-minute cutoff and override as requests |
 | `processGalleryPhoto` | Storage trigger on `gallery/` | Not callable. Refuses uploads after `photoUploadsCloseAt`, over 25 MB or over 500 per uploader. Reads EXIF capture time and camera, flags duplicates by sha256, writes metadata-free 2048 px and 480 px copies |
 | `setGalleryCredit` | any signed-in user, anonymous included | Saves the caller's own credit name (40 characters at most; blank clears it) and restamps `credit` on the caller's photos |
 | `updateWeddingLive` (`galleryKeepUntil`) | rank ≥ `admin` | The photo keep date, `YYYY-MM-DD`; `null` returns to the default |

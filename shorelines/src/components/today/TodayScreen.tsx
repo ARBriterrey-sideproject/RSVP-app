@@ -20,6 +20,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
+import { onAuthStateChanged } from "firebase/auth";
 import { onSnapshot } from "firebase/firestore";
 import { getFirebase } from "@/lib/firebase/client";
 import { useGuestRsvp } from "@/components/today/useGuestRsvp";
@@ -28,12 +29,9 @@ import { isRemoteGuest } from "@/lib/guest/remote";
 import {
   pollFromDoc,
   pollsQuery,
-  pollVoteFromDoc,
-  pollVotesQuery,
   type Poll,
-  type PollVote,
 } from "@/lib/firebase/polls";
-import { submitSongRequest } from "@/lib/firebase/songRequests";
+import { NowPlaying, SongQueue } from "@/components/today/SongQueue";
 import {
   ACCENT_FILL,
   LOGISTICS,
@@ -46,7 +44,6 @@ import {
   type Tier,
   type TimelineEntry,
   type WeddingConfig,
-  type WeddingEvent,
 } from "@/content/wedding";
 import {
   colourName,
@@ -56,6 +53,7 @@ import {
 } from "@/i18n/weddingCopy";
 import { DressColours } from "@/components/DressColours";
 import { BOTTOM_TAB_BAR_HEIGHT } from "@/components/nav/BottomTabBar";
+import { GuestSignOut } from "@/components/auth/GuestSignOut";
 import { AppShell } from "@/components/layout/AppShell";
 import { Palm } from "@/components/motifs";
 import { ScallopEdge } from "@/components/rsvp/ui";
@@ -150,174 +148,34 @@ function LaterRow({
   );
 }
 
-/** A poll's live results, tallied client-side from its own vote listener. */
+/**
+ * An open poll's turnout, not its answers: results stay hidden until the poll
+ * closes (see "Live polls" in functions/src/index.ts).
+ */
 function PollMiniRow({ poll }: { poll: Poll }) {
-  const [votes, setVotes] = useState<PollVote[]>([]);
-  useEffect(() => {
-    const { db } = getFirebase();
-    return onSnapshot(pollVotesQuery(db, poll.id), (snap) => {
-      setVotes(snap.docs.map((d) => pollVoteFromDoc(d)));
-    });
-  }, [poll.id]);
-
-  const total = votes.length;
-  const barColors = ["bg-deeptide", "bg-coral", "bg-driftwood/40", "bg-shallows"];
+  const pct =
+    poll.eligibleCount > 0
+      ? Math.min(100, (poll.voteCount / poll.eligibleCount) * 100)
+      : 0;
 
   return (
     <div>
       <p className="font-sans text-[13px] leading-[1.35] text-driftwood">
         {poll.question}
       </p>
-      <div className="mt-1.5 flex h-1.5 overflow-hidden rounded-full bg-driftwood/10">
-        {total > 0
-          ? poll.options.map((option, i) => {
-              const count = votes.filter((v) => v.optionId === option.id).length;
-              const pct = (count / total) * 100;
-              if (pct === 0) return null;
-              return (
-                <div
-                  key={option.id}
-                  className={barColors[i % barColors.length]}
-                  style={{ width: `${pct}%` }}
-                />
-              );
-            })
-          : null}
+      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-driftwood/10">
+        <div className="h-full rounded-full bg-deeptide" style={{ width: `${pct}%` }} />
       </div>
     </div>
   );
 }
 
-const SONG_REQUEST_CUTOFF_MS = 60 * 60 * 1000;
-
 /**
- * Inline expand-to-form, not a route — the plan calls for "a small request
- * form", and there's only ever one relevant event (`nextEvent`) to attach it
- * to. The 1-hour cutoff and attendance check are re-verified server-side in
- * `submitSongRequest`; what's computed here only decides whether to show the
- * banner at all.
+ * Mirrors SONG_REQUEST_CUTOFF_MS in functions/src/index.ts. Only decides
+ * whether to show the queue at all; the server re-checks every request and
+ * vote against the real start time.
  */
-function SongRequestBanner({
-  event,
-  eventLabel,
-  overrideActive,
-  t,
-}: {
-  event: WeddingEvent;
-  eventLabel: string;
-  overrideActive: boolean;
-  t: Lookup;
-}) {
-  const [open, setOpen] = useState(false);
-  const [title, setTitle] = useState("");
-  const [artist, setArtist] = useState("");
-  const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [sent, setSent] = useState(false);
-
-  async function handleSubmit() {
-    if (!title.trim() || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await submitSongRequest(
-        event.id,
-        title.trim(),
-        artist.trim() || undefined,
-        note.trim() || undefined
-      );
-      setTitle("");
-      setArtist("");
-      setNote("");
-      setSent(true);
-    } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : t("songRequests.sendFailed")
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="rounded-card border border-driftwood/[0.08] bg-foam px-5 py-4.5">
-      <button
-        type="button"
-        onClick={() => {
-          setOpen((v) => !v);
-          setSent(false);
-          setError(null);
-        }}
-        className="flex w-full items-center justify-between gap-3 text-left"
-      >
-        <div>
-          <p className="font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-faint">
-            {t("songRequests.title")}
-          </p>
-          <p className="mt-1.5 font-sans text-[13px] leading-[1.5] text-driftwood-soft">
-            {t("songRequests.body", { event: eventLabel })}
-          </p>
-          {overrideActive ? (
-            <p className="mt-1 font-sans text-[11.5px] text-coral-ink">
-              {t("songRequests.overrideNote")}
-            </p>
-          ) : null}
-        </div>
-        <span className="flex-none font-sans text-[11.5px] font-medium text-coral-ink">
-          {t("songRequests.cta")}
-        </span>
-      </button>
-
-      {open ? (
-        <div className="mt-3.5 flex flex-col gap-2.5 border-t border-driftwood/[0.08] pt-3.5">
-          {/*
-            The placeholder is the only visible copy here, so it has to be
-            mirrored into aria-label: a placeholder is not an accessible name,
-            and without this a screen reader announces three bare edit fields.
-          */}
-          <input
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            aria-label={t("songRequests.titleLabel")}
-            placeholder={t("songRequests.titleLabel")}
-            className="rounded-card bg-card px-3.5 py-2.5 font-sans text-[14px] text-driftwood outline-none placeholder:text-driftwood-faint"
-          />
-          <input
-            value={artist}
-            onChange={(e) => setArtist(e.target.value)}
-            aria-label={t("songRequests.artistLabel")}
-            placeholder={t("songRequests.artistLabel")}
-            className="rounded-card bg-card px-3.5 py-2.5 font-sans text-[14px] text-driftwood outline-none placeholder:text-driftwood-faint"
-          />
-          <input
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            aria-label={t("songRequests.noteLabel")}
-            placeholder={t("songRequests.noteLabel")}
-            className="rounded-card bg-card px-3.5 py-2.5 font-sans text-[14px] text-driftwood outline-none placeholder:text-driftwood-faint"
-          />
-          {error ? (
-            <p className="font-sans text-[12.5px] text-coral-ink">{error}</p>
-          ) : null}
-          {sent && !error ? (
-            <p className="font-sans text-[12.5px] text-palm">
-              {t("songRequests.sent")}
-            </p>
-          ) : null}
-          <button
-            type="button"
-            disabled={!title.trim() || busy}
-            onClick={() => void handleSubmit()}
-            className="self-start rounded-pill bg-coral px-5 py-2.5 font-sans text-[13.5px] font-medium text-foam disabled:opacity-40"
-          >
-            {busy ? t("songRequests.submitting") : t("songRequests.submit")}
-          </button>
-        </div>
-      ) : null}
-    </div>
-  );
-}
+const SONG_REQUEST_CUTOFF_MS = 30 * 60 * 1000;
 
 export function TodayScreen({
   tier,
@@ -325,6 +183,7 @@ export function TodayScreen({
   initialNow,
   songRequestsOverride,
   hasStream = false,
+  songQueueOffEventIds = [],
 }: {
   tier: Tier;
   /** Live config — literal plus the couple's runtime overrides — from the server wrapper. */
@@ -335,10 +194,12 @@ export function TodayScreen({
    * Time still ticks forward in real time from this point — it isn't frozen.
    */
   initialNow?: Date;
-  /** Lifts the 1-hour song-request cutoff entirely — read from `config/live` in `page.tsx`. */
+  /** Lifts the 30-minute song-request cutoff entirely — read from `config/live` in `page.tsx`. */
   songRequestsOverride?: boolean;
   /** The couple have set a ceremony stream. */
   hasStream?: boolean;
+  /** Events whose song queue the admin switched off — no banner, no now-playing. */
+  songQueueOffEventIds?: string[];
 }) {
   const t = useTranslations("today");
   const tLive = useTranslations("live");
@@ -397,6 +258,11 @@ export function TodayScreen({
 
   const nextEvent = todayEvents.find(
     (event) => Date.parse(event.startsAt) > now.getTime()
+  );
+  const currentEvent = todayEvents.find(
+    (event) =>
+      Date.parse(event.startsAt) <= now.getTime() &&
+      now.getTime() < Date.parse(event.endsAt)
   );
   const laterEntries = todayTimeline.filter((entry) => {
     if (Date.parse(entry.at) <= now.getTime()) return false;
@@ -498,24 +364,40 @@ export function TodayScreen({
 
   const songRequestsOpen = useMemo(() => {
     if (!nextEvent) return false;
+    if (songQueueOffEventIds.includes(nextEvent.id)) return false;
     if (songRequestsOverride) return true;
     return now.getTime() < Date.parse(nextEvent.startsAt) - SONG_REQUEST_CUTOFF_MS;
-  }, [nextEvent, now, songRequestsOverride]);
+  }, [nextEvent, now, songRequestsOverride, songQueueOffEventIds]);
   const songRequestsOverrideActive = Boolean(
     songRequestsOverride &&
       nextEvent &&
       now.getTime() >= Date.parse(nextEvent.startsAt) - SONG_REQUEST_CUTOFF_MS
   );
 
+  // Polls are readable only when signed in, so the listener follows the
+  // session: none while signed out (it would only be refused), a fresh one
+  // after sign-in, and torn down the moment the guest signs out.
+  const [pollsUid, setPollsUid] = useState<string | null>(null);
+  useEffect(() => {
+    const { auth } = getFirebase();
+    return onAuthStateChanged(auth, (user) => setPollsUid(user?.uid ?? null));
+  }, []);
+
   const [openPolls, setOpenPolls] = useState<Poll[]>([]);
   useEffect(() => {
+    if (!pollsUid) return;
     const { db } = getFirebase();
-    return onSnapshot(pollsQuery(db), (snap) => {
-      setOpenPolls(
-        snap.docs.map((d) => pollFromDoc(d)).filter((poll) => poll.status === "open")
-      );
-    });
-  }, []);
+    return onSnapshot(
+      pollsQuery(db),
+      (snap) => {
+        setOpenPolls(
+          snap.docs.map((d) => pollFromDoc(d)).filter((poll) => poll.status === "open")
+        );
+      },
+      () => setOpenPolls([])
+    );
+  }, [pollsUid]);
+  const shownPolls = pollsUid ? openPolls : [];
 
   const weddingEvent = config.events.find((e) => e.id === "wedding");
   const daysToWedding = weddingEvent
@@ -703,9 +585,15 @@ export function TodayScreen({
           </section>
         )}
 
+        {currentEvent && !songQueueOffEventIds.includes(currentEvent.id) && (
+          <section className="px-6 pt-3.5">
+            <NowPlaying event={currentEvent} t={t} />
+          </section>
+        )}
+
         {nextEvent && songRequestsOpen && (
           <section className="px-6 pt-3.5">
-            <SongRequestBanner
+            <SongQueue
               event={nextEvent}
               eventLabel={eventCopy(tWedding, nextEvent).name}
               overrideActive={songRequestsOverrideActive}
@@ -733,7 +621,7 @@ export function TodayScreen({
           </section>
         )}
 
-        {!remote && openPolls.length > 0 && (
+        {!remote && shownPolls.length > 0 && (
           <section className="px-6 pt-5.5">
             <Link
               href={`/polls?tier=${tierCode(effectiveTier)}`}
@@ -743,7 +631,7 @@ export function TodayScreen({
                 {t("polls.title")}
               </p>
               <div className="mt-2.5 flex flex-col gap-3">
-                {openPolls.slice(0, 2).map((poll) => (
+                {shownPolls.slice(0, 2).map((poll) => (
                   <PollMiniRow key={poll.id} poll={poll} />
                 ))}
               </div>
@@ -800,6 +688,7 @@ export function TodayScreen({
               ? t("signOff.before", { days: daysToWedding })
               : t("signOff.after")}
           </p>
+          <GuestSignOut className="mt-5" />
         </div>
       </div>
       {perEventAttendance && <InstallBanner recoveryCode={recoveryCode} />}

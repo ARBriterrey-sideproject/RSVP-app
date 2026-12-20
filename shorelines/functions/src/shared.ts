@@ -94,13 +94,13 @@ export function effectiveHiddenIds(saved: unknown): readonly unknown[] {
  *   photographer     a lane, not a rung: the venue-laptop review screen and the
  *                    slideshow, nothing else. It ranks 0 on the ladder, and each
  *                    lane check reads "photographer OR coordinator and up".
- *
- * The ladder numbers start at 2 so another branch's lane role (the DJ) can be
- * added the same way without renumbering anything.
+ *   dj               a lane too: the song queue and the DJ display, nothing
+ *                    about guests. Checks read "dj OR coordinator and up"
+ *                    (isDj below).
  *
  * Callables compare symbolic ranks (RANK.couple), never numbers.
  */
-export const STAFF_ROLES = ["photographer", "coordinator", "couple", "admin"] as const;
+export const STAFF_ROLES = ["photographer", "dj", "coordinator", "couple", "admin"] as const;
 export type StaffRole = (typeof STAFF_ROLES)[number];
 
 /** Roles on the ladder. A lane role isn't one, so it has no entry. */
@@ -118,6 +118,11 @@ export function rankOf(role: unknown): number {
 
 export function isPhotographer(role: unknown): boolean {
   return role === "photographer";
+}
+
+/** The DJ lane: the dj role itself, or coordinator and up. */
+export function isDj(role: unknown): boolean {
+  return role === "dj" || rankOf(role) >= RANK.coordinator;
 }
 
 /** A camera's folder name; the same shape `PHOTOGRAPHER_SLUG` checks at ingest. */

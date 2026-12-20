@@ -35,6 +35,11 @@ export interface LiveConfigUpdate {
    */
   songRequestsOverride?: boolean;
   /**
+   * Events whose song queue is switched off. Replaced wholesale; `[]` turns
+   * every event's queue on. Admin rank, like the DJ controls.
+   */
+  songQueueOffEventIds?: string[];
+  /**
    * Ceremonies hidden from guests. Replaced wholesale; `[]` shows them all.
    * Couple rank, like the times.
    */
@@ -60,6 +65,12 @@ export interface LiveConfigUpdate {
   originalDownloads?: boolean;
   /** YYYY-MM-DD the gallery stays online until; `null` restores the compiled date. Admin rank. */
   galleryKeepUntil?: string | null;
+  /** `true` stops guests posting anonymously in the group chat. Coordinator rank. */
+  chatAnonymousOff?: boolean;
+  /** `true` counts poll walk-ins only once they open polls, not at the venue QR. Admin rank. */
+  pollWalkInsAtJoinOff?: boolean;
+  /** `true` stops asking venue Google sign-ins whether they RSVP'd by phone. Admin rank. */
+  venueRsvpCheckOff?: boolean;
 }
 
 /**
