@@ -327,3 +327,51 @@ test.describe("memories before the wedding", () => {
     await expect(page.getByRole("textbox")).toBeVisible({ timeout: 15_000 });
   });
 });
+
+// The weather card asks about the venue on the day being viewed. With ?asOf=
+// on an event day that is that day's forecast, not the weather outside now.
+test.describe("weather on an event day", () => {
+  const DAY = "/today?tier=f&asOf=2026-12-29T11:00:00%2B05:30";
+
+  test("asks Open-Meteo for the venue's forecast for that date", async ({ page }) => {
+    const requests: URL[] = [];
+    await page.route("**/api.open-meteo.com/**", async (route) => {
+      requests.push(new URL(route.request().url()));
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          daily: {
+            time: ["2026-12-29"],
+            weather_code: [1],
+            temperature_2m_max: [27.6],
+            apparent_temperature_max: [30.2],
+            wind_speed_10m_max: [14.4],
+            wind_direction_10m_dominant: [135],
+            sunset: ["2026-12-29T17:12"],
+          },
+        }),
+      });
+    });
+    await page.goto(DAY);
+
+    await expect(page.getByText("Day's high")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("28°")).toBeVisible();
+    const url = requests.at(-1)!;
+    expect(url.searchParams.get("start_date")).toBe("2026-12-29");
+    expect(url.searchParams.get("end_date")).toBe("2026-12-29");
+    // The venue (OTDC Panthanivas), not the town centre.
+    expect(url.searchParams.get("latitude")).toBe("19.2590");
+    expect(url.searchParams.get("longitude")).toBe("84.9070");
+    // "Current" conditions only if the 29th is really today.
+    const realToday = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+    expect(url.searchParams.has("current")).toBe(realToday === "2026-12-29");
+  });
+
+  test("hides the card when the forecast can't be had", async ({ page }) => {
+    await page.route("**/api.open-meteo.com/**", (route) => route.abort());
+    await page.goto(DAY);
+    await expect(page.getByText("Up next")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("Feels like")).toHaveCount(0);
+  });
+});

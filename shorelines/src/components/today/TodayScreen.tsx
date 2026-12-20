@@ -33,6 +33,12 @@ import {
 } from "@/lib/firebase/polls";
 import { NowPlaying, SongQueue } from "@/components/today/SongQueue";
 import {
+  forecastable,
+  readWeather,
+  weatherPoint,
+  weatherRequestUrl,
+} from "@/lib/wedding/weather";
+import {
   ACCENT_FILL,
   dayKey,
   eventsForTier,
@@ -91,6 +97,8 @@ function formatClock(hhmm: string, locale: string): string {
 }
 
 type Weather = {
+  /** The day's forecast high rather than "now" (a day other than today). */
+  forecast: boolean;
   tempC: number;
   apparentC: number;
   windKmh: number;
@@ -365,32 +373,59 @@ export function TodayScreen({
     [todayEvents, tWedding]
   );
 
-  const [weather, setWeather] = useState<Weather>(null);
+  /*
+   * Weather for the venue of the event the guest is heading to, on the day
+   * being viewed (which `?asOf=` can move): see src/lib/wedding/weather.ts.
+   * Keyed on primitives so the 30-second clock doesn't refetch it.
+   */
+  const point = weatherPoint(
+    [currentEvent, nextEvent, todayEvents[0]],
+    config.destination.coordinates
+  );
+  const realToday = dayKey(new Date().toISOString(), config);
+  const canForecast = forecastable(today, realToday);
+  // Tagged with the request it answers, so a reading for another day or venue
+  // is never shown — no synchronous reset needed when either changes.
+  const weatherKey = `${today}|${point.lat}|${point.lng}`;
+  const [reading, setReading] = useState<{ key: string; value: Weather }>({
+    key: "",
+    value: null,
+  });
+  const weather = canForecast && reading.key === weatherKey ? reading.value : null;
   useEffect(() => {
+    if (!canForecast) return;
     const controller = new AbortController();
-    const { lat, lng } = config.destination.coordinates;
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m,wind_direction_10m&daily=sunset&timezone=${encodeURIComponent(timeZone)}`;
+    const url = weatherRequestUrl({
+      point: { lat: point.lat, lng: point.lng },
+      timeZone,
+      day: today,
+      includeCurrent: today === realToday,
+    });
+    const key = `${today}|${point.lat}|${point.lng}`;
     fetch(url, { signal: controller.signal })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (!data?.current) return;
-        const sunsetIso: string | undefined = data.daily?.sunset?.[0];
-        setWeather({
-          tempC: Math.round(data.current.temperature_2m),
-          apparentC: Math.round(data.current.apparent_temperature),
-          windKmh: Math.round(data.current.wind_speed_10m),
-          windCompass: compassPoint(data.current.wind_direction_10m),
-          sunsetLabel: sunsetIso
-            ? formatClock(sunsetIso.split("T")[1], locale)
-            : "",
-          condition: conditionBucket(data.current.weather_code),
+        const parsed = readWeather(data);
+        setReading({
+          key,
+          value: parsed && {
+            forecast: parsed.forecast,
+            tempC: parsed.tempC,
+            apparentC: parsed.apparentC,
+            windKmh: parsed.windKmh,
+            windCompass: compassPoint(parsed.windDeg),
+            sunsetLabel: parsed.sunset ? formatClock(parsed.sunset, locale) : "",
+            condition: conditionBucket(parsed.weatherCode),
+          },
         });
       })
       .catch(() => {
-        // No forecast is better than a fabricated one — the card just stays hidden.
+        // Offline or refused: no forecast is better than a fabricated one —
+        // the card just stays hidden.
+        if (!controller.signal.aborted) setReading({ key, value: null });
       });
     return () => controller.abort();
-  }, [config.destination.coordinates, timeZone, locale]);
+  }, [canForecast, point.lat, point.lng, today, realToday, timeZone, locale]);
 
   // DJ requests belong to the Sangeet alone (mirrors submitSongRequest).
   const songEvent = todayEvents.find(
@@ -581,6 +616,11 @@ export function TodayScreen({
                 <p className="mt-1.5 font-sans text-[10px] uppercase tracking-[0.14em] text-driftwood-faint">
                   {t(`weather.condition.${weather.condition}`)}
                 </p>
+                {weather.forecast ? (
+                  <p className="mt-1 font-sans text-[10px] text-driftwood-faint">
+                    {t("weather.forecastHigh")}
+                  </p>
+                ) : null}
               </div>
               <div className="h-13 w-px flex-none bg-driftwood/10" />
               <div className="flex flex-1 flex-col gap-1.5 font-sans text-[12.5px] text-driftwood-soft">

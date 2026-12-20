@@ -303,7 +303,8 @@
       },
       "feelsLike": "Feels like",
       "sunset": "Sunset",
-      "seaBreeze": "Sea breeze"
+      "seaBreeze": "Sea breeze",
+      "forecastHigh": "Day's high"
     },
     "dressCode": {
       "title": "Today's dress code",

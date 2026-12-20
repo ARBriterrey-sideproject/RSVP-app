@@ -417,7 +417,8 @@
       },
       "feelsLike": "ಅನುಭವವಾಗುತ್ತಿದೆ",
       "sunset": "ಸೂರ್ಯಾಸ್ತ",
-      "seaBreeze": "ಸಮುದ್ರದ ಗಾಳಿ"
+      "seaBreeze": "ಸಮುದ್ರದ ಗಾಳಿ",
+      "forecastHigh": "ದಿನದ ಗರಿಷ್ಠ"
     },
     "dressCode": {
       "title": "ಇಂದಿನ ಉಡುಗೆ ಸಂಹಿತೆ",

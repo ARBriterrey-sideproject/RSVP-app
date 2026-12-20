@@ -32,6 +32,14 @@ import type { WeddingConfig } from "./schema";
 const OTDC_PANTHANIVAS =
   "OTDC Panthanivas, Gopalpur, Gopalpur, Boxipalli, Odisha 761002, India";
 const OTDC_PANTHANIVAS_CID = "2910290587342671172";
+/*
+ * The venue's position for the weather card: the Panthanivas sits on the
+ * Gopalpur beachfront, in the old cantonment. APPROXIMATE (no geocoder could be
+ * reached when this was added) — replace it with the pin from the
+ * `OTDC_PANTHANIVAS_CID` listing. Open-Meteo's grid is coarser than the error,
+ * so the forecast it gives is the same either way.
+ */
+const OTDC_PANTHANIVAS_COORDINATES = { lat: 19.259, lng: 84.907 };
 
 export const weddingConfig: WeddingConfig = {
   configVersion: 1,
@@ -181,6 +189,7 @@ export const weddingConfig: WeddingConfig = {
       venueShort: "OTDC Panthanivas",
       mapsQuery: OTDC_PANTHANIVAS,
       mapsCid: OTDC_PANTHANIVAS_CID,
+      coordinates: OTDC_PANTHANIVAS_COORDINATES,
       // PLACEHOLDER, like every other dress code here.
       dressCode: "Champagne & bronze",
       dressPalette: [
@@ -214,6 +223,7 @@ export const weddingConfig: WeddingConfig = {
       venueShort: "OTDC Panthanivas",
       mapsQuery: OTDC_PANTHANIVAS,
       mapsCid: OTDC_PANTHANIVAS_CID,
+      coordinates: OTDC_PANTHANIVAS_COORDINATES,
       dressCode: "Wear yellow · barefoot",
       dressPalette: [
         { hex: "#f2b632", name: "Marigold" },
@@ -244,6 +254,7 @@ export const weddingConfig: WeddingConfig = {
       venueShort: "OTDC Panthanivas",
       mapsQuery: OTDC_PANTHANIVAS,
       mapsCid: OTDC_PANTHANIVAS_CID,
+      coordinates: OTDC_PANTHANIVAS_COORDINATES,
       dressCode: "Linen & green",
       dressPalette: [
         { hex: "#f1eadb", name: "Linen" },
@@ -276,6 +287,7 @@ export const weddingConfig: WeddingConfig = {
       venueShort: "OTDC Panthanivas",
       mapsQuery: OTDC_PANTHANIVAS,
       mapsCid: OTDC_PANTHANIVAS_CID,
+      coordinates: OTDC_PANTHANIVAS_COORDINATES,
       dressCode: "Wine, blues & blush",
       dressPalette: [
         { hex: "#7b2335", name: "Wine" },
@@ -307,6 +319,7 @@ export const weddingConfig: WeddingConfig = {
       venueShort: "OTDC Panthanivas",
       mapsQuery: OTDC_PANTHANIVAS,
       mapsCid: OTDC_PANTHANIVAS_CID,
+      coordinates: OTDC_PANTHANIVAS_COORDINATES,
       dressCode: "Soft pastels",
       dressPalette: [
         { hex: "#f2c4b0", name: "Peach" },
@@ -377,6 +390,7 @@ export const weddingConfig: WeddingConfig = {
       venueShort: "OTDC Panthanivas",
       mapsQuery: OTDC_PANTHANIVAS,
       mapsCid: OTDC_PANTHANIVAS_CID,
+      coordinates: OTDC_PANTHANIVAS_COORDINATES,
       dressCode: "Jewel tones",
       dressPalette: [
         { hex: "#1f5e46", name: "Emerald" },

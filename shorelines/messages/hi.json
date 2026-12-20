@@ -417,7 +417,8 @@
       },
       "feelsLike": "महसूस हो रहा है",
       "sunset": "सूर्यास्त",
-      "seaBreeze": "समुद्री हवा"
+      "seaBreeze": "समुद्री हवा",
+      "forecastHigh": "दिन का अधिकतम"
     },
     "dressCode": {
       "title": "आज की पोशाक",

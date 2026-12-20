@@ -151,6 +151,12 @@ export interface WeddingEvent {
    * `data=`, converted to decimal.
    */
   mapsCid?: string;
+  /**
+   * The venue's position, decimal degrees. Feeds the Today screen's weather
+   * card, which asks about the venue of the event a guest is heading to rather
+   * than the town; without it the card falls back to `destination.coordinates`.
+   */
+  coordinates?: { lat: number; lng: number };
   dressCode: string;
   /**
    * The dress code as colours: the landing's animated swatch drifts between
