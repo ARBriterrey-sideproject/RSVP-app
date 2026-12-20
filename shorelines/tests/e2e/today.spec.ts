@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { freshPhone, verifyPhone } from "./helpers";
 
 /**
@@ -180,6 +180,57 @@ test.describe("song requests inside the wedding window", () => {
   const LIVE = "/today?tier=f&asOf=2026-12-29T11:00:00%2B05:30";
   const RSVP_FIRST = "Confirm your RSVP first, then you can request a song.";
 
+  /** From "Which days?" through to a stored reply. */
+  async function sendReply(page: Page) {
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await page.getByLabel("Your full name").fill(GUEST_NAME);
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await page.getByRole("button", { name: "Send RSVP" }).click();
+    await expect(page.getByRole("heading", { name: /See you in/ })).toBeVisible({
+      timeout: 15_000,
+    });
+  }
+
+  test("offers neither the form nor the prompt while the reply is being read", async ({
+    page,
+  }) => {
+    await page.goto("/rsvp?tier=f");
+    await verifyPhone(page, freshPhone());
+    await expect(page.getByRole("heading", { name: "Which days?" })).toBeVisible({
+      timeout: 15_000,
+    });
+    await sendReply(page);
+
+    // Hold the browser's Firestore traffic, so the lookup cannot settle until
+    // released.
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let started!: () => void;
+    const readStarted = new Promise<void>((resolve) => (started = resolve));
+    await page.route("**/google.firestore.v1.Firestore/**", async (route) => {
+      started();
+      await released;
+      await route.continue();
+    });
+
+    await page.goto(LIVE);
+    await readStarted;
+    await expect(page.getByText(RSVP_FIRST)).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Go to RSVP" })).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: /Request a song/ })
+    ).toHaveCount(0);
+    // Still loading, so the three above were not read off a settled screen.
+    await expect(page.locator('[aria-busy="true"]')).toBeVisible();
+
+    release();
+    await expect(
+      page.getByRole("button", { name: /Request a song/ })
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(RSVP_FIRST)).toHaveCount(0);
+  });
+
   test("points to the RSVP until there is a verified reply", async ({
     page,
   }) => {
@@ -202,14 +253,7 @@ test.describe("song requests inside the wedding window", () => {
 
     // Replied: the form is there and the server accepts the request.
     await page.goto("/rsvp?tier=f");
-    await page.getByRole("button", { name: "Next", exact: true }).click();
-    await page.getByLabel("Your full name").fill(GUEST_NAME);
-    await page.getByRole("button", { name: "Next", exact: true }).click();
-    await page.getByRole("button", { name: "Next", exact: true }).click();
-    await page.getByRole("button", { name: "Send RSVP" }).click();
-    await expect(page.getByRole("heading", { name: /See you in/ })).toBeVisible({
-      timeout: 15_000,
-    });
+    await sendReply(page);
 
     await page.goto(LIVE);
     await page.getByRole("button", { name: /Request a song/ }).click({
