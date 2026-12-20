@@ -1411,7 +1411,7 @@ describe("reportChatMessage — guest reports hide a message at two", () => {
 });
 
 describe("song queue: submitSongRequest + setSongVote", () => {
-  async function seedGuest(attending: Record<string, boolean> = { reception: true }) {
+  async function seedGuest(attending: Record<string, boolean> = { sangeet: true }) {
     const uid = freshUid("guest");
     await adminDb().collection("rsvps").doc(uid).set({ perEventAttendance: attending });
     return { uid, token: forgedToken(uid) };
@@ -1420,7 +1420,7 @@ describe("song queue: submitSongRequest + setSongVote", () => {
   async function request(token: string, title: string, artist?: string) {
     const res = await callFunction<{ queueId: string; merged: boolean }>(
       "submitSongRequest",
-      { eventId: "reception", title, artist },
+      { eventId: "sangeet", title, artist },
       token
     );
     expect(res.status).toBe(200);
@@ -1463,7 +1463,7 @@ describe("song queue: submitSongRequest + setSongVote", () => {
     const anon = forgedToken(freshUid("guest"), {
       firebase: { sign_in_provider: "anonymous", identities: {} },
     });
-    const res = await callFunction("submitSongRequest", { eventId: "reception", title: "x" }, anon);
+    const res = await callFunction("submitSongRequest", { eventId: "sangeet", title: "x" }, anon);
     expect(res.status).toBe(401);
     const vote = await callFunction("setSongVote", { songId: queueId, voted: true }, anon);
     expect(vote.status).toBe(401);
@@ -1478,7 +1478,7 @@ describe("song queue: submitSongRequest + setSongVote", () => {
   ) {
     const res = await callFunction<{ queueId: string; merged: boolean }>(
       "submitSongRequest",
-      { eventId: "reception", title, artist, trackId, ...extra },
+      { eventId: "sangeet", title, artist, trackId, ...extra },
       token
     );
     expect(res.status).toBe(200);
@@ -1588,18 +1588,18 @@ describe("song queue: submitSongRequest + setSongVote", () => {
     const g = await seedGuest();
     const { queueId } = await request(g.token, "before cutoff");
 
-    // Pull the reception's start to 20 minutes from now: inside the cutoff.
+    // Pull the Sangeet's start to 20 minutes from now: inside the cutoff.
     const soon = new Date(Date.now() + 20 * 60 * 1000).toISOString();
-    await adminDb().collection("config").doc("live").set({ events: { reception: { startsAt: soon } } });
+    await adminDb().collection("config").doc("live").set({ events: { sangeet: { startsAt: soon } } });
 
-    const closedRequest = await callFunction("submitSongRequest", { eventId: "reception", title: "late" }, g.token);
+    const closedRequest = await callFunction("submitSongRequest", { eventId: "sangeet", title: "late" }, g.token);
     expect(closedRequest.status).toBe(400);
     const closedVote = await callFunction("setSongVote", { songId: queueId, voted: true }, g.token);
     expect(closedVote.status).toBe(400);
 
     await adminDb().collection("config").doc("live").set({ songRequestsOverride: true }, { merge: true });
     expect((await callFunction("setSongVote", { songId: queueId, voted: true }, g.token)).status).toBe(200);
-    expect((await callFunction("submitSongRequest", { eventId: "reception", title: "late" }, g.token)).status).toBe(200);
+    expect((await callFunction("submitSongRequest", { eventId: "sangeet", title: "late" }, g.token)).status).toBe(200);
 
     await adminDb().collection("config").doc("live").delete();
   });
@@ -1613,7 +1613,7 @@ describe("song queue: submitSongRequest + setSongVote", () => {
     expect(vote.status).toBe(400);
     expect(vote.error?.status).toBe("FAILED_PRECONDITION");
 
-    const again = await callFunction("submitSongRequest", { eventId: "reception", title: "Played One" }, g.token);
+    const again = await callFunction("submitSongRequest", { eventId: "sangeet", title: "Played One" }, g.token);
     expect(again.status).toBe(400);
     expect(again.error?.status).toBe("FAILED_PRECONDITION");
   });
@@ -1676,25 +1676,26 @@ describe("song queue: submitSongRequest + setSongVote", () => {
 
     const coordinator = await callFunction(
       "updateWeddingLive",
-      { songQueueOffEventIds: ["reception"] },
+      { songQueueOffEventIds: ["sangeet"] },
       forgedToken(freshUid("staff"), { role: "coordinator" })
     );
     expect(coordinator.status).toBe(403);
 
-    const off = await callFunction("updateWeddingLive", { songQueueOffEventIds: ["reception"] }, adminToken);
+    const off = await callFunction("updateWeddingLive", { songQueueOffEventIds: ["sangeet"] }, adminToken);
     expect(off.status).toBe(200);
 
-    const req = await callFunction("submitSongRequest", { eventId: "reception", title: "nope" }, g.token);
+    const req = await callFunction("submitSongRequest", { eventId: "sangeet", title: "nope" }, g.token);
     expect(req.status).toBe(400);
     expect(req.error?.status).toBe("FAILED_PRECONDITION");
     const vote = await callFunction("setSongVote", { songId: queueId, voted: true }, g.token);
     expect(vote.status).toBe(400);
 
-    // Other events are untouched.
-    const sangeet = await callFunction("submitSongRequest", { eventId: "sangeet", title: "still on" }, g.token);
-    expect(sangeet.status).toBe(200);
+    // No other event ever takes requests: the Sangeet is the only DJ night.
+    const reception = await callFunction("submitSongRequest", { eventId: "reception", title: "still off" }, g.token);
+    expect(reception.status).toBe(400);
+    expect(reception.error?.status).toBe("INVALID_ARGUMENT");
 
-    // And switching it back on restores the reception queue.
+    // And switching it back on restores the Sangeet queue.
     await callFunction("updateWeddingLive", { songQueueOffEventIds: [] }, adminToken);
     expect((await callFunction("setSongVote", { songId: queueId, voted: true }, g.token)).status).toBe(200);
 
@@ -2239,5 +2240,44 @@ describe("venue check-in: walk-ins counted at the QR, and the RSVP question", ()
       forgedToken(freshUid("admin"), { role: "admin" })
     );
     expect(bad.status).toBe(400);
+  });
+});
+
+describe("submitSongRequest — Sangeet only", () => {
+  const seed = async (uid: string) => {
+    await adminDb()
+      .collection("rsvps")
+      .doc(uid)
+      .set({ ownerUid: uid, perEventAttendance: { sangeet: true, wedding: true } });
+    await adminDb().collection("config").doc("live").set({ songRequestsOverride: true }, { merge: true });
+  };
+  const clean = async (uid: string) => {
+    await cleanupUid(uid);
+    await adminDb().collection("config").doc("live").update({ songRequestsOverride: null }).catch(() => {});
+  };
+
+  it("refuses a request for any other event, even one the guest attends", async () => {
+    const uid = freshUid("song");
+    await seed(uid);
+    const res = await callFunction(
+      "submitSongRequest",
+      { eventId: "wedding", title: "Kala Chashma" },
+      forgedToken(uid)
+    );
+    await clean(uid);
+    expect(res.status).toBe(400);
+    expect(res.error?.status).toBe("INVALID_ARGUMENT");
+  });
+
+  it("accepts a request for the Sangeet", async () => {
+    const uid = freshUid("song");
+    await seed(uid);
+    const res = await callFunction(
+      "submitSongRequest",
+      { eventId: "sangeet", title: "Kala Chashma" },
+      forgedToken(uid)
+    );
+    await clean(uid);
+    expect(res.status).toBe(200);
   });
 });

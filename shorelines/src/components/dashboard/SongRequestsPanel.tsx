@@ -365,8 +365,8 @@ export function SongRequestsPanel({
             </p>
             <p className="mt-0.5 font-sans text-[11.5px] leading-snug text-driftwood-faint">
               {override
-                ? "Guests can request and vote on songs at any time, even during an event."
-                : "Requests and votes close 30 minutes before each event starts."}
+                ? "Guests can request and vote on Sangeet songs at any time, even during it."
+                : "Sangeet requests and votes close 30 minutes before it starts."}
             </p>
           </div>
           <button

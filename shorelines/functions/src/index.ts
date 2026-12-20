@@ -1543,6 +1543,8 @@ const CHAT_COOLDOWN_MS = 3_000;
 const MAX_CHAT_LEN = 500;
 const MAX_SONG_LEN = 120;
 const MAX_ARTIST_LEN = 120;
+/** DJ requests are a Sangeet thing only — no other ceremony has a DJ. */
+const SONG_REQUEST_EVENT_ID = "sangeet";
 const SONG_REQUEST_CUTOFF_MS = 30 * 60 * 1000;
 
 /**
@@ -2651,6 +2653,11 @@ export const submitSongRequest = onCall(
     assert(
       songQueueOpen(overlaySnap, eventId, Date.now()),
       "Song requests for this event are closed right now."
+    );
+
+    assert(
+      eventId === SONG_REQUEST_EVENT_ID,
+      "Song requests are only open for the Sangeet."
     );
 
     const cleanTitle = cleanString(title, MAX_SONG_LEN, "title");
