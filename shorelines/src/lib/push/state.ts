@@ -7,6 +7,7 @@
  * Server side: functions/src/notifications.ts.
  */
 
+import { isTier, type Tier } from "@/content/wedding";
 import { iosVersion } from "@/lib/guest/platform";
 
 /**
@@ -79,6 +80,8 @@ export interface PushLocal {
   uid: string | null;
   locale: string | null;
   savedAt: number | null;
+  /** The invite last saved with it (lib/guest/inviteTier.ts); null if none was ever known. */
+  tier: Tier | null;
   /** The "notifications are blocked — here's how to allow them" note has been shown. */
   deniedNoticeShown: boolean;
 }
@@ -90,6 +93,7 @@ export const EMPTY_LOCAL: PushLocal = {
   uid: null,
   locale: null,
   savedAt: null,
+  tier: null,
   deniedNoticeShown: false,
 };
 
@@ -127,6 +131,7 @@ export function parseLocal(raw: string | null): PushLocal {
     uid: str(d.uid),
     locale: str(d.locale),
     savedAt: typeof d.savedAt === "number" ? d.savedAt : null,
+    tier: isTier(d.tier) ? d.tier : null,
     deniedNoticeShown: bool(d.deniedNoticeShown),
   };
 }
@@ -168,17 +173,19 @@ export const RESAVE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * Whether an "on" device should save its subscription again: the token rotated,
  * the guest is now someone else (anonymous → phone-verified), they switched
- * language, or it's been a week.
+ * language, they're on a different invite, or it's been a week. A visit that
+ * names no invite (`tier` null) isn't a change of invite.
  */
 export function needsResave(
-  local: Pick<PushLocal, "decision" | "token" | "uid" | "locale" | "savedAt">,
-  current: { token: string; uid: string; locale: string; nowMs: number }
+  local: Pick<PushLocal, "decision" | "token" | "uid" | "locale" | "savedAt" | "tier">,
+  current: { token: string; uid: string; locale: string; tier: Tier | null; nowMs: number }
 ): boolean {
   if (local.decision !== "on") return false;
   return (
     local.token !== current.token ||
     local.uid !== current.uid ||
     local.locale !== current.locale ||
+    (current.tier !== null && local.tier !== current.tier) ||
     local.savedAt === null ||
     current.nowMs - local.savedAt > RESAVE_AFTER_MS
   );

@@ -17,8 +17,12 @@ const client = vi.hoisted(() => ({
   fetchToken: vi.fn(async () => "token-1"),
   removeSubscription: vi.fn<(token: string) => Promise<void>>(async () => {}),
   requestPermission: vi.fn(async () => "granted"),
-  saveSubscription: vi.fn<(token: string, prefs: unknown, locale: string) => Promise<void>>(async () => {}),
+  saveSubscription: vi.fn<
+    (token: string, prefs: unknown, locale: string, tier: string | null) => Promise<void>
+  >(async () => {}),
 }));
+const invite = vi.hoisted(() => ({ currentInviteTier: vi.fn<() => string | null>(() => null) }));
+vi.mock("@/lib/guest/inviteTier", () => invite);
 vi.mock("@/lib/push/client", () => client);
 vi.mock("@/lib/firebase/client", () => ({ getFirebase: () => ({}) }));
 vi.mock("react", () => ({
@@ -69,6 +73,7 @@ beforeEach(() => {
     removeItem: (key: string) => void storage.delete(key),
   });
   Object.values(client).forEach((fn) => fn.mockClear());
+  invite.currentInviteTier.mockReturnValue(null);
 });
 
 afterEach(() => {
@@ -125,6 +130,54 @@ describe("turning notifications off", () => {
     await Promise.all([resync, change]);
     expect(client.saveSubscription.mock.lastCall?.[1]).toEqual({ polls: true, songs: false, photos: false });
     expect(saved().prefs).toEqual({ polls: true, songs: false, photos: false });
+  });
+});
+
+describe("the invite that goes with a subscription", () => {
+  const savedTierArg = () => client.saveSubscription.mock.lastCall?.[3];
+  const FRESH = { ...ON, uid: "phone-uid", savedAt: Date.now() };
+  const BOTH = { polls: true, songs: true, photos: false };
+
+  it("is sent when this visit names one, and left out when nothing ever has", async () => {
+    invite.currentInviteTier.mockReturnValue("reception_only");
+    const push = await load({ decision: null });
+    expect(await push.turnOn(BOTH, "en")).toBe("on");
+    expect(savedTierArg()).toBe("reception_only");
+    expect(saved()).toMatchObject({ decision: "on", tier: "reception_only" });
+
+    invite.currentInviteTier.mockReturnValue(null);
+    const walkIn = await load({ decision: null });
+    await walkIn.turnOn(BOTH, "en");
+    expect(savedTierArg()).toBeNull();
+  });
+
+  it("survives a visit that doesn't say: a toggle, a new account, off and on again", async () => {
+    const push = await load({ ...ON, tier: "reception_only" });
+    await push.changePrefs({ ...BOTH, songs: false }, "en");
+    expect(savedTierArg()).toBe("reception_only");
+
+    // Signed in at the venue QR since: the re-save is under a new uid.
+    const signedIn = await load({ ...FRESH, uid: "anon-uid", tier: "reception_only" });
+    await signedIn.resync("en");
+    expect(savedTierArg()).toBe("reception_only");
+
+    await signedIn.turnOff();
+    await signedIn.turnOn(BOTH, "en");
+    expect(savedTierArg()).toBe("reception_only");
+  });
+
+  it("is saved again when they come in on a different invite, and only then", async () => {
+    const same = await load({ ...FRESH, tier: "wedding_only" });
+    await same.resync("en");
+    invite.currentInviteTier.mockReturnValue("wedding_only");
+    await same.resync("en");
+    expect(client.saveSubscription).not.toHaveBeenCalled();
+
+    // The next screen, on the new link: no reload needed.
+    invite.currentInviteTier.mockReturnValue("full");
+    await same.resync("en");
+    expect(savedTierArg()).toBe("full");
+    expect(saved().tier).toBe("full");
   });
 });
 

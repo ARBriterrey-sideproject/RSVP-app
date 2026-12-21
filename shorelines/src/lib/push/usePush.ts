@@ -11,6 +11,7 @@
  */
 
 import { useSyncExternalStore } from "react";
+import { currentInviteTier } from "@/lib/guest/inviteTier";
 import {
   currentPermission,
   currentSupport,
@@ -123,6 +124,30 @@ export function usePush(): PushSnapshot {
  */
 let resyncRun: Promise<void> | null = null;
 
+/**
+ * Saves this device under the current account, and remembers what was saved.
+ * The invite is the one this visit shows, else the one saved before: a visit
+ * that doesn't say (a bare link, the venue QR) never loses it, even when the
+ * guest has since signed in as someone new.
+ */
+async function saveDevice(prefs: PushPrefs, locale: string): Promise<void> {
+  const token = await fetchToken(await ensureRegistration());
+  const user = await ensureUser();
+  const clean: PushPrefs = { ...prefs, photos: false };
+  const tier = currentInviteTier() ?? snapshot.local.tier;
+  await saveSubscription(token, clean, locale, tier);
+  setLocal({
+    ...snapshot.local,
+    decision: "on",
+    prefs: clean,
+    token,
+    uid: user.uid,
+    locale,
+    tier,
+    savedAt: Date.now(),
+  });
+}
+
 export type TurnOnOutcome = "on" | "denied" | "dismissed" | "failed";
 
 /**
@@ -140,19 +165,7 @@ export async function turnOn(prefs: PushPrefs, locale: string): Promise<TurnOnOu
       set({ busy: false });
       return permission === "denied" ? "denied" : "dismissed";
     }
-    const token = await fetchToken(await ensureRegistration());
-    const user = await ensureUser();
-    const clean: PushPrefs = { ...prefs, photos: false };
-    await saveSubscription(token, clean, locale);
-    setLocal({
-      ...snapshot.local,
-      decision: "on",
-      prefs: clean,
-      token,
-      uid: user.uid,
-      locale,
-      savedAt: Date.now(),
-    });
+    await saveDevice(prefs, locale);
     set({ busy: false });
     return "on";
   } catch {
@@ -175,11 +188,7 @@ export async function changePrefs(prefs: PushPrefs, locale: string): Promise<voi
   set({ busy: true, error: false });
   try {
     await resyncRun;
-    const token = await fetchToken(await ensureRegistration());
-    const user = await ensureUser();
-    const clean: PushPrefs = { ...prefs, photos: false };
-    await saveSubscription(token, clean, locale);
-    setLocal({ ...snapshot.local, prefs: clean, token, uid: user.uid, locale, savedAt: Date.now() });
+    await saveDevice(prefs, locale);
     set({ busy: false });
   } catch {
     set({ busy: false, error: true });
@@ -224,14 +233,14 @@ export function closeDeniedNotice() {
   set({ deniedNoticeOpen: false });
 }
 
-/** uid|locale last checked this page load: a client-side navigation doesn't re-check. */
+/** uid|locale|invite last checked this page load: a client-side navigation doesn't re-check. */
 let lastChecked = "";
 
 /**
  * Keeps an "on" device's server entry current: re-saves when the FCM token
  * rotated, when the guest became someone else (an anonymous voter verifying a
- * number moves the token to their phone uid), when they switched language, or
- * weekly. Silent: permission is already granted, so nothing prompts.
+ * number moves the token to their phone uid), when they switched language, when
+ * they came in on a different invite, or weekly. Silent: permission is already granted, so nothing prompts.
  */
 export async function resync(locale: string): Promise<void> {
   if (resyncRun || snapshot.busy) return;
@@ -246,13 +255,16 @@ async function resave(locale: string): Promise<void> {
   try {
     const user = await currentUser();
     if (!user) return;
-    const key = `${user.uid}|${locale}`;
+    const tier = currentInviteTier();
+    const key = `${user.uid}|${locale}|${tier}`;
     if (key === lastChecked) return;
     lastChecked = key;
     const token = await fetchToken(await ensureRegistration());
-    if (!needsResave(snapshot.local, { token, uid: user.uid, locale, nowMs: Date.now() })) return;
-    await saveSubscription(token, snapshot.local.prefs, locale);
-    setLocal({ ...snapshot.local, token, uid: user.uid, locale, savedAt: Date.now() });
+    const current = { token, uid: user.uid, locale, tier, nowMs: Date.now() };
+    if (!needsResave(snapshot.local, current)) return;
+    const saving = tier ?? snapshot.local.tier;
+    await saveSubscription(token, snapshot.local.prefs, locale, saving);
+    setLocal({ ...snapshot.local, token, uid: user.uid, locale, tier: saving, savedAt: Date.now() });
   } catch {
     // Offline or FCM unreachable: the next page load tries again.
   }

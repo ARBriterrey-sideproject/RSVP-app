@@ -50,6 +50,14 @@ export function parseRepliedCookie(
   return isTierCode(value) ? value : null;
 }
 
+/** Read on the client. Null with no reply, or on the server. */
+export function readReplied(): RepliedCookieValue | null {
+  if (typeof document === "undefined") return null;
+  const prefix = `${REPLIED_COOKIE}=`;
+  const pair = document.cookie.split("; ").find((c) => c.startsWith(prefix));
+  return parseRepliedCookie(pair?.slice(prefix.length));
+}
+
 export function markReplied(tierCode: RepliedCookieValue): void {
   if (typeof document === "undefined") return;
   document.cookie = `${REPLIED_COOKIE}=${tierCode};path=/;max-age=${MAX_AGE};SameSite=Lax`;

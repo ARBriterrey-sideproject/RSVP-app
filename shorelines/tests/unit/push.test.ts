@@ -163,9 +163,11 @@ describe("parseLocal", () => {
       uid: "u1",
       locale: "hi",
       savedAt: 123,
+      tier: "reception_only",
       deniedNoticeShown: true,
     };
     expect(parseLocal(JSON.stringify(saved))).toEqual(saved);
+    expect(parseLocal(JSON.stringify({ ...saved, tier: "r" })).tier).toBeNull();
   });
 });
 
@@ -176,8 +178,9 @@ describe("needsResave", () => {
     uid: "u1",
     locale: "en",
     savedAt: 1_000,
+    tier: "wedding_only" as const,
   };
-  const same = { token: "tok", uid: "u1", locale: "en", nowMs: 2_000 };
+  const same = { token: "tok", uid: "u1", locale: "en", tier: "wedding_only" as const, nowMs: 2_000 };
 
   it("leaves a fresh, matching subscription alone", () => {
     expect(needsResave(local, same)).toBe(false);
@@ -188,6 +191,12 @@ describe("needsResave", () => {
     expect(needsResave(local, { ...same, uid: "phone-uid" })).toBe(true);
     expect(needsResave(local, { ...same, locale: "or" })).toBe(true);
     expect(needsResave(local, { ...same, nowMs: 1_000 + RESAVE_AFTER_MS + 1 })).toBe(true);
+  });
+
+  it("re-saves on a different invite, but not on a visit that names none", () => {
+    expect(needsResave(local, { ...same, tier: "full" })).toBe(true);
+    expect(needsResave({ ...local, tier: null }, same)).toBe(true);
+    expect(needsResave(local, { ...same, tier: null })).toBe(false);
   });
 
   it("never saves for a guest who isn't on", () => {

@@ -8,6 +8,7 @@
 
 import { signInAnonymously, type User } from "firebase/auth";
 import { httpsCallable } from "firebase/functions";
+import type { Tier } from "@/content/wedding";
 import { getFirebase } from "@/lib/firebase/client";
 import { detectIOS, isStandaloneDisplay } from "@/lib/guest/platform";
 import { VAPID_KEY, pushSupport, type Permission, type PlatformFacts, type PushPrefs, type PushSupport } from "./state";
@@ -116,9 +117,20 @@ export async function currentUser(): Promise<User | null> {
   return auth.currentUser;
 }
 
-export async function saveSubscription(token: string, prefs: PushPrefs, locale: string): Promise<void> {
+/** With no `tier`, the server keeps whichever one it already has. */
+export async function saveSubscription(
+  token: string,
+  prefs: PushPrefs,
+  locale: string,
+  tier: Tier | null
+): Promise<void> {
   const { functions } = getFirebase();
-  await httpsCallable(functions, "savePushSubscription")({ token, prefs, locale });
+  await httpsCallable(functions, "savePushSubscription")({
+    token,
+    prefs,
+    locale,
+    ...(tier ? { tier } : {}),
+  });
 }
 
 export async function removeSubscription(token: string): Promise<void> {
