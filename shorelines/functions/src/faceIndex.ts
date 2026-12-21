@@ -26,6 +26,7 @@ import {
 } from "@aws-sdk/client-rekognition";
 import type { Firestore } from "firebase-admin/firestore";
 import sharp from "sharp";
+import { faceMinAge, isMinorFace } from "./faceAge";
 
 export interface IndexedFace {
   faceId: string;
@@ -37,9 +38,22 @@ export interface FaceMatchResult {
   similarity: number;
 }
 
+export interface IndexResult {
+  /** Adult faces kept in the collection. Empty means none were usable. */
+  faces: IndexedFace[];
+  /**
+   * How many faces were estimated to be under the minimum age and deleted
+   * again before this returned. A count only — nothing about them is kept.
+   */
+  minorsSkipped: number;
+}
+
 export interface FaceIndex {
-  /** Faces found in one photo. An empty list means none were usable. */
-  index(photoId: string, jpeg: Buffer): Promise<IndexedFace[]>;
+  /**
+   * Indexes one photo's faces, keeping only adults (docs: consent D3). A
+   * child's face is never left in the collection and never returned.
+   */
+  index(photoId: string, jpeg: Buffer): Promise<IndexResult>;
   /**
    * Photos whose faces match the largest face in `jpeg`, at or above
    * `threshold` (0–100). `null` when the selfie has no usable face.
@@ -75,7 +89,7 @@ export class RekognitionFaceIndex implements FaceIndex {
     });
   }
 
-  async index(photoId: string, jpeg: Buffer): Promise<IndexedFace[]> {
+  async index(photoId: string, jpeg: Buffer): Promise<IndexResult> {
     const result = await this.client.send(
       new IndexFacesCommand({
         CollectionId: this.collectionId,
@@ -83,14 +97,24 @@ export class RekognitionFaceIndex implements FaceIndex {
         ExternalImageId: photoId,
         MaxFaces: MAX_FACES_PER_PHOTO,
         QualityFilter: "AUTO",
-        DetectionAttributes: [],
+        // IndexFaces can't skip faces, so ask for the age estimate and delete
+        // the children's faces below. (The client retries throttling itself.)
+        DetectionAttributes: ["AGE_RANGE"],
       })
     );
-    return (result.FaceRecords ?? []).flatMap((record) =>
-      record.Face?.FaceId
-        ? [{ faceId: record.Face.FaceId, confidence: record.Face.Confidence ?? 0 }]
-        : []
-    );
+    const minAge = faceMinAge();
+    const faces: IndexedFace[] = [];
+    const minorIds: string[] = [];
+    for (const record of result.FaceRecords ?? []) {
+      const faceId = record.Face?.FaceId;
+      if (!faceId) continue;
+      if (isMinorFace(record.FaceDetail?.AgeRange, minAge)) minorIds.push(faceId);
+      else faces.push({ faceId, confidence: record.Face?.Confidence ?? 0 });
+    }
+    // If this throws, the caller marks the photo failed/pending and retries;
+    // the retry re-indexes from scratch. Nothing about the minors is recorded.
+    if (minorIds.length) await this.deleteFaces(minorIds);
+    return { faces, minorsSkipped: minorIds.length };
   }
 
   async search(jpeg: Buffer, threshold: number): Promise<FaceMatchResult[] | null> {
@@ -148,15 +172,40 @@ function similarity(a: readonly number[], b: readonly number[]): number {
   return Math.max(0, 100 - distance / 2);
 }
 
+/**
+ * Tests and the emulator can say who is in a photo: a doc here, keyed by
+ * photoId, `{ ages: [32, 7] }`, makes the fake find one face per age (all with
+ * the image's colour). Absent, a photo has one adult face. Same age rule as
+ * production, so the delete-the-children path is exercised end to end.
+ */
+export const FAKE_FACE_AGES_COLLECTION = "_fakeFaceAges";
+const FAKE_DEFAULT_AGE = 30;
+
 export class FakeFaceIndex implements FaceIndex {
   constructor(private readonly db: Firestore) {}
 
-  async index(photoId: string, jpeg: Buffer): Promise<IndexedFace[]> {
+  async index(photoId: string, jpeg: Buffer): Promise<IndexResult> {
     const sig = await signature(jpeg);
-    if (!sig) return [];
-    const ref = this.db.collection(FAKE_FACES_COLLECTION).doc();
-    await ref.set({ photoId, signature: sig });
-    return [{ faceId: ref.id, confidence: 99 }];
+    if (!sig) return { faces: [], minorsSkipped: 0 };
+    const hint = await this.db.collection(FAKE_FACE_AGES_COLLECTION).doc(photoId).get();
+    const ages: unknown = hint.get("ages");
+    const list = Array.isArray(ages) ? ages.map(Number) : [FAKE_DEFAULT_AGE];
+    const minAge = faceMinAge();
+    const faces: IndexedFace[] = [];
+    let minorsSkipped = 0;
+    for (const age of list) {
+      // Rekognition's real call indexes then deletes; mirror that order so a
+      // minor is never left in the collection, even briefly after returning.
+      const ref = this.db.collection(FAKE_FACES_COLLECTION).doc();
+      await ref.set({ photoId, signature: sig });
+      if (isMinorFace({ Low: age, High: age }, minAge)) {
+        await ref.delete();
+        minorsSkipped += 1;
+      } else {
+        faces.push({ faceId: ref.id, confidence: 99 });
+      }
+    }
+    return { faces, minorsSkipped };
   }
 
   async search(jpeg: Buffer, threshold: number): Promise<FaceMatchResult[] | null> {
