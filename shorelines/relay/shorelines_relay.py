@@ -239,8 +239,8 @@ def choose_key(config: dict, args) -> None:
         if interactive:
             photographer = ask("Photographer name, exactly as on the key (a-z, 0-9, -)", photographer)
         photographer = relay_config.check_photographer(photographer)
-        print("  Saved without checking. If the name doesn't match the key, the relay")
-        print("  will refuse uploads until you run setup again.")
+        print("  Saved without checking. Your shots go out under the name on the key,")
+        print("  whatever is typed here.")
         break
     config["relay_url"] = url
     config["relay_key"] = key
@@ -462,10 +462,6 @@ def confirm_photographer(config: dict, paths: relay_config.Paths) -> None:
         relay_agent.configure(photographer=named)
 
 
-def _stop_on_sigterm(*_):
-    raise KeyboardInterrupt
-
-
 def run(config: dict, paths: relay_config.Paths, args) -> int:
     if args.port:
         config = {**config, "ftp_port": args.port}  # this run only, not saved
@@ -491,19 +487,24 @@ def run(config: dict, paths: relay_config.Paths, args) -> int:
     ftp_thread = threading.Thread(target=relay_ftp.serve, args=(server, stop), name="ftp", daemon=True)
     agent_thread = threading.Thread(target=relay_agent.run_loop, kwargs={"stop": stop},
                                     name="agent", daemon=True)
+    # Ctrl-C (and a plain kill) set a flag rather than raise. The packaged
+    # program is two processes, and one Ctrl-C reaches this one twice: from
+    # the terminal and again from PyInstaller's outer process. A second
+    # KeyboardInterrupt would break off the shutdown the first one started.
+    asked_to_stop = threading.Event()
+    signal.signal(signal.SIGINT, lambda *_: asked_to_stop.set())
+    if os.name != "nt":
+        signal.signal(signal.SIGTERM, lambda *_: asked_to_stop.set())
     ftp_thread.start()
     agent_thread.start()
     log.info("relay %s started for %s: FTP on %s:%s, data in %s", __version__,
              config["photographer"], args.bind, args.port or config["ftp_port"], paths.home)
 
-    if os.name != "nt":
-        signal.signal(signal.SIGTERM, _stop_on_sigterm)
-
     ansi = not args.plain and enable_ansi()
     last_line = 0.0
     addresses = relay_config.lan_addresses()
     try:
-        while True:
+        while not asked_to_stop.is_set():
             now = time.time()
             if ansi:
                 if int(now) % 30 == 0:
@@ -522,16 +523,20 @@ def run(config: dict, paths: relay_config.Paths, args) -> int:
             if not ftp_thread.is_alive():
                 log.error("the FTP server stopped unexpectedly")
                 break
-            time.sleep(1)
-    except KeyboardInterrupt:
-        pass
+            asked_to_stop.wait(1)
     finally:
         print("\nStopping...")
         stop.set()
         ftp_thread.join(timeout=5)
         agent_thread.join(timeout=20)
         log.info("relay stopped")
-        print(f"Stopped. Every photo is kept in {paths.originals}")
+        print(f"Stopped. Every photo is kept in {paths.home}")
+    if agent_thread.is_alive():
+        # One upload on a slow connection can outlast the wait above, and
+        # Python would sit here until it ends. Safe to drop: a frame moves out
+        # of the inbox only once the relay has it, and is resent otherwise.
+        logging.shutdown()
+        os._exit(0)
     return 0
 
 
@@ -663,7 +668,8 @@ def main(argv=None) -> int:
     except ConfigError as e:
         print(f"Setup problem: {e}")
         return 2
-    except KeyboardInterrupt:
+    except KeyboardInterrupt:  # at a prompt; running, Ctrl-C is run()'s to handle
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
         print()
         return 130
 

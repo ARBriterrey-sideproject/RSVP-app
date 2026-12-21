@@ -105,6 +105,12 @@ TOKEN = os.environ.get("RELAY_TOKEN", "")
 KEY = os.environ.get("RELAY_KEY", "")
 WORKERS = int(os.environ.get("WORKERS", "2"))
 POLL_SECONDS = float(os.environ.get("POLL_SECONDS", "3"))
+# After the relay refuses our key, ask only /health, this often, until it is
+# accepted again: not every waiting frame every POLL_SECONDS.
+KEY_RETRY_SECONDS = 60.0
+# This many frames in a row with no connection ends a pass early, so an
+# offline laptop doesn't re-score its whole queue over and over.
+UNREACHABLE_LIMIT = 3
 # A camera may still be writing a file this recent; also wait for its size to
 # stop changing between two scans.
 SETTLE_SECONDS = float(os.environ.get("SETTLE_SECONDS", "6"))
@@ -245,6 +251,7 @@ class Stats:
 stats = Stats()
 
 session = requests.Session()
+_key_refused = threading.Event()  # the relay's last answer was 401
 _last_size: dict = {}
 _lock = threading.Lock()
 # Per burst source (a photographer, or one camera body in the desktop layout):
@@ -261,7 +268,32 @@ def _request(method: str, url: str, **kwargs) -> requests.Response:
         stats.api(0)
         raise
     stats.api(r.status_code)
+    if r.status_code == 401:
+        _key_refused.set()
+    else:
+        _key_refused.clear()
     return r
+
+
+def names_photographer() -> bool:
+    """Whether requests must name the photographer. A desktop laptop's key
+    already does, and the server goes by the key; a folder name or a typo made
+    during an offline setup must not be able to contradict it."""
+    return not (KEY and LAYOUT == "bodies")
+
+
+def refusal_of(r: requests.Response):
+    """The server's reason when it will never take this frame, else None. 403
+    is another photographer's frame; a 403 that isn't ours to read (a proxy or
+    login page in the way) is not a verdict on the frame."""
+    if r.status_code == 400:
+        return r.text[:200]
+    if r.status_code == 403 and not names_photographer():
+        try:
+            return str(r.json()["error"])[:200]
+        except (ValueError, KeyError, TypeError):
+            return None
+    return None
 
 
 def sha1_of(path: pathlib.Path) -> str:
@@ -422,16 +454,19 @@ def ingest(path: pathlib.Path) -> None:
         park(path, f"not a readable JPEG ({e})")
         return
     reason = cull_verdict(burst_key_of(path, photographer), scores)
-    body = {"sha1": sha, "photographer": photographer, "filename": path.name, **scores}
+    body = {"sha1": sha, "filename": path.name, **scores}
+    if names_photographer():
+        body["photographer"] = photographer
     if reason:
         # Numbers only: a culled frame's pixels stay on this laptop.
         body.update({"culled": True, "cull_reason": reason})
     else:
         body["proxy_b64"] = preview_b64(img)
     r = _request("POST", f"{API}/ingest", headers=headers(), json=body, timeout=60)
-    if r.status_code == 400:
-        # Bad input won't get better on retry: park it for a human.
-        park(path, f"server refused it: {r.text[:200]}")
+    refusal = refusal_of(r)
+    if refusal is not None:
+        # That won't get better on retry: park it for a human.
+        park(path, f"server refused it: {refusal}")
         return
     r.raise_for_status()
     # Keep the original here until it is approved -- and afterwards; nothing
@@ -546,13 +581,16 @@ def ready_files():
     stats.set(waiting_files=waiting)
 
 
-def scan_inbox(pool: ThreadPoolExecutor) -> None:
-    def one(path):
+def scan_inbox(pool: ThreadPoolExecutor, stop=None) -> None:
+    def one(path) -> bool:
+        """False when the relay couldn't be reached at all."""
         try:
             ingest(path)
         except Exception as e:  # uplink down, server 5xx: try again next loop
             stats.error(f"ingest retry later: {path.name} ({e})")
             log.warning("ingest retry later: %s (%s)", path.name, e)
+            return not isinstance(e, requests.ConnectionError)
+        return True
 
     # In order within a source (camera file names count up), parallel only
     # across sources: bursts group best when frames arrive in order.
@@ -561,8 +599,13 @@ def scan_inbox(pool: ThreadPoolExecutor) -> None:
         by_source.setdefault(source_of(path), []).append(path)
 
     def run(paths):
+        unreachable = 0
         for path in paths:
-            one(path)
+            if (stop is not None and stop.is_set()) or _key_refused.is_set():
+                return
+            unreachable = 0 if one(path) else unreachable + 1
+            if unreachable >= UNREACHABLE_LIMIT:
+                return
 
     list(pool.map(run, by_source.values()))
 
@@ -610,7 +653,7 @@ def send_wanted(stop=None) -> None:
     items = r.json().get("wanted", [])
     stats.set(wanted=len(items))
     for item in items:
-        if stop is not None and stop.is_set():
+        if (stop is not None and stop.is_set()) or _key_refused.is_set():
             return
         try:
             if item.get("kind") == "preview":
@@ -634,13 +677,32 @@ def check() -> int:
 
 def run_loop(stop=None, once=False, passes=1) -> int:
     """The agent's loop: ingest, send what's wanted, sweep finished sessions.
-    Stops when `stop` (a threading.Event) is set, or after `passes` with once."""
+    Stops when `stop` (a threading.Event) is set, or after `passes` with once
+    (then 1 means the relay refused the key)."""
     KEEP.mkdir(parents=True, exist_ok=True)
+
+    def pause(seconds):
+        if stop is not None:
+            stop.wait(seconds)
+        else:
+            time.sleep(seconds)
     with ThreadPoolExecutor(max_workers=max(1, WORKERS)) as pool:
         done = 0
         while stop is None or not stop.is_set():
+            if _key_refused.is_set() and not once:
+                try:
+                    health()  # clears _key_refused if the key works again
+                except requests.RequestException:
+                    pass
+                if _key_refused.is_set():
+                    list(ready_files())  # keeps the status screen's "waiting" true
+                    pause(KEY_RETRY_SECONDS)
+                    continue
+                log.info("the relay accepts this key again: carrying on")
             try:
-                scan_inbox(pool)
+                scan_inbox(pool, stop)
+                if stop is not None and stop.is_set():
+                    break
                 send_wanted(stop)
                 sweep_culled()
             except Exception as e:  # uplink down: keep looping, nothing is lost
@@ -648,11 +710,11 @@ def run_loop(stop=None, once=False, passes=1) -> int:
                 log.warning("loop error: %s", e)
             done += 1
             if once and done >= max(1, passes):
-                return 0
-            if stop is not None:
-                stop.wait(POLL_SECONDS)
-            else:
-                time.sleep(POLL_SECONDS)
+                return 1 if _key_refused.is_set() else 0
+            if _key_refused.is_set():
+                log.error("the relay refused this laptop's key: nothing is sent until it is "
+                          "accepted (photos keep arriving and are kept here)")
+            pause(POLL_SECONDS)
     return 0
 
 

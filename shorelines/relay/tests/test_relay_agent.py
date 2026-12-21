@@ -118,12 +118,15 @@ class FakeRelay(BaseHTTPRequestHandler):
     ingests: list = []
     originals: dict = {}
     wanted: list = []
+    hits: list = []  # (method, route, status), in order
+    ingest_status = 200
     key = KEY
 
     def log_message(self, *args):
         pass
 
     def _send(self, status, body):
+        FakeRelay.hits.append((self.command, urlparse(self.path).path.rsplit("/", 1)[-1], status))
         data = json.dumps(body).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -155,6 +158,9 @@ class FakeRelay(BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         if url.path.endswith("/ingest"):
             item = json.loads(body)
+            if FakeRelay.ingest_status != 200:
+                self._send(FakeRelay.ingest_status, {"error": "that shot belongs to another photographer"})
+                return
             FakeRelay.ingests.append(item)
             self._send(200, {"ok": True, "duplicate": False, "suggested": "best"})
         elif url.path.endswith("/original"):
@@ -204,7 +210,7 @@ def test_cameras_to_relay_end_to_end(tmp_path):
 
         relay_agent.run_loop(once=True, passes=1)
         assert len(FakeRelay.ingests) == 9  # JPEGs only, RAW skipped
-        assert {i["photographer"] for i in FakeRelay.ingests} == {"anil"}
+        assert all("photographer" not in i for i in FakeRelay.ingests)  # the key says who
         culled = [i for i in FakeRelay.ingests if i.get("culled")]
         sent = [i for i in FakeRelay.ingests if not i.get("culled")]
         assert culled and sent
@@ -267,6 +273,113 @@ def test_a_revoked_key_is_shown_and_nothing_is_moved(tmp_path):
         http.shutdown()
 
 
+@pytest.fixture
+def waiting(tmp_path):
+    """A desktop agent with ten frames from body a waiting, and a fake relay."""
+    import os
+
+    FakeRelay.ingests, FakeRelay.originals, FakeRelay.wanted = [], {}, []
+    FakeRelay.hits, FakeRelay.ingest_status, FakeRelay.key = [], 200, KEY
+    http = QuickHTTPServer(("127.0.0.1", 0), FakeRelay)
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    paths = relay_config.Paths(tmp_path)
+    paths.make(["a"])
+    shorelines_relay.configure_agent(
+        {"relay_url": f"http://127.0.0.1:{http.server_address[1]}/relay",
+         "relay_key": KEY, "photographer": "anil"}, paths)
+    relay_agent.configure(settle_seconds=0, poll_seconds=0.05)
+    old = time.time() - 120
+    jpegs = [i for i in fake_camera.shots("2026-12-30T19:30:00", 1, 10) if i[0].endswith(".JPG")]
+    for name, data in jpegs:
+        path = paths.body_inbox("a") / name
+        path.write_bytes(data)
+        os.utime(path, (old, old))
+    yield paths
+    FakeRelay.key, FakeRelay.ingest_status = KEY, 200
+    http.shutdown()
+
+
+def left(paths):
+    return len(list(paths.body_inbox("a").glob("*.JPG")))
+
+
+def test_a_refused_key_stops_sending_and_resumes_when_accepted(waiting):
+    """Not every waiting frame, every three seconds, for the rest of the day."""
+    FakeRelay.key = "srk_" + "Z" * 20 + "_" + "e" * 64
+    relay_agent.KEY_RETRY_SECONDS = 0.4
+    stop = threading.Event()
+    thread = threading.Thread(target=relay_agent.run_loop, kwargs={"stop": stop}, daemon=True)
+    thread.start()
+    try:
+        time.sleep(1.5)
+        posts = [h for h in FakeRelay.hits if h[0] == "POST"]
+        assert len(posts) == 1, FakeRelay.hits  # the one that was refused
+        assert 2 <= len(FakeRelay.hits) <= 7, FakeRelay.hits  # then just /health, now and then
+        assert left(waiting) == 10
+        FakeRelay.key = KEY  # accepted again
+        deadline = time.time() + 20
+        while time.time() < deadline and left(waiting):
+            time.sleep(0.1)
+        assert left(waiting) == 0 and len(FakeRelay.ingests) == 10
+    finally:
+        stop.set()
+        thread.join(timeout=10)
+
+
+def test_stopping_does_not_wait_for_the_whole_queue(waiting, monkeypatch):
+    stop = threading.Event()
+    done = []
+    real = relay_agent.ingest
+
+    def ingest(path):
+        real(path)
+        done.append(path)
+        if len(done) == 2:
+            stop.set()
+
+    monkeypatch.setattr(relay_agent, "ingest", ingest)
+    relay_agent.run_loop(stop=stop)
+    assert len(done) == 2 and left(waiting) == 8
+
+
+def test_with_no_connection_a_pass_gives_up_early(waiting, monkeypatch):
+    """Offline at the venue: don't re-score a full card's worth every pass."""
+    relay_agent.configure(api="http://127.0.0.1:9/relay")
+    tried = []
+    real = relay_agent.ingest
+    monkeypatch.setattr(relay_agent, "ingest", lambda p: (tried.append(p), real(p)))
+    relay_agent.run_loop(once=True)
+    assert len(tried) == relay_agent.UNREACHABLE_LIMIT < 10
+    assert left(waiting) == 10  # all kept, tried again next pass
+
+
+def test_another_photographers_frame_is_parked_not_retried_forever(waiting):
+    FakeRelay.ingest_status = 403
+    relay_agent.run_loop(once=True)
+    assert left(waiting) == 0 and not FakeRelay.ingests
+    assert len(list((waiting.originals / "refused").glob("*.JPG"))) == 10
+
+
+def test_a_linux_relay_still_names_the_photographer(tmp_path):
+    """RELAY_TOKEN carries no name, so each request must."""
+    FakeRelay.ingests, FakeRelay.hits, FakeRelay.key = [], [], TOKEN
+    http = QuickHTTPServer(("127.0.0.1", 0), FakeRelay)
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    try:
+        relay_agent.configure(root=tmp_path / "in", originals=tmp_path / "originals",
+                              api=f"http://127.0.0.1:{http.server_address[1]}/relay", token=TOKEN)
+        relay_agent.KEEP.mkdir()
+        inbox = tmp_path / "in" / "photog1" / "in"
+        inbox.mkdir(parents=True)
+        name, data = next(fake_camera.shots("2026-12-30T19:30:00", 1, 1))
+        (inbox / name).write_bytes(data)
+        relay_agent.ingest(inbox / name)
+        assert [i["photographer"] for i in FakeRelay.ingests] == ["photog1"]
+    finally:
+        FakeRelay.key = KEY
+        http.shutdown()
+
+
 def test_an_unreadable_jpeg_is_parked_not_retried_forever(tmp_path):
     paths = relay_config.Paths(tmp_path)
     paths.make(["a"])
@@ -315,3 +428,46 @@ def test_setup_refuses_the_shared_token(tmp_path, monkeypatch, capsys):
     assert code == 2
     assert "isn't a relay key" in capsys.readouterr().out
     assert not (tmp_path / "config.json").exists()
+
+
+@pytest.mark.skipif(__import__("os").name == "nt", reason="POSIX signals")
+def test_ctrl_c_twice_still_stops_cleanly(tmp_path):
+    """The packaged program gets SIGINT twice for one Ctrl-C: from the
+    terminal, and again from PyInstaller's outer process. The second one must
+    not break off the shutdown the first one started."""
+    import os
+    import pathlib
+    import signal
+    import subprocess
+    import sys
+
+    paths = relay_config.Paths(tmp_path)
+    config = relay_config.empty_config()
+    config.update(relay_url="http://127.0.0.1:9/relay", relay_key=KEY, photographer="anil")
+    relay_config.set_body_count(config, 1)
+    paths.make(["a"])
+    relay_config.save(paths, config)
+    s = __import__("socket").socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    program = pathlib.Path(shorelines_relay.__file__)
+    child = subprocess.Popen(
+        [sys.executable, "-u", str(program), "run", "--data-dir", str(tmp_path), "--plain",
+         "--bind", "127.0.0.1", "--port", str(port)],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True,
+        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+    try:
+        for line in child.stdout:
+            if "started for anil" in line:
+                break
+        time.sleep(0.5)
+        for _ in range(3):
+            child.send_signal(signal.SIGINT)
+            time.sleep(0.02)
+        out, _ = child.communicate(timeout=30)
+    finally:
+        child.kill()
+    assert child.returncode == 0, out
+    assert "Stopped." in out and "Traceback" not in out, out
+    assert "relay stopped" in paths.log_file.read_text()

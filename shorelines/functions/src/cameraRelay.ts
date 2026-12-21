@@ -378,8 +378,8 @@ async function ingest(req: Request, res: Response, caller: RelayCaller): Promise
   if (!SHA1.test(sha1)) throw new BadRequest("sha1 must be 40 hex characters");
   let photographer: string;
   if (caller.kind === "key") {
-    // The key names the photographer. A body may repeat it (the desktop
-    // relay does) but never name someone else.
+    // The key names the photographer. The desktop relay leaves the name out;
+    // a body that gives one may repeat the key's but never name someone else.
     if (body.photographer != null && body.photographer !== caller.photographer) {
       throw new Forbidden(`this relay key belongs to ${caller.photographer}`);
     }
