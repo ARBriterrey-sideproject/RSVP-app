@@ -49,9 +49,7 @@ import {
   type CloseReason,
   type PollSettings,
 } from "./pollRules";
-
-const TIERS = ["full", "wedding_only", "reception_only"] as const;
-type Tier = (typeof TIERS)[number];
+import { TIERS, type Tier } from "./tiers";
 
 const DIETARY = ["vegetarian", "non_vegetarian"] as const;
 

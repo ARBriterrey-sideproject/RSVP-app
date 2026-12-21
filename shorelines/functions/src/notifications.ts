@@ -18,6 +18,8 @@
  *                            *before* sending. A retried trigger or two
  *                            overlapping schedule runs find it there and send
  *                            nothing: a missed ping is better than a double one.
+ *                            A song ping that reached nobody at all gives its
+ *                            row back, so the next run can try again.
  *
  * Messages are data-only. public/sw.js turns each into a notification (title,
  * body, the app icon, a deep link it opens or focuses on click), so the copy
@@ -26,6 +28,11 @@
  * Who can subscribe: any signed-in account, anonymous included — poll voters
  * and photo uploaders sign in anonymously and never verify a number.
  *
+ * A ping never mentions something the guest's invite leaves out. Their stored
+ * tier decides who hears about which event, and the link carries it
+ * (`/polls?tier=w`), because /polls trusts the link. A subscriber with no
+ * reply has no stored tier: they get what a bare link shows, everything.
+ *
  * ── Photos of you (not built) ─────────────────────────────────────────────
  * `prefs.photos` is stored (always false today; the toggle is hidden) so the
  * third notification can be added without a migration. Selfies are never
@@ -33,7 +40,7 @@
  * belong to which guest — a privacy call the owner hasn't made. When it is
  * made, the sender is: resolve the matching uids, then
  *   const subs = (await loadSubscribers("photos")).filter((s) => uids.has(s.uid));
- *   sendToSubscribers(subs, buildPayload, transport)
+ *   sendToSubscribers(subs, (sub) => payload, transport)
  * behind a notificationLog key per (uid, photo batch), and show the third
  * toggle in PushBell. No face logic lives here. See docs/Push_Notifications.md.
  */
@@ -63,6 +70,7 @@ import {
   songsOpenText,
   type PushLocale,
 } from "./pushCatalogue";
+import { isTier, tierHref, tierIncludes, type Tier } from "./tiers";
 
 export const PUSH_TYPES = ["polls", "songs", "photos"] as const;
 export type PushType = (typeof PUSH_TYPES)[number];
@@ -79,11 +87,18 @@ export const FCM_BATCH_SIZE = 500;
  */
 const TOKEN_SHAPE = /^[A-Za-z0-9_:.-]{20,1024}$/;
 
-/** Send results that mean "this token is dead": remove it. */
+/**
+ * Send results that mean "this token is dead": remove it. Not
+ * `invalid-argument`: FCM says that about a malformed *message* too, and one
+ * bad payload would then delete every subscription it was sent to.
+ */
 export const PRUNE_CODES: ReadonlySet<string> = new Set([
   "messaging/registration-token-not-registered",
-  "messaging/invalid-argument",
+  "messaging/invalid-registration-token",
 ]);
+
+/** FCM refused the message as sent. Logged as our mistake; never prunes. */
+const MESSAGE_REJECTED_CODE = "messaging/invalid-argument";
 
 /** Song-request ping goes out once now falls in [start − 3 h, start − cutoff). */
 export const SONG_NOTIFY_LEAD_MS = 3 * 60 * 60 * 1000;
@@ -97,6 +112,12 @@ export const SONG_REQUEST_EVENT_IDS: readonly string[] = [SONG_REQUEST_EVENT_ID]
 
 const POLL_TTL_SECONDS = 6 * 60 * 60;
 
+/**
+ * How long guests keep the live screens after the last event ends. Mirrors
+ * WEDDING_WINDOW_GRACE_MS in src/content/wedding.ts.
+ */
+const WEDDING_WINDOW_GRACE_MS = 6 * 60 * 60 * 1000;
+
 export const SUBSCRIPTIONS = "pushSubscriptions";
 export const NOTIFICATION_LOG = "notificationLog";
 
@@ -105,7 +126,7 @@ export const NOTIFICATION_LOG = "notificationLog";
 export interface PushPayload {
   title: string;
   body: string;
-  /** Same-origin path the notification opens, e.g. "/polls". */
+  /** Same-origin path the notification opens, e.g. "/polls?tier=w". */
   link: string;
   /** A notification with the same tag replaces the last one. */
   tag: string;
@@ -160,8 +181,8 @@ export const FAKE_PUSH_OUTBOX = "_fakePushOutbox";
 /**
  * Under the Functions emulator, which must stay offline (the `demo-` project
  * rule): each send is written to `_fakePushOutbox` instead — token *tags*, not
- * tokens, plus the payload. Tokens starting "dead-" or "bad-" fail the way FCM
- * fails a stale or malformed token, so pruning can be tested end to end.
+ * tokens, plus the payload. Tokens starting "dead-" fail the way FCM fails a
+ * stale token (pruned), and "bad-" the way it refuses a message (kept).
  * Never used in production.
  */
 export class FakePushTransport implements PushTransport {
@@ -216,6 +237,31 @@ export async function loadSubscribers(type: PushType): Promise<Subscriber[]> {
     .filter((s): s is Subscriber => s !== null && s.prefs[type]);
 }
 
+/** A subscriber matched to their reply: the tier it stored, or null with no reply. */
+export interface Recipient extends Subscriber {
+  tier: Tier | null;
+}
+
+/** Each subscriber's reply, null where there is none. */
+async function loadReplies(uids: readonly string[]): Promise<Map<string, DocumentData | null>> {
+  const replies = new Map<string, DocumentData | null>();
+  for (let i = 0; i < uids.length; i += 300) {
+    const refs = uids.slice(i, i + 300).map((uid) => db.collection("rsvps").doc(uid));
+    if (refs.length === 0) continue;
+    const snaps = await db.getAll(...refs);
+    for (const snap of snaps) replies.set(snap.id, snap.exists ? snap.data() ?? null : null);
+  }
+  return replies;
+}
+
+function replyTier(reply: DocumentData | null | undefined): Tier | null {
+  return isTier(reply?.tier) ? reply.tier : null;
+}
+
+function attendanceOf(reply: DocumentData): Record<string, unknown> {
+  return (reply.perEventAttendance ?? {}) as Record<string, unknown>;
+}
+
 // ── Sending ────────────────────────────────────────────────────────────────
 
 export interface SendSummary {
@@ -224,28 +270,35 @@ export interface SendSummary {
   sent: number;
   failed: number;
   pruned: number;
+  /** Of `failed`: FCM refused the message itself. A bug on our side. */
+  rejected: number;
+  /** Of `failed`: in a batch that threw, so some may have gone out after all. */
+  uncertain: number;
 }
 
 /**
- * Sends one notification to every token of every subscriber, each in their own
- * language, in batches of FCM_BATCH_SIZE; removes the tokens FCM says are dead.
- * A batch that throws (FCM down) counts as failed and the rest still go.
- * Tokens are never logged.
+ * Sends each subscriber's payload to every one of their tokens, in batches of
+ * FCM_BATCH_SIZE; removes the tokens FCM says are dead. Subscribers whose
+ * payload is the same (same language, same link) share a batch. A batch that
+ * throws (FCM down) counts as failed and the rest still go. Tokens are never
+ * logged.
  */
-export async function sendToSubscribers(
-  subscribers: readonly Subscriber[],
-  build: (locale: PushLocale) => PushPayload,
+export async function sendToSubscribers<S extends Subscriber>(
+  subscribers: readonly S[],
+  build: (subscriber: S) => PushPayload,
   transport: PushTransport
 ): Promise<SendSummary> {
-  const byLocale = new Map<PushLocale, { uid: string; token: string }[]>();
+  const groups = new Map<string, { payload: PushPayload; targets: { uid: string; token: string }[] }>();
   const seen = new Set<string>();
   for (const sub of subscribers) {
+    const payload = build(sub);
+    const key = JSON.stringify(payload);
+    const group = groups.get(key) ?? { payload, targets: [] };
+    groups.set(key, group);
     for (const token of sub.tokens) {
       if (seen.has(token)) continue;
       seen.add(token);
-      const list = byLocale.get(sub.locale) ?? [];
-      list.push({ uid: sub.uid, token });
-      byLocale.set(sub.locale, list);
+      group.targets.push({ uid: sub.uid, token });
     }
   }
 
@@ -255,11 +308,13 @@ export async function sendToSubscribers(
     sent: 0,
     failed: 0,
     pruned: 0,
+    rejected: 0,
+    uncertain: 0,
   };
   const dead = new Map<string, string[]>();
+  const failures: Record<string, number> = {};
 
-  for (const [locale, targets] of byLocale) {
-    const payload = build(locale);
+  for (const { payload, targets } of groups.values()) {
     for (let i = 0; i < targets.length; i += FCM_BATCH_SIZE) {
       const batch = targets.slice(i, i + FCM_BATCH_SIZE);
       let results: PushResult[];
@@ -269,8 +324,13 @@ export async function sendToSubscribers(
           payload
         );
       } catch (error) {
-        logger.error("push: batch failed", { locale, size: batch.length, error: String(error) });
+        logger.error("push: batch failed", {
+          tag: payload.tag,
+          size: batch.length,
+          error: String(error),
+        });
         summary.failed += batch.length;
+        summary.uncertain += batch.length;
         continue;
       }
       batch.forEach((target, index) => {
@@ -279,13 +339,26 @@ export async function sendToSubscribers(
           summary.sent += 1;
           return;
         }
+        const code = result?.code ?? "unknown";
         summary.failed += 1;
-        if (result?.code && PRUNE_CODES.has(result.code)) {
+        failures[code] = (failures[code] ?? 0) + 1;
+        if (code === MESSAGE_REJECTED_CODE) summary.rejected += 1;
+        if (PRUNE_CODES.has(code)) {
           dead.set(target.uid, [...(dead.get(target.uid) ?? []), target.token]);
         }
       });
     }
   }
+
+  const tag = groups.values().next().value?.payload.tag;
+  if (summary.rejected > 0) {
+    logger.error("push: FCM rejected the message, not the tokens; none removed for it", {
+      tag,
+      rejected: summary.rejected,
+      tokens: summary.tokens,
+    });
+  }
+  if (Object.keys(failures).length > 0) logger.warn("push: failures by code", { tag, failures });
 
   for (const [uid, tokens] of dead) {
     summary.pruned += tokens.length;
@@ -329,6 +402,16 @@ async function record(key: string, summary: SendSummary): Promise<void> {
   await db.collection(NOTIFICATION_LOG).doc(key).update({ ...summary });
 }
 
+/** Gives a claim back, so a later run can send it. */
+async function release(key: string): Promise<void> {
+  await db.collection(NOTIFICATION_LOG).doc(key).delete();
+}
+
+/** FCM answered for every token and accepted none: sending again can't double up. */
+function reachedNobody(summary: SendSummary): boolean {
+  return summary.sent === 0 && summary.uncertain === 0;
+}
+
 // ── Poll results ───────────────────────────────────────────────────────────
 
 /**
@@ -346,9 +429,57 @@ function millisOf(value: unknown): number | null {
 }
 
 /**
- * Notify every polls subscriber that a poll closed. Once per close: the key
+ * When /polls stops being the live page (`isWeddingLive` on the client): the
+ * last visible event's end, as the couple last set it, plus the grace period.
+ */
+export function guestWindowEndMs(live: DocumentData): number {
+  const hidden = effectiveHiddenIds(live.hiddenEventIds);
+  const events = live.events as Record<string, { endsAt?: unknown } | undefined> | undefined;
+  const ends = Object.keys(EVENT_START_TIMES)
+    .filter((id) => !hidden.includes(id))
+    .map((id) => {
+      const saved = events?.[id]?.endsAt;
+      return Date.parse(typeof saved === "string" ? saved : EVENT_START_TIMES[id].endsAt);
+    });
+  return Math.max(...ends) + WEDDING_WINDOW_GRACE_MS;
+}
+
+/**
+ * Who hears a poll's results: the polls subscribers /polls would show it to.
+ * That page lists the polls of the events on the guest's invite, and shows a
+ * guest who declined every ceremony a note instead of any poll (isRemoteGuest
+ * in src/lib/guest/remote.ts). With no reply it shows every event's polls.
+ */
+export function pollRecipients(
+  subscribers: readonly Subscriber[],
+  replies: ReadonlyMap<string, DocumentData | null>,
+  eventId: string
+): Recipient[] {
+  const recipients: Recipient[] = [];
+  for (const sub of subscribers) {
+    if (!sub.prefs.polls) continue;
+    const reply = replies.get(sub.uid);
+    const tier = replyTier(reply);
+    if (!tierIncludes(tier, eventId)) continue;
+    if (reply) {
+      const answers = Object.values(attendanceOf(reply));
+      if (answers.length > 0 && answers.every((answer) => answer === false)) continue;
+    }
+    recipients.push({ ...sub, tier });
+  }
+  return recipients;
+}
+
+/**
+ * Notify the guests who can see a poll that it closed. Once per close: the key
  * carries the close time, so a reopened and re-closed poll announces again.
- * A poll on a hidden event is skipped — guests can't see it.
+ *
+ * Skipped when nobody could see any results: the poll is on a hidden event or
+ * none (/polls leaves it out), nobody voted, or it was closed after the
+ * wedding, when /polls is locked again. The other end of that window isn't
+ * checked. Before the wedding guests can't reach /polls to vote, so the
+ * no-votes rule covers it, and a preview deployment, where the page is always
+ * live, can still be used to test a real ping.
  */
 export async function notifyPollClosed(
   pollId: string,
@@ -359,22 +490,28 @@ export async function notifyPollClosed(
 ): Promise<SendSummary | null> {
   if (!pollJustClosed(before, after)) return null;
   const question = typeof after?.question === "string" ? after.question.trim() : "";
-  if (!question) return null;
+  const eventId = after?.eventId;
+  if (!question || typeof eventId !== "string") return null;
+  if (after?.voteCount === 0) return null;
 
   const live = (await db.collection("config").doc("live").get()).data() ?? {};
-  if (effectiveHiddenIds(live.hiddenEventIds).includes(after?.eventId)) return null;
+  if (effectiveHiddenIds(live.hiddenEventIds).includes(eventId)) return null;
+  const closedAtMs = millisOf(after?.closedAt) ?? fallbackCloseMs;
+  if (closedAtMs > guestWindowEndMs(live)) return null;
 
   const subscribers = await loadSubscribers("polls");
-  if (subscribers.length === 0) return null;
+  const replies = await loadReplies(subscribers.map((s) => s.uid));
+  const recipients = pollRecipients(subscribers, replies, eventId);
+  if (recipients.length === 0) return null;
 
-  const key = `polls_${pollId}_${millisOf(after?.closedAt) ?? fallbackCloseMs}`;
+  const key = `polls_${pollId}_${closedAtMs}`;
   if (!(await claim(key, { kind: "polls", pollId }))) return null;
 
   const summary = await sendToSubscribers(
-    subscribers,
-    (locale) => ({
+    recipients,
+    ({ locale, tier }) => ({
       ...pollResultsText(locale, question),
-      link: "/polls",
+      link: tierHref("/polls", tier),
       tag: `poll-${pollId}`,
       ttlSeconds: POLL_TTL_SECONDS,
     }),
@@ -453,31 +590,22 @@ export function songEventsDue(
  * Who hears that an event's song requests are open: songs subscribers coming
  * to it per their reply, plus subscribers with no reply at all — walk-ins at
  * the venue, who can use the queue without an RSVP. A reply that says no to
- * this event (or never offered it) is left out.
+ * this event, or whose invite doesn't include it, is left out.
  */
 export function songRecipients(
   subscribers: readonly Subscriber[],
   replies: ReadonlyMap<string, DocumentData | null>,
   eventId: string
-): Subscriber[] {
-  return subscribers.filter((sub) => {
-    if (!sub.prefs.songs) return false;
+): Recipient[] {
+  const recipients: Recipient[] = [];
+  for (const sub of subscribers) {
+    if (!sub.prefs.songs) continue;
     const reply = replies.get(sub.uid);
-    if (!reply) return true;
-    const attendance = reply.perEventAttendance as Record<string, unknown> | undefined;
-    return attendance?.[eventId] === true;
-  });
-}
-
-async function loadReplies(uids: readonly string[]): Promise<Map<string, DocumentData | null>> {
-  const replies = new Map<string, DocumentData | null>();
-  for (let i = 0; i < uids.length; i += 300) {
-    const refs = uids.slice(i, i + 300).map((uid) => db.collection("rsvps").doc(uid));
-    if (refs.length === 0) continue;
-    const snaps = await db.getAll(...refs);
-    for (const snap of snaps) replies.set(snap.id, snap.exists ? snap.data() ?? null : null);
+    const tier = replyTier(reply);
+    if (reply && (attendanceOf(reply)[eventId] !== true || !tierIncludes(tier, eventId))) continue;
+    recipients.push({ ...sub, tier });
   }
-  return replies;
+  return recipients;
 }
 
 export interface SongRunResult {
@@ -519,15 +647,19 @@ export async function runSongRequestNotifications(
     const ttlSeconds = Math.max(60, Math.floor((event.cutoffMs - nowMs) / 1000));
     const summary = await sendToSubscribers(
       recipients,
-      (locale) => ({
+      ({ locale, tier }) => ({
         ...songsOpenText(locale, event.eventId, event.cutoffMs),
-        link: "/today",
+        link: tierHref("/today", tier),
         tag: `songs-${event.eventId}`,
         ttlSeconds,
       }),
       transport
     );
-    await record(key, summary);
+    // Nobody got it (FCM off, a permission missing): the window is hours long,
+    // so give the claim back and let the next run try. Not when a batch threw:
+    // part of it may have gone out.
+    if (reachedNobody(summary)) await release(key);
+    else await record(key, summary);
     results.push({ eventId: event.eventId, key, summary });
   }
   return results;

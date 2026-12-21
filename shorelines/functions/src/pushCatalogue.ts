@@ -121,16 +121,48 @@ export function venueClock(locale: PushLocale, atMs: number): string {
 /** A poll question is typed by staff; keep the notification to two lines. */
 export const MAX_QUESTION_CHARS = 120;
 
+/** A virama at the end: Devanagari, Odia or Kannada, waiting to join the next letter. */
+const ENDS_IN_VIRAMA = /[\u094D\u0B4D\u0CCD]$/;
+const STARTS_WITH_LETTER = /^\p{L}/u;
+
+/**
+ * The pieces of a text that must never be split. Graphemes keep an emoji (or a
+ * letter and its vowel sign) whole. Unicode's grapheme rules join Devanagari
+ * and Odia conjuncts but not Kannada ones ("ಕ್ಷ" comes back as "ಕ್" + "ಷ"), so
+ * a piece ending in a virama takes the next letter with it.
+ */
+function textClusters(text: string): string[] {
+  const clusters: string[] = [];
+  for (const { segment } of new Intl.Segmenter("und", { granularity: "grapheme" }).segment(text)) {
+    const last = clusters.length - 1;
+    if (last >= 0 && ENDS_IN_VIRAMA.test(clusters[last]) && STARTS_WITH_LETTER.test(segment)) {
+      clusters[last] += segment;
+    } else {
+      clusters.push(segment);
+    }
+  }
+  return clusters;
+}
+
+/** At most `max` UTF-16 units, "…" included, cut only between clusters. */
+export function truncateText(text: string, max: number): string {
+  if (text.length <= max) return text;
+  let kept = "";
+  for (const cluster of textClusters(text)) {
+    if (kept.length + cluster.length > max - 1) break;
+    kept += cluster;
+  }
+  return `${kept.trimEnd()}…`;
+}
+
 export function pollResultsText(
   locale: PushLocale,
   question: string
 ): { title: string; body: string } {
-  const trimmed = question.trim();
-  const body =
-    trimmed.length > MAX_QUESTION_CHARS
-      ? `${trimmed.slice(0, MAX_QUESTION_CHARS - 1).trimEnd()}…`
-      : trimmed;
-  return { title: STRINGS[locale].pollTitle, body };
+  return {
+    title: STRINGS[locale].pollTitle,
+    body: truncateText(question.trim(), MAX_QUESTION_CHARS),
+  };
 }
 
 export function songsOpenText(

@@ -3,6 +3,9 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import type { DocumentData } from "firebase-admin/firestore";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { applyOverlay } from "@/content/overlay";
+import { weddingWindow } from "@/content/wedding";
+import { weddingConfig } from "@wedding/config";
 import { adminDb, callFunction, forgedToken, freshUid } from "./env";
 
 /**
@@ -66,8 +69,12 @@ async function seedSub(
     });
 }
 
-async function seedReply(uid: string, perEventAttendance: Record<string, boolean>) {
-  await adminDb().collection("rsvps").doc(uid).set({ ownerUid: uid, tier: "full", perEventAttendance });
+async function seedReply(
+  uid: string,
+  perEventAttendance: Record<string, boolean>,
+  tier: "full" | "wedding_only" | "reception_only" = "full"
+) {
+  await adminDb().collection("rsvps").doc(uid).set({ ownerUid: uid, tier, perEventAttendance });
 }
 
 interface Call {
@@ -315,18 +322,32 @@ describe("songRecipients", () => {
       locale: "en" as const,
     });
     const replies = new Map<string, DocumentData | null>([
-      ["coming", { perEventAttendance: { sangeet: true } }],
-      ["declined", { perEventAttendance: { sangeet: false, wedding: true } }],
-      ["reception-only", { perEventAttendance: { reception: true } }],
+      ["coming", { tier: "full", perEventAttendance: { sangeet: true } }],
+      ["declined", { tier: "full", perEventAttendance: { sangeet: false, wedding: true } }],
+      ["reception-only", { tier: "reception_only", perEventAttendance: { reception: true } }],
+      // A stored yes to an event their invite doesn't include: the invite wins.
+      ["not-invited", { tier: "reception_only", perEventAttendance: { sangeet: true, reception: true } }],
       ["walk-in", null],
-      ["coming-polls-only", { perEventAttendance: { sangeet: true } }],
+      ["coming-polls-only", { tier: "full", perEventAttendance: { sangeet: true } }],
     ]);
     const picked = songRecipients(
-      [sub("coming"), sub("declined"), sub("reception-only"), sub("walk-in"), sub("never-looked-up"), sub("coming-polls-only", false)],
+      [
+        sub("coming"),
+        sub("declined"),
+        sub("reception-only"),
+        sub("not-invited"),
+        sub("walk-in"),
+        sub("never-looked-up"),
+        sub("coming-polls-only", false),
+      ],
       replies,
       "sangeet"
-    ).map((s) => s.uid);
-    expect(picked).toEqual(["coming", "walk-in", "never-looked-up"]);
+    ).map((s) => [s.uid, s.tier]);
+    expect(picked).toEqual([
+      ["coming", "full"],
+      ["walk-in", null],
+      ["never-looked-up", null],
+    ]);
   });
 });
 
@@ -375,7 +396,10 @@ describe("runSongRequestNotifications", () => {
     expect(en.payload.ttlSeconds).toBe(90 * 60);
     const hi = transport.calls.find((c) => c.tokens.includes(fcmToken("hindi")))!;
     expect(hi.payload.title).toBe("संगीत के लिए गाने के अनुरोध शुरू हो गए हैं");
-    expect(hi.payload.link).toBe("/today");
+    // A guest with a reply carries their invite's code; a walk-in has none.
+    expect(hi.payload.link).toBe("/today?tier=f");
+    const replied = transport.calls.find((c) => c.tokens.includes(fcmToken("coming-1")))!;
+    expect(replied.payload).toEqual({ ...en.payload, link: "/today?tier=f" });
 
     const log = await adminDb().collection(NOTIFICATION_LOG).doc(result.key).get();
     expect(log.data()).toMatchObject({ kind: "songs", eventId: "sangeet", sent: 4, recipients: 3 });
@@ -411,6 +435,34 @@ describe("runSongRequestNotifications", () => {
     }
   });
 
+  it("tries again when FCM took none of it, but not when some may have gone out", async () => {
+    const { runSongRequestNotifications } = lib();
+    await setLive({});
+    const token = fcmToken("retry");
+    await seedSub(freshUid("song-retry"), [token], { songs: true });
+    const at = (minutes: number) => SANGEET_START - 2 * HOUR + minutes * MIN;
+
+    // FCM is switched off for the project: every token refused.
+    const refused = new RecordingTransport({ [token]: "messaging/third-party-auth-error" });
+    const [first] = await runSongRequestNotifications(at(0), refused);
+    expect(first.summary).toMatchObject({ sent: 0, failed: 1, uncertain: 0, pruned: 0 });
+    // Fixed five minutes later: this run sends it, and the next one doesn't.
+    const [second] = await runSongRequestNotifications(at(5), new RecordingTransport());
+    expect(second.summary?.sent).toBe(1);
+    const [third] = await runSongRequestNotifications(at(10), new RecordingTransport());
+    expect(third.summary).toBeNull();
+
+    // The connection dropped mid-batch: it may have gone out, so once is enough.
+    await clear(LOG);
+    const dropped = { send: async () => Promise.reject(new Error("session closed")) };
+    const [fourth] = await runSongRequestNotifications(at(0), dropped);
+    expect(fourth.summary).toMatchObject({ sent: 0, failed: 1, uncertain: 1 });
+    const after = new RecordingTransport();
+    const [fifth] = await runSongRequestNotifications(at(5), after);
+    expect(fifth.summary).toBeNull();
+    expect(after.calls).toEqual([]);
+  });
+
   it("doesn't claim the ping while nobody is subscribed, so a later subscriber still hears", async () => {
     const { runSongRequestNotifications } = lib();
     await setLive({});
@@ -438,11 +490,12 @@ describe("notifyPollClosed", () => {
     ...extra,
   });
 
-  it("tells every polls subscriber, in their language, once per close", async () => {
+  it("tells the polls subscribers, in their language, once per close", async () => {
     const { notifyPollClosed } = lib();
     await setLive({});
+    // Said no to this event but is coming to another: /polls still shows it.
     const declined = freshUid("poll-declined");
-    await seedReply(declined, { sangeet: false });
+    await seedReply(declined, { sangeet: false, wedding: true });
     await Promise.all([
       seedSub(freshUid("poll-en"), [fcmToken("poll-en")], { polls: true }),
       seedSub(declined, [fcmToken("poll-declined")], { polls: true }),
@@ -479,6 +532,82 @@ describe("notifyPollClosed", () => {
     expect(second?.sent).toBe(3);
   });
 
+  it("only tells guests whose invite shows them the poll, with their own invite's link", async () => {
+    const { notifyPollClosed } = lib();
+    await setLive({});
+    const guests = {
+      full: ["full", { sangeet: true, wedding: true, reception: true }],
+      weddingOnly: ["wedding_only", { wedding: true }],
+      receptionOnly: ["reception_only", { reception: true }],
+      // Declined everything: /polls shows them a note instead of any poll.
+      remote: ["full", { sangeet: false, wedding: false, reception: false }],
+    } as const;
+    for (const [name, [tier, attendance]] of Object.entries(guests)) {
+      const uid = freshUid(`tier-${name}`);
+      await seedReply(uid, attendance, tier);
+      await seedSub(uid, [fcmToken(name)], { polls: true });
+    }
+    await seedSub(freshUid("tier-noreply"), [fcmToken("noreply")], { polls: true });
+
+    const linksFor = async (eventId: string) => {
+      const transport = new RecordingTransport();
+      await notifyPollClosed(freshUid("poll-tier"), { status: "open" }, after({ eventId }), 0, transport);
+      return Object.fromEntries(
+        transport.calls.flatMap((call) =>
+          call.tokens.map((token) => [token.split(":")[0], call.payload.link])
+        )
+      );
+    };
+
+    expect(await linksFor("sangeet")).toEqual({ full: "/polls?tier=f", noreply: "/polls" });
+    expect(await linksFor("wedding")).toEqual({
+      full: "/polls?tier=f",
+      weddingOnly: "/polls?tier=w",
+      noreply: "/polls",
+    });
+    expect(await linksFor("reception")).toEqual({
+      full: "/polls?tier=f",
+      receptionOnly: "/polls?tier=r",
+      noreply: "/polls",
+    });
+  });
+
+  it("claims nothing when no subscriber's invite includes the event", async () => {
+    const { notifyPollClosed } = lib();
+    await setLive({});
+    const uid = freshUid("tier-only-reception");
+    await seedReply(uid, { reception: true }, "reception_only");
+    await seedSub(uid, [fcmToken("only-reception")], { polls: true });
+    const transport = new RecordingTransport();
+    expect(await notifyPollClosed(freshUid("poll-nobody"), { status: "open" }, after(), 0, transport)).toBeNull();
+    expect(transport.calls).toEqual([]);
+    expect((await adminDb().collection(LOG).get()).empty).toBe(true);
+  });
+
+  it("stops when /polls does: six hours after the last visible event ends", async () => {
+    const { notifyPollClosed, guestWindowEndMs } = lib();
+    const lives: DocumentData[] = [
+      {},
+      { hiddenEventIds: ["reception"] },
+      { events: { reception: { startsAt: "2026-12-30T19:30:00+05:30", endsAt: "2026-12-30T23:30:00+05:30" } } },
+    ];
+    // The same instant the app's own isWeddingLive uses.
+    for (const live of lives) {
+      const end = weddingWindow(applyOverlay(weddingConfig, live as never)).endsAt.getTime();
+      expect(guestWindowEndMs(live), JSON.stringify(live)).toBe(end);
+    }
+
+    await setLive({});
+    await seedSub(freshUid("poll-late"), [fcmToken("poll-late")], { polls: true });
+    const end = guestWindowEndMs({});
+    const close = (ms: number, transport: RecordingTransport) =>
+      notifyPollClosed(freshUid("poll-late"), { status: "open" }, after({ closedAt: closedAt(ms) }), 0, transport);
+    const late = new RecordingTransport();
+    expect(await close(end + 1, late)).toBeNull();
+    expect(late.calls).toEqual([]);
+    expect((await close(end, new RecordingTransport()))?.sent).toBe(1);
+  });
+
   it("ignores updates that aren't a poll's results coming out", async () => {
     const { notifyPollClosed } = lib();
     await setLive({});
@@ -493,6 +622,12 @@ describe("notifyPollClosed", () => {
     expect(await notifyPollClosed(id, { status: "scheduled" }, { ...after(), status: "open" }, 0, transport)).toBeNull();
     // A poll on a hidden event (the Mehendi is hidden by default).
     expect(await notifyPollClosed(id, { status: "open" }, after({ eventId: "mehendi" }), 0, transport)).toBeNull();
+    // A poll with no event, or one /polls doesn't know: the page leaves both out.
+    for (const eventId of [null, undefined, "after-party"]) {
+      expect(await notifyPollClosed(id, { status: "open" }, after({ eventId }), 0, transport)).toBeNull();
+    }
+    // Nobody voted, so there are no results.
+    expect(await notifyPollClosed(id, { status: "open" }, after({ voteCount: 0 }), 0, transport)).toBeNull();
     expect(transport.calls).toEqual([]);
   });
 
@@ -501,13 +636,13 @@ describe("notifyPollClosed", () => {
     await setLive({});
     const mixed = freshUid("prune-mixed");
     const allDead = freshUid("prune-dead");
-    const [dead, malformed, flaky, good, gone] = ["dead", "malformed", "flaky", "good", "gone"].map(fcmToken);
-    await seedSub(mixed, [dead, malformed, flaky, good], { polls: true });
+    const [dead, invalid, flaky, good, gone] = ["dead", "invalid", "flaky", "good", "gone"].map(fcmToken);
+    await seedSub(mixed, [dead, invalid, flaky, good], { polls: true });
     await seedSub(allDead, [gone], { polls: true }, "kn");
 
     const transport = new RecordingTransport({
       [dead]: "messaging/registration-token-not-registered",
-      [malformed]: "messaging/invalid-argument",
+      [invalid]: "messaging/invalid-registration-token",
       [flaky]: "messaging/internal-error",
       [gone]: "messaging/registration-token-not-registered",
     });
@@ -515,6 +650,47 @@ describe("notifyPollClosed", () => {
     expect(summary).toMatchObject({ recipients: 2, tokens: 5, sent: 1, failed: 4, pruned: 3 });
     expect((await subscription(mixed))?.tokens).toEqual([flaky, good]);
     expect(await subscription(allDead)).toBeUndefined();
+  });
+
+  it("keeps every subscription when FCM refuses the message itself", async () => {
+    const { notifyPollClosed } = lib();
+    await setLive({});
+    const [one, two] = [freshUid("reject-1"), freshUid("reject-2")];
+    const tokens = ["reject-a", "reject-b", "reject-c"].map(fcmToken);
+    await seedSub(one, tokens.slice(0, 2), { polls: true, songs: true });
+    await seedSub(two, tokens.slice(2), { polls: true, songs: true });
+
+    const transport = new RecordingTransport(
+      Object.fromEntries(tokens.map((token) => [token, "messaging/invalid-argument"]))
+    );
+    const pollId = freshUid("poll-reject");
+    const summary = await notifyPollClosed(pollId, { status: "open" }, after(), 0, transport);
+    expect(summary).toMatchObject({ tokens: 3, sent: 0, failed: 3, rejected: 3, pruned: 0 });
+    expect((await subscription(one))?.tokens).toEqual(tokens.slice(0, 2));
+    expect((await subscription(two))?.tokens).toEqual(tokens.slice(2));
+
+    // The log says what happened, without a token in it.
+    const [log] = (await adminDb().collection(LOG).where("pollId", "==", pollId).get()).docs;
+    expect(log.data()).toMatchObject({ rejected: 3, pruned: 0 });
+    expect(JSON.stringify(log.data())).not.toContain("APA91b");
+  });
+
+  it("sends a long question whole-character, even with an emoji or a conjunct at the cut", async () => {
+    const { notifyPollClosed } = lib();
+    await setLive({});
+    await seedSub(freshUid("poll-long"), [fcmToken("poll-long")], { polls: true });
+    // [question, the body that should go out]: the 119th unit falls inside the
+    // emoji, the Devanagari "क्ष" and the Kannada "ಕ್ಷ".
+    const cases = [
+      [`${"a".repeat(118)}🎉 and then some`, `${"a".repeat(118)}…`],
+      [`${"क".repeat(117)}क्षत्रिय नृत्य`, `${"क".repeat(117)}…`],
+      [`${"ಕ".repeat(117)}ಕ್ಷೇತ್ರ ನೃತ್ಯ`, `${"ಕ".repeat(117)}…`],
+    ];
+    for (const [question, body] of cases) {
+      const transport = new RecordingTransport();
+      await notifyPollClosed(freshUid("poll-long"), { status: "open" }, after({ question }), 0, transport);
+      expect(transport.calls[0].payload.body).toBe(body);
+    }
   });
 
   it("sends in batches of at most 500 tokens", async () => {
@@ -540,9 +716,13 @@ describe("notifyPollClosed", () => {
 describe("notifyPollResults trigger (through the emulator)", { timeout: 30_000 }, () => {
   it("fires when staff close an open poll, and only once", async () => {
     const { tokenTag } = lib();
-    await setLive({});
+    // Closed at the real "now", so keep the wedding ahead of whenever this runs.
+    const soon = (hours: number) => new Date(Date.now() + hours * HOUR).toISOString();
+    await setLive({ events: { reception: { startsAt: soon(24), endsAt: soon(27) } } });
     const token = fcmToken("trigger");
-    await seedSub(freshUid("trigger-sub"), [token], { polls: true });
+    const uid = freshUid("trigger-sub");
+    await seedReply(uid, { sangeet: true });
+    await seedSub(uid, [token], { polls: true });
 
     const pollRef = adminDb().collection("polls").doc(freshUid("trigger-poll"));
     await pollRef.set({
@@ -574,7 +754,7 @@ describe("notifyPollResults trigger (through the emulator)", { timeout: 30_000 }
     expect(sent[0]).toMatchObject({
       title: "Poll results are in",
       body: "Best toast of the night?",
-      link: "/polls",
+      link: "/polls?tier=f",
     });
     // The outbox holds tags, never the token itself.
     expect(JSON.stringify(sent[0])).not.toContain(token);
