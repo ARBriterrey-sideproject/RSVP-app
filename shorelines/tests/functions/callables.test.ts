@@ -160,6 +160,14 @@ describe("submitRsvp", () => {
     const invite = await adminDb().collection("invites").doc(shareCode).get();
     const data = invite.data()!;
     expect(data.party).toEqual([{ name: "Asha", ageGroup: "adult" }]);
+    // The family page needs the tier to render inside the guest tab bar.
+    expect(data.tier).toBe("full");
+    // The whole mirror, by key — a new field here is world-readable via the QR.
+    expect(Object.keys(data).sort()).toEqual(
+      ["ownerUid", "party", "partySize", "perEventAttendance", "tier", "updatedAt"].sort()
+    );
+    expect(data).not.toHaveProperty("verifiedPhone");
+    expect(data).not.toHaveProperty("recoveryCode");
     expect(data).not.toHaveProperty("submittedByPhone");
     expect(data).not.toHaveProperty("notes");
     expect(data).not.toHaveProperty("travel");
