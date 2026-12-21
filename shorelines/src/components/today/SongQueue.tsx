@@ -62,7 +62,7 @@ export function SongQueue({
   const [uid, setUid] = useState<string | null>(null);
   /** A real sign-in (phone, Google, recovery link) — not an anonymous session. */
   const [canAct, setCanAct] = useState(false);
-  const [songs, setSongs] = useState<QueuedSong[] | null>(null);
+  const [songs, setSongs] = useState<QueuedSong[] | "error" | null>(null);
   const [myVotes, setMyVotes] = useState<Set<string>>(new Set());
   /** Arrows tapped but not yet confirmed: songId -> the state we're asking for. */
   const [pending, setPending] = useState<Map<string, boolean>>(new Map());
@@ -84,7 +84,7 @@ export function SongQueue({
     return onSnapshot(
       songQueueQuery(db, event.id),
       (snap) => setSongs(snap.docs.map(queuedSongFromDoc)),
-      () => setSongs([])
+      () => setSongs("error")
     );
   }, [open, event.id]);
 
@@ -144,7 +144,7 @@ export function SongQueue({
    * snapshot lands — two separate jolts. With it, number and position move
    * together, and the snapshot then agrees, so nothing moves twice.
    */
-  const orderedSongs = (songs ?? [])
+  const orderedSongs = (Array.isArray(songs) ? songs : [])
     .map((song) => ({ song, count: shownCount(song) }))
     .sort(
       (a, b) =>
@@ -190,7 +190,11 @@ export function SongQueue({
             {t("songRequests.queueHeading")}
           </p>
 
-          {songs === null ? (
+          {songs === "error" ? (
+            <p role="alert" className="mt-2.5 font-sans text-[13px] text-coral-ink">
+              {t("songRequests.queueError")}
+            </p>
+          ) : songs === null ? (
             <p className="mt-2.5 font-sans text-[13px] text-driftwood-faint">
               {t("songRequests.loading")}
             </p>

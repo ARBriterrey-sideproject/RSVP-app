@@ -462,10 +462,7 @@ export function TodayScreen({
   }, [canForecast, point.lat, point.lng, today, realToday, timeZone, locale]);
 
   // DJ requests belong to the Sangeet alone (mirrors submitSongRequest).
-  const songEvent = todayEvents.find(
-    (event) =>
-      event.id === "sangeet" && Date.parse(event.startsAt) > now.getTime()
-  );
+  const songEvent = todayEvents.find((event) => event.id === "sangeet");
   const songRequestsOpen = useMemo(() => {
     if (!songEvent) return false;
     if (songQueueOffEventIds.includes(songEvent.id)) return false;
@@ -780,6 +777,14 @@ export function TodayScreen({
           ) : null}
 
           <PlainList>
+            {!pollsUid && !nextEvent && showPollsAction && (
+              <Link
+                href={`/polls?tier=${tierCode(effectiveTier)}`}
+                className="block py-3.5 font-sans text-[14px] text-coral-ink"
+              >
+                {t("actions.polls")}
+              </Link>
+            )}
             {!remote && shownPolls.length > 0 && (
               <Link
                 href={`/polls?tier=${tierCode(effectiveTier)}`}
