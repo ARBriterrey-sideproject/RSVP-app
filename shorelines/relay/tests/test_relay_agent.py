@@ -1,0 +1,317 @@
+"""The agent's credential header, the desktop layout, and a whole local run:
+cameras -> built-in FTP server -> agent -> a stand-in relay over HTTP."""
+
+import base64
+import hashlib
+import importlib
+import io
+import json
+import random
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+
+import fake_camera
+import relay_agent
+import relay_config
+import relay_ftp
+import shorelines_relay
+
+KEY = "srk_" + "A1b2C3d4E5f6G7h8I9j0" + "_" + "0123456789abcdef" * 4
+TOKEN = "f" * 48
+
+
+@pytest.fixture(autouse=True)
+def fresh_agent(monkeypatch):
+    """relay_agent keeps module state (settings, bursts, counters)."""
+    for name in ("RELAY_KEY", "RELAY_TOKEN", "RELAY_URL", "CAMERA_ROOT", "ORIGINALS_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    importlib.reload(relay_agent)
+    yield
+    importlib.reload(relay_agent)
+
+
+# ------------------------------------------------------------------ header --
+
+
+def test_header_sends_the_relay_key():
+    relay_agent.configure(key=KEY, token="")
+    assert relay_agent.headers() == {"Authorization": f"Bearer {KEY}"}
+
+
+def test_a_relay_key_wins_over_the_shared_token():
+    relay_agent.configure(key=KEY, token=TOKEN)
+    assert relay_agent.headers()["Authorization"] == f"Bearer {KEY}"
+
+
+def test_organiser_laptop_still_sends_relay_token():
+    relay_agent.configure(key="", token=TOKEN)
+    assert relay_agent.headers()["Authorization"] == f"Bearer {TOKEN}"
+
+
+def test_desktop_never_sends_the_shared_token_even_if_the_machine_has_one(monkeypatch, tmp_path):
+    monkeypatch.setenv("RELAY_TOKEN", TOKEN)
+    importlib.reload(relay_agent)
+    assert relay_agent.TOKEN == TOKEN
+    config = {"relay_url": "https://x/relay", "relay_key": KEY, "photographer": "anil"}
+    shorelines_relay.configure_agent(config, relay_config.Paths(tmp_path))
+    assert relay_agent.TOKEN == ""
+    assert relay_agent.headers()["Authorization"] == f"Bearer {KEY}"
+
+
+def test_relay_key_shape():
+    assert relay_agent.is_relay_key(KEY)
+    assert not relay_agent.is_relay_key(TOKEN)
+    assert not relay_agent.is_relay_key("Bearer " + KEY)
+    assert relay_agent.RELAY_KEY_PATTERN.pattern == relay_config.RELAY_KEY.pattern
+
+
+# ------------------------------------------------------- desktop layout --
+
+
+def test_photographer_comes_from_the_key_not_the_folder(tmp_path):
+    relay_agent.configure(root=tmp_path, layout="bodies", photographer="anil")
+    path = tmp_path / "b" / "DSC00001.JPG"
+    assert relay_agent.photographer_of(path) == "anil"
+    assert relay_agent.burst_key_of(path, "anil") == "anil/b"
+    relay_agent.configure(layout="photographers")
+    assert relay_agent.photographer_of(tmp_path / "ravi" / "in" / "x.jpg") == "ravi"
+    assert relay_agent.burst_key_of(tmp_path / "ravi" / "in" / "x.jpg", "ravi") == "ravi"
+
+
+def test_ready_files_waits_for_the_ftp_server(tmp_path):
+    tracker = relay_ftp.UploadTracker()
+    relay_agent.configure(root=tmp_path, layout="bodies", photographer="anil",
+                          settle_seconds=3600, uploads=tracker)
+    inbox = tmp_path / "a"
+    inbox.mkdir()
+    done, writing, old = inbox / "DSC1.JPG", inbox / "DSC2.JPG", inbox / "DSC3.NEF"
+    for f in (done, writing, old):
+        f.write_bytes(b"x")
+    tracker.started(done)
+    tracker.finished("a", done, ok=True)
+    tracker.started(writing)
+    # done: the server saw it finish, no settle wait. writing: still open.
+    assert list(relay_agent.ready_files()) == [done]
+    assert relay_agent.stats.snapshot()["waiting_files"] == 2
+
+
+# ------------------------------------------------------ a whole local run --
+
+
+class QuickHTTPServer(ThreadingHTTPServer):
+    """No reverse-DNS lookup of 127.0.0.1 on bind (it can take half a minute)."""
+
+    def server_bind(self):
+        import socketserver
+
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+class FakeRelay(BaseHTTPRequestHandler):
+    """Just enough of the `relay` function: checks the key, records bodies."""
+
+    ingests: list = []
+    originals: dict = {}
+    wanted: list = []
+    key = KEY
+
+    def log_message(self, *args):
+        pass
+
+    def _send(self, status, body):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _authorised(self):
+        if self.headers.get("Authorization") != f"Bearer {self.key}":
+            self._send(401, {"error": "unauthorized"})
+            return False
+        return True
+
+    def do_GET(self):
+        if not self._authorised():
+            return
+        path = urlparse(self.path).path
+        if path.endswith("/health"):
+            self._send(200, {"ok": True, "photographer": "anil", "keyId": "A1b2C3d4E5f6G7h8I9j0"})
+        elif path.endswith("/wanted"):
+            self._send(200, {"wanted": list(self.wanted)})
+        else:
+            self._send(404, {})
+
+    def do_POST(self):
+        if not self._authorised():
+            return
+        url = urlparse(self.path)
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if url.path.endswith("/ingest"):
+            item = json.loads(body)
+            FakeRelay.ingests.append(item)
+            self._send(200, {"ok": True, "duplicate": False, "suggested": "best"})
+        elif url.path.endswith("/original"):
+            sha = parse_qs(url.query)["sha1"][0]
+            FakeRelay.originals[sha] = body
+            FakeRelay.wanted = [w for w in FakeRelay.wanted if w["sha1"] != sha]
+            self._send(200, {"ok": True, "photoId": "p-" + sha[:6]})
+        else:
+            self._send(404, {})
+
+
+def test_cameras_to_relay_end_to_end(tmp_path):
+    FakeRelay.ingests, FakeRelay.originals, FakeRelay.wanted = [], {}, []
+    http = QuickHTTPServer(("127.0.0.1", 0), FakeRelay)
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{http.server_address[1]}/demo/asia-south1/relay"
+
+    paths = relay_config.Paths(tmp_path / "home")
+    config = relay_config.empty_config()
+    config.update(relay_url=url, relay_key=KEY, photographer="anil")
+    passwords = relay_config.set_body_count(config, 2)
+    paths.make(["a", "b"])
+    relay_ftp.ensure_certificate(paths, [])
+    s = __import__("socket").socket()
+    s.bind(("127.0.0.1", 0))
+    pasv = s.getsockname()[1]
+    s.close()
+    config["passive_ports"] = [pasv, pasv]
+
+    tracker = relay_ftp.UploadTracker(partial_root=paths.partial)
+    shorelines_relay.configure_agent(config, paths, tracker)
+    relay_agent.configure(poll_seconds=0.2)
+    stop = threading.Event()
+    server = relay_ftp.build_server(config, paths, tracker, host="127.0.0.1", port=0)
+    port = server.socket.getsockname()[1]
+    ftp_thread = threading.Thread(target=relay_ftp.serve, args=(server, stop), daemon=True)
+    ftp_thread.start()
+    try:
+        # Body a over plain FTP, body b over FTPS: same camera file names.
+        random.seed(7)  # which frame of each burst is the sharp one
+        fake_camera.to_ftp(f"127.0.0.1:{port}", "cama", passwords["a"],
+                           fake_camera.shots("2026-12-30T19:30:00", 2, 3, seed_base=1))
+        fake_camera.to_ftp(f"127.0.0.1:{port}", "camb", passwords["b"],
+                           fake_camera.shots("2026-12-30T19:31:00", 1, 3, seed_base=5),
+                           tls=True, cafile=str(paths.cert))
+        assert tracker.snapshot()["received"] == {"a": 8, "b": 4}  # 6+3 JPEGs, 2+1 RAW
+
+        relay_agent.run_loop(once=True, passes=1)
+        assert len(FakeRelay.ingests) == 9  # JPEGs only, RAW skipped
+        assert {i["photographer"] for i in FakeRelay.ingests} == {"anil"}
+        culled = [i for i in FakeRelay.ingests if i.get("culled")]
+        sent = [i for i in FakeRelay.ingests if not i.get("culled")]
+        assert culled and sent
+        assert all("proxy_b64" not in i for i in culled)  # culled pixels stay here
+        assert all(base64.b64decode(i["proxy_b64"])[:3] == b"\xff\xd8\xff" for i in sent)
+        for item in FakeRelay.ingests:
+            assert (paths.originals / f"{item['sha1']}.jpg").exists()
+        assert not list(paths.inbox.glob("*/*.JPG"))  # moved, not copied
+        assert len(list(paths.inbox.glob("*/*.NEF"))) == 3  # RAW left alone
+
+        # A reviewer approves one: the next pass uploads exactly that original.
+        approved = sent[0]["sha1"]
+        FakeRelay.wanted = [{"kind": "original", "sha1": approved, "photographer": "anil"}]
+        relay_agent.run_loop(once=True, passes=1)
+        assert list(FakeRelay.originals) == [approved]
+        assert hashlib.sha1(FakeRelay.originals[approved]).hexdigest() == approved
+        assert (paths.originals / f"{approved}.jpg").exists()  # still kept here
+
+        snap = relay_agent.stats.snapshot()
+        assert snap["sent_previews"] == len(sent) and snap["sent_culled"] == len(culled)
+        assert snap["originals_sent"] == 1 and snap["errors"] == 0
+
+        text = shorelines_relay.render_status(config, paths, snap, tracker.snapshot(),
+                                              500 * 1024 ** 3, time.time(), ["192.168.8.23"])
+        assert "192.168.8.23" in text and "port" in text
+        assert KEY not in text and "0123456789abcdef" not in text
+        text.encode("ascii")  # any console can show it
+    finally:
+        stop.set()
+        ftp_thread.join(timeout=5)
+        http.shutdown()
+
+
+def test_a_revoked_key_is_shown_and_nothing_is_moved(tmp_path):
+    FakeRelay.ingests = []
+    FakeRelay.key = "srk_" + "Z" * 20 + "_" + "e" * 64  # the relay no longer accepts ours
+    http = QuickHTTPServer(("127.0.0.1", 0), FakeRelay)
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    try:
+        paths = relay_config.Paths(tmp_path)
+        paths.make(["a"])
+        config = {"relay_url": f"http://127.0.0.1:{http.server_address[1]}/relay",
+                  "relay_key": KEY, "photographer": "anil"}
+        shorelines_relay.configure_agent(config, paths)
+        relay_agent.configure(settle_seconds=0)
+        name, data = next(fake_camera.shots("2026-12-30T19:30:00", 1, 1))
+        (paths.body_inbox("a") / name).write_bytes(data)
+        import os
+        os.utime(paths.body_inbox("a") / name, (time.time() - 120, time.time() - 120))
+        relay_agent.run_loop(once=True)
+        assert (paths.body_inbox("a") / name).exists()  # kept for when a new key arrives
+        snap = relay_agent.stats.snapshot()
+        assert snap["api_status"] == 401 and snap["errors"] >= 1
+        cfg = {**relay_config.empty_config(), **config, "bodies": [{"name": "a", "user": "cama"}]}
+        text = shorelines_relay.render_status(cfg, paths, snap, relay_ftp.UploadTracker().snapshot(),
+                                              500 * 1024 ** 3, time.time(), [])
+        assert "KEY REFUSED" in text
+    finally:
+        FakeRelay.key = KEY
+        http.shutdown()
+
+
+def test_an_unreadable_jpeg_is_parked_not_retried_forever(tmp_path):
+    paths = relay_config.Paths(tmp_path)
+    paths.make(["a"])
+    relay_agent.configure(root=paths.inbox, originals=paths.originals, layout="bodies",
+                          photographer="anil", api="http://127.0.0.1:9/relay", key=KEY)
+    bad = paths.body_inbox("a") / "DSC00001.JPG"
+    bad.write_bytes(b"\xff\xd8\xff truncated")
+    relay_agent.ingest(bad)
+    assert not bad.exists()
+    assert (paths.originals / "refused" / "DSC00001.JPG").exists()
+    assert relay_agent.stats.snapshot()["refused"] == 1
+
+
+def test_non_interactive_setup_takes_the_photographer_from_the_key(tmp_path, monkeypatch, capsys):
+    FakeRelay.key = KEY
+    http = QuickHTTPServer(("127.0.0.1", 0), FakeRelay)
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setenv(shorelines_relay.KEY_ENV, KEY)
+        url = f"http://127.0.0.1:{http.server_address[1]}/relay"
+        home = tmp_path / "home"
+        code = shorelines_relay.main(["setup", "--yes", "--data-dir", str(home),
+                                      "--relay-url", url, "--bodies", "2", "--port", "28121"])
+        assert code == 0
+        out = capsys.readouterr().out
+        config = relay_config.load(relay_config.Paths(home))
+        assert config["photographer"] == "anil"  # from /health, not typed
+        assert config["ftp_port"] == 28121 and len(config["bodies"]) == 2
+        assert "cama" in out and "camb" in out
+        assert KEY not in out
+        # Shown once: a re-run of setup doesn't print them again.
+        monkeypatch.delenv(shorelines_relay.KEY_ENV)
+        assert shorelines_relay.main(["setup", "--yes", "--data-dir", str(home),
+                                      "--reset-password", "b"]) == 0
+        again = capsys.readouterr().out
+        assert "(hidden: reset to see)" in again  # body a
+        assert (relay_config.Paths(home).tls / "relay-cert.cer").exists()
+    finally:
+        http.shutdown()
+
+
+def test_setup_refuses_the_shared_token(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv(shorelines_relay.KEY_ENV, TOKEN)
+    code = shorelines_relay.main(["setup", "--yes", "--data-dir", str(tmp_path),
+                                  "--relay-url", "https://x.test/relay", "--bodies", "1"])
+    assert code == 2
+    assert "isn't a relay key" in capsys.readouterr().out
+    assert not (tmp_path / "config.json").exists()

@@ -1,0 +1,102 @@
+name: Relay desktop build
+
+# The photographers' camera relay (shorelines/relay), built with PyInstaller
+# into one console executable per platform. Run by hand, or by pushing a tag
+# like relay-v1.0.0. The binaries are uploaded as workflow artifacts; they
+# are unsigned (see shorelines/relay/README.md for Gatekeeper/SmartScreen).
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "relay-v*"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: shorelines/relay
+    shell: bash
+
+jobs:
+  build:
+    name: ${{ matrix.artifact }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # macos-latest is Apple silicon. The x86_64 build runs an x64
+          # Python under Rosetta 2 on the same runner, so pip installs x86_64
+          # wheels and PyInstaller builds an Intel binary.
+          - os: macos-latest
+            python-arch: arm64
+            expect-arch: arm64
+            artifact: shorelines-relay-macos-arm64
+          - os: macos-latest
+            python-arch: x64
+            expect-arch: x86_64
+            artifact: shorelines-relay-macos-x86_64
+          - os: windows-latest
+            python-arch: x64
+            expect-arch: AMD64
+            artifact: shorelines-relay-windows-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: ${{ matrix.python-arch }}
+          cache: pip
+          cache-dependency-path: shorelines/relay/requirements*.txt
+
+      - name: Check the interpreter's architecture
+        run: |
+          python -c "import platform, sys; print(sys.version); print(platform.machine())"
+          test "$(python -c 'import platform; print(platform.machine())')" = "${{ matrix.expect-arch }}"
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+
+      - name: Unit and local end-to-end tests
+        run: python -m pytest -q
+
+      - name: Build
+        run: pyinstaller --noconfirm --clean --distpath dist --workpath build shorelines-relay.spec
+
+      - name: Smoke test the binary
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then BIN=dist/shorelines-relay.exe; else BIN=dist/shorelines-relay; fi
+          "$BIN" --version
+          "$BIN" --self-test
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            lipo -archs "$BIN"
+            test "$(lipo -archs "$BIN")" = "${{ matrix.expect-arch }}"
+          fi
+
+      - name: Package
+        # Zipped here, not by upload-artifact, so the macOS binary keeps its
+        # executable bit.
+        run: |
+          mkdir -p package
+          cp dist/shorelines-relay* package/
+          cp README.md package/README.md
+          python - <<'EOF'
+          import pathlib, zipfile
+          out = pathlib.Path("${{ matrix.artifact }}.zip")
+          with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+              for f in sorted(pathlib.Path("package").iterdir()):
+                  z.write(f, f.name)  # ZipInfo.from_file keeps the mode bits
+          print(out, out.stat().st_size)
+          EOF
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: shorelines/relay/${{ matrix.artifact }}.zip
+          if-no-files-found: error
+          retention-days: 30
