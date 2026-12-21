@@ -1,88 +1,342 @@
-# On-site camera relay
+# Shorelines camera relay
 
-The laptop at the venue that sits between the official photographers' cameras
-and the app. Every photographer's cameras send every JPEG to this one laptop over
-SFTP, at the same time; it keeps every original on its own disk, scores each
-frame, sends a small preview of each frame worth reviewing to the app, and
-uploads the full original only for shots a reviewer approves.
+A small program each official photographer runs on their **own Mac or Windows
+laptop**. Your cameras send JPEGs to it over your own Wi-Fi while you shoot. It
+sends a small preview of each good frame to the wedding app, you tick the ones
+to publish, and only those upload in full.
 
-Frames it scores as likely rejects (much softer than the rest of their burst,
-or very dark or blown out) are **culled on the laptop**: their pixels never
-leave it. Only their numbers go to the app, which shows a "Culled — on the
-laptop" placeholder in the burst; a reviewer can press **Rescue** and the
-laptop sends that frame's preview. Culled frames are never deleted — see §8.
+- Every photo stays on your laptop. The program never deletes one, and it never
+  touches your camera's card.
+- There is nothing to set up on the computer itself: the FTP server your
+  cameras talk to is inside the program.
+- Two or more camera bodies can send at once. Each has its own login and
+  folder, so two bodies that both make a `DSC00001.JPG` never clash.
 
-How it fits the app, what changed from the spec, and the production steps:
-[docs/face-search/Camera_Relay.md](../../docs/face-search/Camera_Relay.md).
-The spec is §4.6 of `docs/rekognition-face-search-setup.md`.
+Sections 1–9 are for photographers. Section 10 is for whoever builds the
+program, and the appendix covers a Linux relay run by the organisers.
+
+## 1. What you need
+
+| | |
+|---|---|
+| A laptop | Mac (Apple silicon or Intel) or 64-bit Windows, on mains power |
+| Free disk space | About 13 MB a shot: 5,000 shots is roughly 65 GB |
+| A small travel router | See section 2 |
+| Internet for the laptop | Venue Wi-Fi, a SIM router or a phone hotspot. It may drop out: photos queue and catch up |
+| From the organisers | The program, the **relay URL**, and your own **relay key** (starts `srk_`) |
+
+Keep the relay key private. If the laptop or the key is lost, tell the
+organisers: they revoke it and give you a new one. Nobody else is affected.
+
+## 2. Network
+
+**Use a small travel router**, either one per photographer or one shared by all
+of you. Your cameras and laptop join that router's Wi-Fi, not the venue's.
+
+- If you can, plug the laptop into the router with a cable. That leaves the
+  laptop's own Wi-Fi free for the internet connection.
+- Ask the router to always give your laptop the same address (often called
+  "address reservation"). That address is typed into every camera, so if it
+  changes, the cameras stop finding the laptop.
+- On a shared router, each photographer still runs the program on their own
+  laptop, and each camera is set to its own photographer's laptop.
+
+A laptop or phone hotspot can work for a test, but don't plan a wedding around
+it: it often switches itself off or changes the laptop's address. Venue Wi-Fi
+often stops devices on it from reaching each other at all.
+
+## 3. Install
+
+Unzip the file you were given. The program is one file, and it isn't signed by
+Apple or Microsoft, so the computer will warn you the first time.
+
+**Mac** — `shorelines-relay-macos-arm64` for Apple silicon (M1 or later),
+`shorelines-relay-macos-x86_64` for Intel. (Apple menu → About This Mac shows
+which.)
+
+1. Double-click `shorelines-relay`. macOS refuses to open it.
+2. Then, depending on your macOS version:
+   - **macOS 15 or later:** open System Settings → Privacy & Security, scroll
+     down to Security, and click **Open Anyway**. The button is there for about
+     an hour after step 1.
+   - **macOS 14 or earlier:** right-click the file → **Open** → **Open**.
+   - **Or, on any version,** in Terminal, in the folder you unzipped to:
+     `xattr -d com.apple.quarantine ./shorelines-relay`
+3. It opens in a Terminal window.
+
+**Windows** — `shorelines-relay-windows-x64`.
+
+1. Double-click `shorelines-relay.exe`.
+2. If you see "Windows protected your PC", click **More info** → **Run anyway**.
+
+**Firewall, on both:** the first time it runs, the computer may ask whether to
+allow incoming connections. Choose **Allow**. On Windows tick **Private
+networks**, and make sure Windows has your router's Wi-Fi marked as a private
+network. If you refuse, cameras can't connect.
+
+The first start can take up to a minute while the computer checks the file.
+
+**Stop the laptop sleeping** while you shoot, and keep the lid open: a sleeping
+laptop receives nothing. On a Mac you can start the program with
+`caffeinate -i ./shorelines-relay run`.
+
+## 4. Set up
+
+The first run asks four things:
+
+1. **Relay URL** — paste it.
+2. **Relay key** — paste it. Nothing appears as you paste; that's deliberate.
+   The program checks it and tells you the name your shots will go out under.
+3. **How many camera bodies.**
+4. **FTP port** — press Enter to keep 2121.
+
+It then prints what to type into each camera:
 
 ```
-camera ──SFTP──▶ /srv/cameras/<photographer>/in/   (this laptop)
-                     │ relay_agent.py
-                     ├─ scores (+ preview unless culled) ──▶ POST /ingest ──▶ review screen
-                     ├─ original kept in /srv/originals/<sha1>.jpg
-                     │    (culled ones move to /srv/originals/culled/<photographer>/
-                     │     once that photographer's session is over)
-                     └─ GET /wanted ──▶ rescued previews (POST /ingest)
-                                    └─▶ approved originals (POST /original) ──▶ gallery
+ Server (this laptop) : 192.168.8.23
+ Port                 : 2121
+ Protocol             : FTP, or FTPS ("FTP over TLS", explicit)
+ Passive mode         : ON
+ Destination folder   : /   (or leave it blank)
+
+ Body  User    Password             Folder on this laptop
+ a     cama    ............         .../inbox/a
+ b     camb    ............         .../inbox/b
 ```
 
-Files here:
+**Write the passwords down: they are shown once.** To see the settings again or
+reset one body's password, run the program and press `s`, or run
+`shorelines-relay setup`.
+
+## 5. Your cameras
+
+**First check that your exact body has FTP.** Look for "FTP" in its network
+menu or its manual. Some bodies don't have it, and some need an accessory.
+
+On every body:
+
+1. **Send JPEG only**, at full size. The program ignores RAW files.
+2. **Auto-send ON**, so frames go as you shoot.
+3. **"Delete after upload" OFF.** Your card is your backup for the whole event.
+4. **Same clock on every camera**, India time, set from the same phone each
+   morning. Bursts and events are sorted by the camera's time.
+5. **Passive (PASV) mode ON**, if the camera has the option.
+6. Give each body **its own user name** (`cama`, `camb`, …).
+7. Carry spare batteries: sending over Wi-Fi drains them.
+
+Start with plain **FTP**. On a router only you use, that's fine. FTPS encrypts
+the transfer but usually needs the program's certificate loaded onto the camera
+first.
+
+### Nikon
+
+In the network menu, look for **Connect to FTP server**: make a profile, enter
+the server, port, user and password, then turn on **Auto upload** under
+Options. Also there: **Delete after upload** (keep OFF), **Upload RAW + JPEG
+as** (choose JPEG) and **PASV mode**.
+
+- **Test every body well before the day.** Nikon's Z9 manual says FTP servers
+  running third-party software are "not supported", and this program is one.
+  That doesn't mean it fails, but Nikon won't help if it does.
+- For FTPS, copy `relay-cert.cer` (setup prints where it is) to the top level
+  of a memory card, rename it `ROOT.CER`, and import it with **Manage root
+  certificate**.
+
+### Fujifilm
+
+Look for the FTP settings in the network/USB settings menu: set the server type,
+address, port, user, password and PASV mode, then turn on **AUTO IMAGE TRANSFER
+ORDER** and set **SELECT FILE TYPE** to JPEG only.
+
+- **Check whether your body needs an accessory.** Fujifilm's manuals for the
+  X-H2 and X-H2S describe FTP with the optional **FT-XH file transmitter**,
+  sold separately. Other bodies differ, so read your own manual early enough to
+  buy or borrow one.
+
+## 6. While you shoot
+
+Start the program and press Enter. One screen shows everything:
+
+```
+Relay     connected (last reply 1s ago)
+Cameras   send to 192.168.8.23  port 2121  (FTP or FTPS, passive)
+Disk      412.0 GB free
+
+Body  User   Connected   Received   Last file
+a     cama   yes              412   DSC00412.JPG  2s ago
+b     camb   no               180   DSC00180.JPG  6m ago
+
+Sent      592 frames (431 previews, 161 culled - numbers only)   38 approved originals
+Waiting   0 to score and send   0 asked for by the review   0 arriving now
+Errors    0
+```
+
+- **Culled** means the program judged a frame a likely reject: much softer than
+  the rest of its burst, or very dark or blown out. It stays on your laptop and
+  shows as a placeholder on the review screen, where **Rescue** brings it back.
+- **Received** counts every file a camera sends, RAW included.
+- Below 20 GB free it warns you. Below 2 GB it refuses new files, and your
+  cameras keep them.
+- **Ctrl-C** stops it. Start it again any time and it carries on.
+
+## 7. Review and publish
+
+You review in your browser, on the same laptop or any other device.
+
+1. Go to the wedding site's **/dashboard** and sign in.
+2. Press **Ask for access**. An organiser approves you as a photographer.
+3. Open **Photographer review**. You see your own shots only.
+4. Tick what to publish. The laptop uploads those originals, so leave the
+   program running until "asked for by the review" is back to 0.
+
+Every decision can be undone, and nothing you do there deletes a photo from
+your laptop.
+
+## 8. Test before the event
+
+With each body, on the real router:
+
+- [ ] Shoot 20 frames. All 20 count under **Received** and appear on the review
+      screen.
+- [ ] Shoot RAW+JPEG. Only the JPEG matters; the RAW is ignored.
+- [ ] Approve two shots. They appear in the gallery.
+- [ ] Turn the laptop's internet off for a minute and keep shooting. Frames
+      queue under **Waiting**, then go when it's back.
+- [ ] Turn the camera off mid-burst and on again. It carries on sending.
+- [ ] Leave auto-send on for an hour and check the battery.
+
+`shorelines-relay --check` tests the URL and key without any camera.
+
+## 9. When something goes wrong
+
+| What you see | What to do |
+|---|---|
+| The camera can't connect | Is it on the same router as the laptop? Does the address on the screen match the camera's? Was the firewall prompt refused? Is the program running? |
+| The camera says the login is wrong | Reset that body's password: `s` in the menu, then `r` |
+| `OFFLINE … retrying` | The laptop has no internet. Keep shooting: it catches up by itself |
+| `KEY REFUSED` | Your key was revoked or mistyped. Ask for a new one, stop the program (Ctrl-C), start it again and press `s`, then `k`. Photos already on the laptop are sent once the new key works |
+| `Can't open FTP port` | The program is already open in another window, or something else uses that port. Pick another in setup, and change it in the cameras too |
+| `Disk … LOW` or `FULL` | Free some space. Don't delete the relay's own photos unless you have copied them somewhere safe |
+| "parked …" under Errors | That file isn't a readable JPEG, is over 30 MB, or was refused by the app. It's in `originals/refused/`. Check it by hand; the card still has it |
+| `approved original missing here` | The file was moved off the laptop. Put it back in `originals/` under its old name, or ask the organisers |
+
+**Where everything is kept:**
+
+- Mac: `~/Library/Application Support/ShorelinesRelay/`
+- Windows: `%LOCALAPPDATA%\ShorelinesRelay\`
+
+Inside, `originals/` has every photo (named by its fingerprint, not the camera's
+file name), `originals/culled/` the likely rejects, and `logs/relay.log` the
+log. The relay key is in `config.json`, readable only by you on a Mac.
+
+**After the event:** give the couple every file in `originals/`, *including*
+`culled/`. Then ask the organisers to revoke your key, and delete the
+ShorelinesRelay folder once the couple confirm they have everything.
+
+---
+
+## 10. For whoever builds it
 
 | File | What |
 |---|---|
-| `relay_agent.py` | The agent. Loops forever; `--once` for one pass (`--once --passes N` for N), `--check` to test the URL and token |
-| `fake_camera.py` | Drops test bursts (and a fake RAW file) into an inbox, for a dry run without a camera |
-| `requirements.txt` | Python packages for both |
+| `shorelines_relay.py` | The program: setup, status screen, start and stop |
+| `relay_ftp.py` | The FTP/FTPS server (pyftpdlib), one login per body |
+| `relay_config.py` | Per-user folder, config file, passwords (stored as hashes) |
+| `relay_agent.py` | Scores, culls and sends. Also the Linux agent on its own |
+| `fake_camera.py` | Makes test bursts, into a folder or over FTP/FTPS |
+| `shorelines-relay.spec` | PyInstaller recipe: one console file per platform |
+| `tests/` | `python -m pytest` |
 
-## 1. Network
+**Relay keys.** An admin makes one per photographer on the dashboard (**Relay
+keys**). The name on the key is the name on every shot, so give the
+photographer's account the **same name** under "cameras" when you approve it,
+or their review screen is empty. Never put the shared `RELAY_TOKEN` on a
+photographer's laptop; the program refuses it. More in
+[docs/face-search/Camera_Relay.md](../../docs/face-search/Camera_Relay.md).
 
-- **A travel router of our own** makes a private Wi-Fi network for the cameras
-  only. Cameras never join the venue Wi-Fi.
-- **The relay plugs into that router by Ethernet** and gets a fixed address
-  (a DHCP reservation on the router, e.g. `192.168.8.10`). That address is the
-  "server" in every camera's FTP settings.
-- **The relay reaches the internet over a separate uplink**: venue Wi-Fi on the
-  laptop's own Wi-Fi card, a second SIM router, or a phone hotspot. If the
-  uplink drops, cameras keep sending to the relay, and the agent catches up
-  when it returns.
-- Put the relay and the camera router on a small UPS or power bank.
+**Build all three** (Apple silicon, Intel, Windows): run the GitHub workflow
+**Relay desktop build**, or push a tag such as `relay-v1.0.0`. Each binary is an
+artifact on the run, kept for 30 days.
 
-## 2. SFTP accounts, one per photographer
+**Build on your own machine** (PyInstaller only builds for the system it runs
+on):
 
-**One laptop serves every photographer at once.** Each photographer gets their
-own SFTP account, and all their cameras connect to this laptop simultaneously;
-the agent works through every account's `in/` folder on each pass (in parallel
-across photographers, `WORKERS`, and in file order within one). Plan for up to
-**4 photographers and 8 camera bodies** on one laptop: past that the travel
-router's Wi-Fi, not the laptop, is what slows down. Add `MaxStartups 30:30:100`
-to the sshd config below if more than 10 cameras may reconnect at the same
-moment (OpenSSH's default throttles unauthenticated connections past 10).
+```bash
+# macOS
+python3 -m venv venv && venv/bin/pip install -r requirements-dev.txt
+venv/bin/pyinstaller --noconfirm --clean shorelines-relay.spec
+dist/shorelines-relay --self-test
+```
 
-A photographer shooting on **two bodies** uses the same account on both, but
-gives each body its own destination folder (`/in/a` on one, `/in/b` on the
-other): both cameras count file names from `DSC00001.JPG`, and two bodies
-writing to one folder would overwrite each other's files.
+```powershell
+# Windows
+py -m venv venv; venv\Scripts\pip install -r requirements-dev.txt
+venv\Scripts\pyinstaller --noconfirm --clean shorelines-relay.spec
+dist\shorelines-relay.exe --self-test
+```
 
-Linux relay (Ubuntu or Debian). SFTP with OpenSSH is preferred: all three brands
-list it on current bodies, it is one port (22), encrypted, and needs no
-certificate on the camera. The account name becomes the photographer's name in
-the app, so use lowercase letters, digits and `-` only, at most 32 characters
-(`photog1`, `anil-sony`). Passwords: letters and digits only — typing on a
-camera menu is slow and some fields refuse symbols.
+**Dry run without a camera**, against the emulators. Make a key on the
+emulator's dashboard first:
+
+```bash
+export SHORELINES_RELAY_KEY=srk_...
+python shorelines_relay.py setup --yes --data-dir /tmp/relay --bodies 2 \
+    --relay-url http://127.0.0.1:5001/demo-shorelines/asia-south1/relay
+python shorelines_relay.py run --data-dir /tmp/relay        # in another window
+FAKE_CAMERA_PASSWORD=... python fake_camera.py --ftp 127.0.0.1:2121 --user cama
+FAKE_CAMERA_PASSWORD=... python fake_camera.py --ftp 127.0.0.1:2121 --user camb --tls --seed 9
+```
+
+`fake_camera.py` blurs all but one frame of each burst, so most are culled.
+Plain `http` is accepted only for `127.0.0.1` and `localhost`.
+
+**Ports:** 2121 for control and 60000–60099 for passive data, both changeable
+(the second as `passive_ports` in `config.json`). The passive range sits inside
+the 32768–61000 that Nikon documents.
+
+### How it culls
+
+The same thresholds as `functions/src/culling.ts` (change both together). Per
+camera body, in file order, frames within 4 s and 14 pHash bits of the one
+before are one burst. A frame is culled as **exposure** when its mean
+brightness is below 30/255 or over 40 % of it is crushed or blown, and as
+**soft** when its sharpness is under 0.35 of the sharpest frame of its burst
+*so far*. So a burst's first frame is never culled as soft, and a frame softer
+than a *later* one is sent normally and only flagged on the review screen.
+Sharpness is the variance of a Laplacian over the centre of an 800 px greyscale
+copy (numpy; no OpenCV). The server ranks a burst from these numbers and never
+scores pixels itself.
+
+---
+
+## Appendix: an organiser-run Linux relay
+
+The original design: one Linux laptop at the venue, run by the organisers, that
+every photographer's cameras send to over SFTP. It still works, and is only
+worth it if someone on site can look after it. Up to about 4 photographers and
+8 bodies; past that the router's Wi-Fi is what slows down.
+
+This machine is the organisers' own, so it may hold the shared `RELAY_TOKEN`.
+
+### SFTP accounts, one per photographer
+
+The account name becomes the photographer's name in the app: lowercase letters,
+digits and `-`, at most 32. Use letters and digits only in passwords. A
+photographer with two bodies uses one account and a folder per body (`/in/a`,
+`/in/b`).
 
 ```bash
 sudo apt install openssh-server
 sudo groupadd cameras
 
-cat <<'EOF' | sudo tee /etc/ssh/sshd_config.d/camera-sftp.conf
+cat <<'CONF' | sudo tee /etc/ssh/sshd_config.d/camera-sftp.conf
 Match Group cameras
     ChrootDirectory /srv/cameras/%u
     ForceCommand internal-sftp
     AllowTcpForwarding no
     X11Forwarding no
     PasswordAuthentication yes
-EOF
+CONF
 
 for u in photog1 photog2 photog3; do
   sudo useradd -g cameras -s /usr/sbin/nologin -d /in "$u"
@@ -94,50 +348,12 @@ done
 sudo systemctl restart ssh
 ```
 
-The agent's user must be able to read and move files in `in/`:
-`sudo usermod -aG cameras relay && sudo chmod 775 /srv/cameras/*/in`.
+If more than 10 cameras may reconnect at the same moment, also set
+`MaxStartups 30:30:100`. The agent's user must be able to move files out of
+`in/`: `sudo usermod -aG cameras relay && sudo chmod 775 /srv/cameras/*/in`.
+Delete these accounts after the event.
 
-On each camera set the destination folder to `/in`. **Delete these accounts
-after the event.**
-
-Fallbacks, only for a body that can't do SFTP:
-
-- **FTPS** — load a root certificate onto every camera from a card.
-- **Plain FTP** — only on the private camera network. Open TCP 21 and a passive
-  range inside 32768–61000 (Nikon's documented range) on the relay firewall.
-- **Nikon** officially supports only standard FTP services such as Windows IIS.
-  Test each Nikon body against OpenSSH first; if it misbehaves, run a Windows
-  relay with IIS FTP and point `CAMERA_ROOT` at its folders (the agent runs on
-  Windows too).
-
-## 3. Camera settings
-
-What each brand supports (from the manufacturers' manuals; check each exact
-body's own FTP guide):
-
-| Brand | Protocols | Auto-send while shooting | Watch out for |
-|---|---|---|---|
-| Sony | FTP, FTPES (FTPS), SFTP. Up to 9 servers saved | Yes | FTPES needs a root certificate on the camera. Leave the transferred JPEG size at full size |
-| Canon | FTP, FTPS, SFTP (R3, R5, R5 C, R5 Mark II confirmed) | Yes ("Automatic transfer") | FTPS needs a root certificate from a card. Ports 21 (FTP/FTPS), 22 (SFTP). Older bodies may need an accessory |
-| Nikon | FTP, SFTP, FTPS (Z9, Z8, Z6III, Zf, Z5II, Z50II) | Yes ("Auto upload") | Officially standard FTP services only (e.g. IIS). Ports 21/22 plus 32768–61000. "Delete after upload" must be OFF |
-
-On every camera:
-
-1. **JPEG only.** RAW+JPEG shooters: send only the JPEG of each pair (Nikon's
-   "Upload RAW + JPEG as"; named differently per brand). The agent skips RAW
-   anyway.
-2. **Full-size JPEG.** It's a local network; nothing to save by shrinking.
-3. **Auto transfer on.**
-4. **Never delete from the card.** The card is the photographer's backup for
-   the whole event.
-5. **Same clock on every camera**, India time, set from the same phone at the
-   start of each day. Burst grouping and placing photos in events both use the
-   camera's capture time.
-6. **Spare batteries.** Wi-Fi transfer drains them; mains power if possible.
-7. **Letters and digits only** in the FTP user name and password. Sony limits
-   the server host name to letters, digits, `-` and `.`.
-
-## 4. Install and run
+### Install and run
 
 ```bash
 sudo useradd -m relay
@@ -147,25 +363,24 @@ sudo -u relay /home/relay/venv/bin/pip install -r requirements.txt
 sudo cp relay_agent.py /home/relay/
 ```
 
-Environment variables:
-
 | Variable | Default | |
 |---|---|---|
-| `RELAY_URL` | — (required) | The `relay` function's URL, e.g. `https://asia-south1-<project>.cloudfunctions.net/relay` (Firebase console → Functions shows it) |
-| `RELAY_TOKEN` | — (required) | The secret set with `firebase functions:secrets:set RELAY_TOKEN`. The only credential on this laptop |
+| `RELAY_URL` | — (required) | The `relay` function's URL (Firebase console → Functions) |
+| `RELAY_TOKEN` | — (required, or `RELAY_KEY`) | The shared secret from `firebase functions:secrets:set RELAY_TOKEN` |
+| `RELAY_KEY` | — | One photographer's relay key instead of the token. It wins if both are set, and only that photographer's folder is then accepted |
 | `CAMERA_ROOT` | `/srv/cameras` | Holds `<photographer>/in/` |
-| `ORIGINALS_DIR` | `/srv/originals` | Every original, named `<sha1>.jpg`. Never deleted by the agent |
-| `CULL` | `1` | `0` turns local culling off: every frame's preview is sent |
-| `CULL_SESSION_MINUTES` | `30` | A photographer silent this long has finished a session; their culled originals then move to `CULLED_DIR`. It only marks the session finished |
-| `CULLED_DIR` | `ORIGINALS_DIR/culled` | Culled originals, as `<photographer>/<sha1>.jpg`. Never deleted by the agent; handed to the couple with everything else |
-| `WORKERS` | `2` | Photographers processed in parallel (one photographer's files always go in order) |
+| `ORIGINALS_DIR` | `/srv/originals` | Every original, as `<sha1>.jpg`. Never deleted by the agent |
+| `CULL` | `1` | `0` sends every frame's preview |
+| `CULL_SESSION_MINUTES` | `30` | After this long with no new shot, a photographer's culled originals move to `CULLED_DIR` |
+| `CULLED_DIR` | `ORIGINALS_DIR/culled` | As `<photographer>/<sha1>.jpg`. Never deleted |
+| `WORKERS` | `2` | Photographers handled in parallel |
 | `POLL_SECONDS` | `3` | Pause between passes |
-| `SETTLE_SECONDS` | `6` | A file this recent, or still growing, may be mid-transfer and waits |
+| `SETTLE_SECONDS` | `6` | A file this recent, or still growing, waits |
 
-Check the URL and token before the cameras are on: `relay_agent.py --check`
-prints `200 {"ok":true,…}`.
+`relay_agent.py --check` tests the URL and credential; `--once` does one pass.
 
-systemd unit, `/etc/systemd/system/camera-relay.service`:
+`/etc/systemd/system/camera-relay.service`, with the token in
+`/etc/camera-relay.env` (`RELAY_TOKEN=…`, `chmod 600`, owned by root):
 
 ```ini
 [Unit]
@@ -188,83 +403,10 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-Put the token in `/etc/camera-relay.env` (`RELAY_TOKEN=…`, `chmod 600`, owned by
-root) so it isn't in the unit file. Then:
-
 ```bash
 sudo systemctl daemon-reload && sudo systemctl enable --now camera-relay
 journalctl -u camera-relay -f
 ```
 
-Disk: size it for the whole event at about 13 MB per shot (45,000 shots ≈ 600 GB).
-Culled frames take the same space as any other: nothing is thrown away.
-
-### How the laptop culls
-
-The same thresholds as `functions/src/culling.ts` (change both together). Per
-photographer, in file order, frames within 4 s and 14 pHash bits of the one
-before are one burst. A frame is culled as **exposure** when its mean
-brightness is below 30/255 or over 40 % of it is crushed or blown, and as
-**soft** when its sharpness is under 0.35 of the sharpest frame of its burst
-*so far* — so a burst's first frame is never culled as soft, and a frame
-softer than one that comes *after* it is sent normally and only flagged on the
-review screen. Sharpness is the variance of a Laplacian over the centre of a
-800 px greyscale copy (numpy; no OpenCV).
-
-The server never scores pixels: it ranks a burst (best frame, alternates,
-flags) from the numbers the laptop sends. An older agent that doesn't cull
-simply sends every preview, and everything still works.
-
-## 5. Dry run without a camera
-
-Against the emulators (see `docs/face-search/Camera_Relay.md` for the token):
-
-```bash
-python3 -m venv /tmp/relay-venv && /tmp/relay-venv/bin/pip install -r requirements.txt
-export RELAY_URL=http://127.0.0.1:5001/demo-shorelines/asia-south1/relay
-export RELAY_TOKEN=<the value in functions/.env.local>
-export CAMERA_ROOT=/tmp/cameras ORIGINALS_DIR=/tmp/originals
-/tmp/relay-venv/bin/python fake_camera.py --root /tmp/cameras --photographer photog1 --bursts 3 --frames 4
-/tmp/relay-venv/bin/python relay_agent.py
-```
-
-Open `/dashboard/review`, approve a few frames, and watch the agent upload them.
-`fake_camera.py` blurs every frame of a burst but one, so most of them are
-culled: they show as placeholders, and **Rescue** on one makes the next pass
-send its preview. Add `CULL_SESSION_MINUTES=0` to see culled originals move to
-`$ORIGINALS_DIR/culled/` straight away.
-
-## 6. Before the event, for each camera body
-
-- Connect it to the camera router and the relay; shoot 20 frames; confirm all
-  20 arrive in its `in/` folder and appear on the review screen.
-- Shoot RAW+JPEG; confirm only the JPEG arrives (or that the RAW is ignored).
-- Unplug the relay's Ethernet mid-burst, plug it back in, and confirm the
-  camera retries and nothing is lost.
-- Pull the uplink; confirm files keep arriving and are ingested once it returns.
-- Check battery drain over an hour of auto-send.
-- Check the camera clock against the phone.
-
-## 7. When things go wrong
-
-| Problem | What happens / what to do |
-|---|---|
-| Uplink down | Cameras keep sending; originals pile up on disk; the agent logs `loop error` and catches up when the link returns. Nothing to do |
-| Relay crash or reboot | systemd restarts it. Everything is keyed by sha1, so re-sending is harmless |
-| Agent logs `server refused …` | The file is moved to `ORIGINALS_DIR/refused/`. Usually a corrupt or non-JPEG file; check it by hand |
-| `approved original missing on relay` / `rescued frame missing on relay` | The original is in neither `ORIGINALS_DIR` nor `CULLED_DIR`. Copy it from the photographer's card, rename it to `<sha1>.jpg` (`sha1sum file`), and the next pass sends it |
-| A camera stops sending | Battery, Wi-Fi out of range, or the card full. The card has every shot regardless |
-| Laptop disk full | Cameras start failing. Move `CULLED_DIR` and older `ORIGINALS_DIR` files to an external drive — but only ones whose shots are already uploaded, and keep the drive: every file is the couple's, and a rescue or a late approval needs it back in place |
-| 401 from the API | The token on the laptop doesn't match the secret. Fix `/etc/camera-relay.env`, then `systemctl restart camera-relay` |
-
-## 8. After the event
-
-- Delete the SFTP accounts.
-- **Hand the couple every file:** all of `ORIGINALS_DIR`, *including* the
-  `culled/` folder. Culled frames were only judged likely rejects by a script;
-  they are full-size originals like the rest, and the couple decide what to
-  keep. The agent never deletes any of them.
-- Keep `ORIGINALS_DIR` until the couple have everything they want, then delete
-  it on the date agreed with them (spec §7.3) and record that date. Previews
-  of binned shots in the cloud are deleted with
-  `functions/scripts/purge-rejected-shots.mjs` (it touches the Bin only).
+The dry run is the same with `fake_camera.py --root /tmp/cameras --photographer
+photog1`, `CAMERA_ROOT=/tmp/cameras` and `ORIGINALS_DIR=/tmp/originals`.
