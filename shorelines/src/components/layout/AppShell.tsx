@@ -32,6 +32,7 @@ export function AppShell({
   tier,
   live,
   photosTab,
+  hideRsvp,
 }: {
   children: ReactNode;
   /** `"none"` shows the tab bar with no tab highlighted (see BottomTabBar). */
@@ -40,6 +41,8 @@ export function AppShell({
   live?: boolean;
   /** See BottomTabBar: the Photos tab outlives the wedding window. */
   photosTab?: boolean;
+  /** See BottomTabBar: leaves the RSVP tab out of the bar. */
+  hideRsvp?: boolean;
 }) {
   return (
     <div className="relative flex h-dvh w-full flex-col overflow-hidden bg-sand">
@@ -47,7 +50,15 @@ export function AppShell({
           DOM order doesn't affect it, but its desktop nav is a normal-flow
           top bar and needs to be the first flex child to land at the top,
           full-bleed rather than capped to the reading column below. */}
-      {tab && tier ? <BottomTabBar active={tab} tier={tier} live={live} photosTab={photosTab} /> : null}
+      {tab && tier ? (
+        <BottomTabBar
+          active={tab}
+          tier={tier}
+          live={live}
+          photosTab={photosTab}
+          hideRsvp={hideRsvp}
+        />
+      ) : null}
       <div className="mx-auto flex min-h-0 w-full max-w-content flex-1 flex-col">
         {children}
       </div>
