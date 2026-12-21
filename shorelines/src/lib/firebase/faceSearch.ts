@@ -35,6 +35,7 @@ export interface FaceSearchResult {
 export type FaceSearchRefusal =
   | "verify_phone"
   | "consent_required"
+  | "adult_required"
   | "paused"
   | "no_face"
   | "unreadable"
@@ -43,6 +44,7 @@ export type FaceSearchRefusal =
 const REFUSALS: readonly FaceSearchRefusal[] = [
   "verify_phone",
   "consent_required",
+  "adult_required",
   "paused",
   "no_face",
   "unreadable",
@@ -87,9 +89,13 @@ export async function findMyPhotos(image: string): Promise<FaceSearchResult> {
   return result.data;
 }
 
-/** Records agreement to `version` of the consent text, or withdraws it. */
+/**
+ * Records agreement to `version` of the consent text, with the guest's
+ * confirmation that they are 18 or over (the server refuses without it), or
+ * withdraws it.
+ */
 export async function setFaceSearchConsent(
-  consent: { version: string } | { withdraw: true }
+  consent: { version: string; adult: true } | { withdraw: true }
 ): Promise<void> {
   const { functions } = getFirebase();
   await httpsCallable(functions, "acceptFaceSearchConsent")(consent);

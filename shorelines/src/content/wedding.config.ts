@@ -81,7 +81,7 @@ export const weddingConfig: WeddingConfig = {
     // until the couple confirm: the retention date (the setup doc suggests 30
     // days after the event) and a monitored contact for data requests.
     faceSearch: {
-      consentVersion: "v1",
+      consentVersion: "v2",
       retainUntil: "2027-01-29",
       contact: "",
     },

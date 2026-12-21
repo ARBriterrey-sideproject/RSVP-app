@@ -14,7 +14,9 @@
  * Collections, all closed to clients (firestore.rules):
  *   galleryFaces/{photoId}       { faceIds, indexedAt }       — per photo, so
  *                                  one photo's faces can be deleted
- *   faceSearchConsents/{uid}     { version, acceptedAt }
+ *   faceDeletionQueue/{photoId}  { faceIds, createdAt } — faces whose delete
+ *                                  failed; drained before the next index
+ *   faceSearchConsents/{uid}     { version, adult, acceptedAt }
  *   faceSearchQuota/{uid}        { windowStart, searches, attempts }
  *   faceSearchLog/{auto}         { uid, matches, threshold, createdAt } —
  *                                  counts only, never a selfie or a face id
@@ -28,6 +30,7 @@ import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions/v2";
 import sharp from "sharp";
 import {
+  FaceDeletionError,
   FakeFaceIndex,
   RekognitionFaceIndex,
   workingCopy,
@@ -52,8 +55,22 @@ import {
 /**
  * Mirrors `photos.faceSearch.consentVersion` in src/content/wedding.config.ts.
  * Bump both when the consent text or its facts change; everyone is asked again.
+ * v2: adults only (the guest confirms they're 18 or over) and children's faces
+ * are not indexed.
  */
-const FACE_CONSENT_VERSION = "v1";
+const FACE_CONSENT_VERSION = "v2";
+
+/**
+ * Stamped on `galleryPhotos.faceIndexVersion` whenever a photo's index status is
+ * recorded. v1 indexed every face it found, children's included; v2 deletes
+ * faces estimated under FACE_MIN_AGE. A photo below this version is never
+ * returned by `findMyPhotos`, and the backfill re-indexes it.
+ */
+const FACE_INDEX_VERSION = 2;
+
+function isCurrentIndexVersion(photo: { faceIndexVersion?: unknown }): boolean {
+  return Number(photo.faceIndexVersion ?? 0) >= FACE_INDEX_VERSION;
+}
 
 /** Setup doc §5.3 starting points — tune on the labelled test set (§9). */
 const MATCH_THRESHOLD = Number(process.env.FACE_MATCH_THRESHOLD ?? 90);
@@ -111,6 +128,7 @@ function faceIndex(): FaceIndex {
 
 /** Throttling and outages are worth another go; a bad image isn't. */
 function isTransient(error: unknown): boolean {
+  if (error instanceof FaceDeletionError) return isTransient(error.cause);
   const name = (error as { name?: string })?.name ?? "";
   return [
     "ThrottlingException",
@@ -180,6 +198,8 @@ export const indexGalleryFaces = onDocumentWritten(
       tx.update(ref, {
         faceStatus: "indexing",
         faceAttempts: FieldValue.increment(1),
+        // Not searchable while its faces are being replaced.
+        faceIndexVersion: FieldValue.delete(),
       });
       return true;
     });
@@ -193,9 +213,17 @@ export const indexGalleryFaces = onDocumentWritten(
       const jpeg = await workingCopy(original);
 
       // A re-index (staff pressed retry, or a crashed earlier run got as far
-      // as Rekognition) must not leave the old faces searchable twice.
+      // as Rekognition) must not leave the old faces searchable twice. This
+      // also drains `faceDeletionQueue` first, so faces an earlier failed
+      // delete left behind go before anything new is indexed.
       await removeFaces(photoId);
-      const faces = await faceIndex().index(photoId, jpeg);
+      // Adults only: the index deletes any face estimated under FACE_MIN_AGE
+      // before returning, so `faces` never names a child's face.
+      const { faces, minorsSkipped } = await faceIndex().index(photoId, jpeg);
+      if (minorsSkipped > 0) {
+        // A number only — no image data, no face id.
+        logger.info("children's faces skipped", { photoId, minorsSkipped });
+      }
 
       await db.collection("galleryFaces").doc(photoId).set({
         faceIds: faces.map((face) => face.faceId),
@@ -204,10 +232,25 @@ export const indexGalleryFaces = onDocumentWritten(
       await ref.update({
         faceStatus: faces.length ? "indexed" : "no_faces",
         faceCount: faces.length,
+        faceMinorsSkipped: minorsSkipped,
+        faceIndexVersion: FACE_INDEX_VERSION,
         faceError: FieldValue.delete(),
         faceIndexedAt: FieldValue.serverTimestamp(),
       });
     } catch (error) {
+      if (error instanceof FaceDeletionError) {
+        // IndexFaces succeeded but a delete didn't: some face ids (children's
+        // among them) are in the collection and nothing else records them.
+        // Park them where the next attempt, the backfill and removeFaces
+        // delete them first.
+        await queueFaceDeletion(photoId, error.pendingFaceIds).catch((queueError) =>
+          logger.error("could not queue faces for deletion", {
+            photoId,
+            count: error.pendingFaceIds.length,
+            error: String(queueError),
+          })
+        );
+      }
       const retry = isTransient(error) && attempts < MAX_INDEX_ATTEMPTS;
       logger.warn("face indexing failed", { photoId, attempts, retry, error: String(error) });
       if (retry) await new Promise((resolve) => setTimeout(resolve, 2000 * attempts));
@@ -240,6 +283,9 @@ export const backfillGalleryFaces = onDocumentWritten(
     const after = event.data?.after?.get("faceSearchEnabled") === true;
     if (before || !after) return;
 
+    // First, finish any deletion an earlier run left half-done.
+    await drainAllDeletionQueues();
+
     const photos = await db
       .collection("galleryPhotos")
       .where("visible", "==", true)
@@ -247,12 +293,19 @@ export const backfillGalleryFaces = onDocumentWritten(
       .get();
     const todo = photos.docs.filter((doc) => {
       const status = doc.get("faceStatus");
-      return status === undefined || status === "failed";
+      if (status === undefined || status === "failed") return true;
+      // Indexed before children's faces were filtered out (v1): index again,
+      // removing the old faces first. Until then findMyPhotos skips it.
+      return status === "indexed" && !isCurrentIndexVersion(doc.data());
     });
     for (let i = 0; i < todo.length; i += 400) {
       const batch = db.batch();
       for (const doc of todo.slice(i, i + 400)) {
-        batch.update(doc.ref, { faceStatus: "pending", faceAttempts: 0 });
+        batch.update(doc.ref, {
+          faceStatus: "pending",
+          faceAttempts: 0,
+          faceIndexVersion: FieldValue.delete(),
+        });
       }
       await batch.commit();
     }
@@ -260,12 +313,92 @@ export const backfillGalleryFaces = onDocumentWritten(
   }
 );
 
+/* -------------------------------------------------------------------------
+ * Removing faces, and the queue behind it
+ *
+ * faceDeletionQueue/{photoId} { faceIds, createdAt } holds face ids that
+ * Rekognition still has but that must go — nothing else: no image, age,
+ * person or uid. Clients can't touch it (firestore.rules); only the Admin SDK.
+ * ---------------------------------------------------------------------- */
+
+/** Adds face ids to the photo's deletion queue (union with what's there). */
+async function queueFaceDeletion(photoId: string, faceIds: string[]): Promise<void> {
+  if (!faceIds.length) return;
+  const ref = db.collection("faceDeletionQueue").doc(photoId);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (snap.exists) {
+      const held = snap.get("faceIds");
+      const union = new Set<string>([
+        ...(Array.isArray(held) ? held.map(String) : []),
+        ...faceIds,
+      ]);
+      tx.update(ref, { faceIds: [...union] });
+    } else {
+      tx.set(ref, { faceIds: [...new Set(faceIds)], createdAt: FieldValue.serverTimestamp() });
+    }
+  });
+}
+
+/**
+ * Deletes whatever is queued for this photo. Throws (leaving the ids that are
+ * still there queued) if Rekognition won't delete them all.
+ */
+async function drainDeletionQueue(photoId: string): Promise<void> {
+  const ref = db.collection("faceDeletionQueue").doc(photoId);
+  const snap = await ref.get();
+  if (!snap.exists) return;
+  const ids = snap.get("faceIds");
+  if (Array.isArray(ids) && ids.length) {
+    try {
+      await faceIndex().deleteFaces(ids.map(String));
+    } catch (error) {
+      if (error instanceof FaceDeletionError) {
+        await ref.update({ faceIds: error.pendingFaceIds });
+      }
+      throw error;
+    }
+  }
+  await ref.delete();
+}
+
+async function drainAllDeletionQueues(): Promise<void> {
+  const queued = await db.collection("faceDeletionQueue").get();
+  let failed = 0;
+  for (const doc of queued.docs) {
+    try {
+      await drainDeletionQueue(doc.id);
+    } catch (error) {
+      failed += 1;
+      logger.warn("queued face deletion still failing", { photoId: doc.id, error: String(error) });
+    }
+  }
+  logger.info("face deletion queue swept", { queued: queued.size, failed });
+}
+
+/**
+ * Takes a photo's faces out of the Rekognition collection: first anything
+ * queued by an earlier failed delete, then the ones `galleryFaces` records.
+ * If a delete only half works, the faces still there are queued, the
+ * `galleryFaces` record is dropped (nothing pending counts as searchable) and
+ * the error is rethrown so the caller doesn't carry on as if it were clean.
+ */
 async function removeFaces(photoId: string): Promise<void> {
+  await drainDeletionQueue(photoId);
+
   const ref = db.collection("galleryFaces").doc(photoId);
   const snap = await ref.get();
   const ids = snap.get("faceIds");
   if (Array.isArray(ids) && ids.length) {
-    await faceIndex().deleteFaces(ids.map(String));
+    try {
+      await faceIndex().deleteFaces(ids.map(String));
+    } catch (error) {
+      if (error instanceof FaceDeletionError) {
+        await queueFaceDeletion(photoId, error.pendingFaceIds);
+        if (snap.exists) await ref.delete();
+      }
+      throw error;
+    }
   }
   if (snap.exists) await ref.delete();
 }
@@ -315,14 +448,19 @@ function requireIdentifiedGuest(auth: { uid: string; token: Record<string, unkno
   return auth.uid;
 }
 
-/** Records (or withdraws) the guest's agreement to the current consent text. */
+/**
+ * Records (or withdraws) the guest's agreement to the current consent text.
+ * Accepting needs `adult: true` — the guest's own confirmation that they're 18
+ * or over, stored with the record. Nothing else here can establish it.
+ */
 export const acceptFaceSearchConsent = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
     const uid = requireIdentifiedGuest(request.auth);
-    const { version, withdraw } = (request.data ?? {}) as {
+    const { version, withdraw, adult } = (request.data ?? {}) as {
       version?: unknown;
       withdraw?: unknown;
+      adult?: unknown;
     };
     const ref = db.collection("faceSearchConsents").doc(uid);
     if (withdraw === true) {
@@ -333,7 +471,12 @@ export const acceptFaceSearchConsent = onCall(
       version === FACE_CONSENT_VERSION,
       "That consent text is out of date. Reload and read it again."
     );
-    await ref.set({ version, acceptedAt: FieldValue.serverTimestamp() });
+    if (adult !== true) {
+      throw new HttpsError("invalid-argument", "Confirm that you're 18 or over.", {
+        reason: "adult_required",
+      });
+    }
+    await ref.set({ version, adult: true, acceptedAt: FieldValue.serverTimestamp() });
     return { ok: true, version };
   }
 );
@@ -377,7 +520,7 @@ export const findMyPhotos = onCall(
     }
 
     const consent = await db.collection("faceSearchConsents").doc(uid).get();
-    if (consent.get("version") !== FACE_CONSENT_VERSION) {
+    if (consent.get("version") !== FACE_CONSENT_VERSION || consent.get("adult") !== true) {
       throw new HttpsError("failed-precondition", "Consent needed.", {
         reason: "consent_required",
         version: FACE_CONSENT_VERSION,
@@ -409,13 +552,37 @@ export const findMyPhotos = onCall(
       throw new HttpsError("invalid-argument", "No face found.", { reason: "no_face" });
     }
 
-    // One photo can match more than once (relatives who look alike).
-    const best = new Map<string, number>();
-    for (const match of matches) {
-      best.set(match.photoId, Math.max(best.get(match.photoId) ?? 0, match.similarity));
+    // A match only counts if its face id is one we recorded for that photo in
+    // galleryFaces. A face Rekognition holds that nothing here tracks (a failed
+    // delete, an interrupted index) must never produce a result — it could be a
+    // child's. Defence in depth behind the age filter and faceDeletionQueue.
+    const candidates = [
+      ...new Set(matches.map((match) => match.photoId).filter((id) => GALLERY_PHOTO_ID.test(id))),
+    ];
+    const recordedSnaps = candidates.length
+      ? await db.getAll(...candidates.map((id) => db.collection("galleryFaces").doc(id)))
+      : [];
+    const recorded = new Map<string, Set<string>>();
+    for (const snap of recordedSnaps) {
+      const faceIds = snap.get("faceIds");
+      recorded.set(snap.id, new Set(Array.isArray(faceIds) ? faceIds.map(String) : []));
     }
 
-    const ids = [...best.keys()].filter((id) => GALLERY_PHOTO_ID.test(id));
+    // One photo can match more than once (relatives who look alike).
+    const best = new Map<string, number>();
+    let untracked = 0;
+    for (const match of matches) {
+      if (!recorded.get(match.photoId)?.has(match.faceId)) {
+        untracked += 1;
+        continue;
+      }
+      best.set(match.photoId, Math.max(best.get(match.photoId) ?? 0, match.similarity));
+    }
+    if (untracked > 0) {
+      logger.warn("ignored face matches that the gallery doesn't track", { untracked });
+    }
+
+    const ids = [...best.keys()];
     const snaps = ids.length
       ? await db.getAll(...ids.map((id) => db.collection("galleryPhotos").doc(id)))
       : [];
@@ -429,6 +596,8 @@ export const findMyPhotos = onCall(
       // Only what the gallery itself would show: approved, processed, and
       // under an event guests can see.
       if (!photo || photo.visible !== true || photo.status !== "ready") continue;
+      // Indexed before children's faces were filtered out, or being re-indexed.
+      if (!isCurrentIndexVersion(photo)) continue;
       const captured =
         photo.capturedAt instanceof Timestamp ? photo.capturedAt.toDate() : null;
       const placed =

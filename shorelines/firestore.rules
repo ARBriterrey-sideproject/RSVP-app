@@ -584,8 +584,11 @@ service cloud.firestore {
     // `faceSearchQuota` are per guest, and a client that could write either
     // could skip the consent screen or its own rate limit; `faceSearchLog`
     // holds counts only and is read through `getGalleryAnalytics`.
-    // `_fakeFaceIndex` is the emulator's stand-in collection and never
-    // exists in production. Spelled out, though the catch-all below would
+    // `faceDeletionQueue` holds face ids a failed Rekognition delete left
+    // behind (ids and a timestamp, nothing else); the functions drain it, and
+    // no client — staff included — has any business reading or editing it.
+    // `_fakeFaceIndex`, `_fakeFaceAges` and `_fakeFaceFaults` are the
+    // emulator's stand-ins and never exist in production. Spelled out, though the catch-all below would
     // deny them anyway, so nobody "opens" one by accident later.
     match /galleryFaces/{photoId} {
       allow read, write: if false;
@@ -599,7 +602,16 @@ service cloud.firestore {
     match /faceSearchLog/{entry} {
       allow read, write: if false;
     }
+    match /faceDeletionQueue/{photoId} {
+      allow read, write: if false;
+    }
     match /_fakeFaceIndex/{face} {
+      allow read, write: if false;
+    }
+    match /_fakeFaceAges/{photoId} {
+      allow read, write: if false;
+    }
+    match /_fakeFaceFaults/{photoId} {
       allow read, write: if false;
     }
 

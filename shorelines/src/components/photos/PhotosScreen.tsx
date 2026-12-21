@@ -227,7 +227,7 @@ export function PhotosScreen({
                   showFind ? (
                     <FindMe
                       downloads={downloads}
-                      consentVersion={config.photos?.faceSearch?.consentVersion ?? "v1"}
+                      consentVersion={config.photos?.faceSearch?.consentVersion ?? "v2"}
                       retainUntil={config.photos?.faceSearch?.retainUntil ?? ""}
                       contact={config.photos?.faceSearch?.contact ?? ""}
                     />
