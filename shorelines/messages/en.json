@@ -57,6 +57,8 @@
     "pausedBody": "The couple have paused the room for now. The coordinators are still a message away.",
     "verifyToJoin": "Verify your number to join",
     "verifyBody": "Anyone can read along. To post, confirm your mobile number first.",
+    "joinVenue": "Sign in to join the chat",
+    "joinVenueBody": "Anyone can read along. Sign in with Google or your phone number to post — this isn’t an RSVP.",
     "report": "Report",
     "reported": "Reported — thank you",
     "errors": {
@@ -398,7 +400,12 @@
       "done": "You're all set — {party, plural, =1 {one guest} other {# guests}}, {going} of {total} events.",
       "pending": "We haven't heard from you yet.",
       "cta": "Reply now",
-      "changeCta": "Change my reply"
+      "changeCta": "Change my reply",
+      "family": {
+        "heading": "You're on your family's reply",
+        "body": "Someone in your family has already replied for the whole party, so there's nothing more to send. Everything they chose is on your family's page.",
+        "cta": "See your family's reply"
+      }
     },
     "attending": {
       "title": "You're coming to",
@@ -622,6 +629,7 @@
     }
   },
   "shared": {
+    "title": "Your invitation",
     "loading": "Opening the invitation…",
     "missingTitle": "We can’t find that",
     "missingBody": "This code doesn’t match an invitation. Ask whoever shared it to send it again — or open your own invite and reply there.",
@@ -633,15 +641,28 @@
     "replyingFor": "Replying for {names}{extra, plural, =0 {} other { and # more}}.",
     "theDays": "The days",
     "yourDays": "Your days",
-    "going": "Going",
-    "notGoing": "Not going",
+    "notOnReply": "Not on this reply",
     "meals": "Meals",
     "gettingThere": "Getting there",
     "trainTo": "Train to {station}",
     "flyInto": "Fly into {code} ({city})",
     "openInMaps": "Open in Google Maps",
     "askHost": "Travelling separately, or need your own seat counted? Ask {name} to add you to the reply.",
-    "askWhoeverShared": "Travelling separately, or need your own seat counted? Ask whoever shared this to add you to the reply."
+    "askWhoeverShared": "Travelling separately, or need your own seat counted? Ask whoever shared this to add you to the reply.",
+    "onboarding": {
+      "eyebrow": "Your family’s invitation",
+      "skip": "Skip",
+      "next": "Next",
+      "back": "Back",
+      "seeInvitation": "See the invitation",
+      "steps": {
+        "replied": "{name} has already replied for your family",
+        "repliedAnonymous": "Your family’s reply is already in",
+        "nothing": "Nothing to fill in — here are your days, times and what to wear",
+        "qr": "At the venue, scan the QR code to sign in for photos, polls and song requests",
+        "home": "Add this page to your home screen to find it again"
+      }
+    }
   },
   "live": {
     "eyebrow": "Live",

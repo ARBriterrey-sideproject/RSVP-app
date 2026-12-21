@@ -150,8 +150,13 @@ export function BottomTabBar({
   tier,
   live = true,
   photosTab,
+  hideRsvp = false,
 }: {
-  active: Tab;
+  /**
+   * `"none"` for a screen that sits inside the app but isn't one of its tabs
+   * (the read-only family invite): the bar shows, nothing is highlighted.
+   */
+  active: Tab | "none";
   tier: Tier;
   live?: boolean;
   /**
@@ -161,12 +166,19 @@ export function BottomTabBar({
    * behave as before.
    */
   photosTab?: boolean;
+  /**
+   * Drops the RSVP tab. For a screen whose whole point is that the reader has
+   * nothing to fill in — the read-only family invite — so the bar doesn't
+   * offer the one route to a second form.
+   */
+  hideRsvp?: boolean;
 }) {
   const t = useTranslations("nav");
   const showPhotos = photosTab ?? live;
-  const visibleTabs = TABS.filter((tab) =>
-    tab.id === "photos" ? showPhotos : live || !tab.eventOnly
-  );
+  const visibleTabs = TABS.filter((tab) => {
+    if (tab.id === "rsvp" && hideRsvp) return false;
+    return tab.id === "photos" ? showPhotos : live || !tab.eventOnly;
+  });
   const label = visibleTabs.map(({ id }) => t(id)).join(" / ");
 
   return (

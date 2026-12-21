@@ -38,6 +38,8 @@ export type GuestRsvp = {
   recoveryCode: string | null;
   /** The lookup has settled — `perEventAttendance` being null now means "no reply", not "not yet read". */
   loaded: boolean;
+  /** The reply read threw (offline, blocked). `loaded` stays false: this is "couldn't tell", not "no reply". */
+  failed: boolean;
 };
 
 const EMPTY: GuestRsvp = {
@@ -48,6 +50,7 @@ const EMPTY: GuestRsvp = {
   perEventAttendance: null,
   recoveryCode: null,
   loaded: false,
+  failed: false,
 };
 
 export function useGuestRsvp(): GuestRsvp {
@@ -67,7 +70,15 @@ export function useGuestRsvp(): GuestRsvp {
         return;
       }
       const verified = isVerified(user);
-      const snap = await getDoc(doc(db, "rsvps", user.uid));
+      let snap;
+      try {
+        snap = await getDoc(doc(db, "rsvps", user.uid));
+      } catch {
+        // Offline or blocked. Not an answer — leave `loaded` false so screens
+        // don't claim "no reply" — but say so, so a waiting screen can move on.
+        setState({ ...EMPTY, verified, failed: true });
+        return;
+      }
       if (!snap.exists()) {
         clearReplied();
         setState({ ...EMPTY, verified, loaded: true });
@@ -101,6 +112,7 @@ export function useGuestRsvp(): GuestRsvp {
         recoveryCode:
           typeof stored.recoveryCode === "string" ? stored.recoveryCode : null,
         loaded: true,
+        failed: false,
       });
     });
   }, []);

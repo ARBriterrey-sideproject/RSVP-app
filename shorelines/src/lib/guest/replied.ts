@@ -26,6 +26,7 @@
  */
 
 import type { TierCode } from "@/content/wedding";
+import { clearFamilyCode } from "@/lib/guest/familyVisit";
 
 /**
  * The cookie holds a tier letter and nothing else. Aliased off `TierCode`
@@ -52,6 +53,9 @@ export function parseRepliedCookie(
 
 export function markReplied(tierCode: RepliedCookieValue): void {
   if (typeof document === "undefined") return;
+  // A reply of their own supersedes any family invite this device remembers:
+  // the guest has an RSVP now, so the normal UI (and the RSVP tab) comes back.
+  clearFamilyCode();
   document.cookie = `${REPLIED_COOKIE}=${tierCode};path=/;max-age=${MAX_AGE};SameSite=Lax`;
 }
 

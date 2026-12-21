@@ -37,11 +37,13 @@ import { BOTTOM_TAB_BAR_HEIGHT } from "@/components/nav/BottomTabBar";
 import { GuestSignOut } from "@/components/auth/GuestSignOut";
 import { Card, GROUP_GAP, PlainList, SectionHeading } from "@/components/levels";
 import { AppShell } from "@/components/layout/AppShell";
+import { FamilyReplyCard } from "@/components/invite/FamilyReplyCard";
 import { LocationCard } from "@/components/invite/LocationCard";
 import { MorphSurface } from "@/components/ui/morph-surface";
 import { Palm } from "@/components/motifs";
 import { ScallopEdge } from "@/components/rsvp/ui";
 import { useGuestRsvp } from "@/components/today/useGuestRsvp";
+import { useFamilyVisit } from "@/components/today/useFamilyVisit";
 import { InstallBanner } from "@/components/today/InstallBanner";
 
 export function UpcomingScreen({
@@ -66,9 +68,16 @@ export function UpcomingScreen({
   // at mount is enough for a number that changes once a night.
   const [now] = useState(() => initialNow ?? new Date());
 
-  const { storedTier, guestName, partySize, perEventAttendance, recoveryCode, loaded } =
+  const { storedTier, guestName, partySize, perEventAttendance, recoveryCode, loaded, failed } =
     useGuestRsvp();
   const effectiveTier = storedTier ?? tier;
+  // A device that opened a family invite and has no reply of its own is shown
+  // the family's reply in place of the "Reply now" card — see familyVisit.ts.
+  const family = useFamilyVisit({
+    loaded,
+    failed,
+    hasReply: perEventAttendance !== null,
+  });
 
   const eligible = useMemo(
     () => eventsForTier(effectiveTier, config),
@@ -174,6 +183,11 @@ export function UpcomingScreen({
         {loaded && (
           <section className={`px-6 ${GROUP_GAP}`}>
             <SectionHeading>{t("reply.title")}</SectionHeading>
+            {family.showFamilyCard && family.code ? (
+              <Card className="px-5 py-4.5">
+                <FamilyReplyCard code={family.code} />
+              </Card>
+            ) : (
             <Card className="px-5 py-4.5">
               <p className="font-sans text-[13px] leading-[1.55] text-driftwood-soft">
                 {hasReplied
@@ -195,6 +209,7 @@ export function UpcomingScreen({
                 {hasReplied ? t("reply.changeCta") : t("reply.cta")}
               </Link>
             </Card>
+            )}
           </section>
         )}
 
