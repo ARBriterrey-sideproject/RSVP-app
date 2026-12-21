@@ -7,22 +7,18 @@ import { doc, getDoc } from "firebase/firestore";
 import {
   DESTINATION,
   LOGISTICS,
-  dayKey,
-  eventsForTier,
   formatEventWhen,
   isTier,
   mapsUrl,
-  mealsForEvents,
-  scheduleTimeline,
   weddingDateRangeLabel,
   type Tier,
-  type TimelineEntry,
   type WeddingConfig,
 } from "@/content/wedding";
 import { getFirebase } from "@/lib/firebase/client";
 import { eventCopy, override } from "@/i18n/weddingCopy";
 import { useLocaleTag } from "@/i18n/useLocaleTag";
 import { inferTier } from "@/lib/wedding/inferTier";
+import { inviteDays } from "@/lib/wedding/inviteDays";
 import { AppShell } from "@/components/layout/AppShell";
 import { BOTTOM_TAB_BAR_HEIGHT } from "@/components/nav/BottomTabBar";
 import { Card, GROUP_GAP, PlainList, SectionHeading } from "@/components/levels";
@@ -41,7 +37,9 @@ import { FamilyInviteOnboarding } from "@/components/invite/FamilyInviteOnboardi
  *
  * It sits inside the same `AppShell` as Schedule and Today, so a relative who
  * arrived by QR can reach the rest of the app from the tab bar ("one app, one
- * link"). No tab is highlighted: this page isn't one of them.
+ * link"). No tab is highlighted: this page isn't one of them, and the RSVP tab
+ * is left out (`hideRsvp`) — a bar that links to the form would undo the point
+ * of a page that has none.
  *
  * Read client-side rather than on the server because there is no Admin SDK in
  * the Next app; the open `get` rule on `invites/{code}` is what makes it work,
@@ -102,7 +100,13 @@ export function SharedInvite({
   }
 
   return (
-    <AppShell tab="none" tier={invite.tier} live={live} photosTab={photosTab}>
+    <AppShell
+      tab="none"
+      tier={invite.tier}
+      live={live}
+      photosTab={photosTab}
+      hideRsvp
+    >
       <InviteBody invite={invite} config={config} />
     </AppShell>
   );
@@ -115,32 +119,10 @@ function InviteBody({ invite, config }: { invite: Invite; config: WeddingConfig 
   const tCommon = useTranslations("common");
   const tag = useLocaleTag();
 
-  const events = useMemo(
-    () => eventsForTier(invite.tier, config),
-    [invite.tier, config]
+  const { events, attending, notOnReply, days } = useMemo(
+    () => inviteDays(invite.tier, invite.perEventAttendance, config),
+    [invite.tier, invite.perEventAttendance, config]
   );
-  const attending = useMemo(
-    () => events.filter((e) => invite.perEventAttendance[e.id]),
-    [events, invite.perEventAttendance]
-  );
-  const notOnReply = events.filter((e) => !invite.perEventAttendance[e.id]);
-  // A reply that names no event at all (or only ones since hidden) would leave
-  // an empty page; show the whole tier's schedule rather than nothing.
-  const shown = attending.length > 0 ? attending : events;
-
-  const days = useMemo(() => {
-    // Meals scoped to the days this family is actually here for — a
-    // reception-only party has no use for the breakfast that morning.
-    const timeline = scheduleTimeline(shown, mealsForEvents(shown, config));
-    const map = new Map<string, TimelineEntry[]>();
-    for (const entry of timeline) {
-      const key = dayKey(entry.at, config);
-      const list = map.get(key);
-      if (list) list.push(entry);
-      else map.set(key, [entry]);
-    }
-    return [...map.entries()].sort(([a], [b]) => a.localeCompare(b));
-  }, [shown, config]);
 
   const named = invite.party.filter((m) => m.name.trim().length > 0);
   const host = named[0]?.name.trim();

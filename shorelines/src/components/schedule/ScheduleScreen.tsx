@@ -20,18 +20,17 @@ import { onAuthStateChanged } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import { getFirebase } from "@/lib/firebase/client";
 import {
-  dayKey,
   eventsForTier,
   isTier,
   mapsUrl,
   mealsForEvents,
   scheduleTimeline,
   type Tier,
-  type TimelineEntry,
   type WeddingConfig,
 } from "@/content/wedding";
 import type { PrivateEvent } from "@/content/schema";
 import { myPrivateEvents } from "@/lib/firebase/privateEvents";
+import { groupByDay } from "@/lib/wedding/inviteDays";
 import { BOTTOM_TAB_BAR_HEIGHT } from "@/components/nav/BottomTabBar";
 import { AppShell } from "@/components/layout/AppShell";
 import { DayList } from "@/components/schedule/ScheduleDays";
@@ -181,16 +180,7 @@ export function ScheduleScreen({
     [events, meals]
   );
 
-  const days = useMemo(() => {
-    const map = new Map<string, TimelineEntry[]>();
-    for (const entry of timeline) {
-      const key = dayKey(entry.at, config);
-      const list = map.get(key);
-      if (list) list.push(entry);
-      else map.set(key, [entry]);
-    }
-    return [...map.entries()].sort(([a], [b]) => a.localeCompare(b));
-  }, [timeline, config]);
+  const days = useMemo(() => groupByDay(timeline, config), [timeline, config]);
 
   const [activeDay, setActiveDay] = useState<string | undefined>(
     () => days[0]?.[0]
