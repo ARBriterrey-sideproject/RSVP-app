@@ -1043,7 +1043,16 @@ describe("catch-all", () => {
 });
 
 describe("face search collections", () => {
-  const SEALED = ["galleryFaces", "faceSearchConsents", "faceSearchQuota", "faceSearchLog", "_fakeFaceIndex"];
+  const SEALED = [
+    "galleryFaces",
+    "faceSearchConsents",
+    "faceSearchQuota",
+    "faceSearchLog",
+    "faceDeletionQueue",
+    "_fakeFaceIndex",
+    "_fakeFaceAges",
+    "_fakeFaceFaults",
+  ];
 
   beforeEach(async () => {
     await seed(async (db) => {
@@ -1064,7 +1073,30 @@ describe("face search collections", () => {
         await assertFails(getDoc(doc(db, name, "guest-1")));
         await assertFails(getDocs(collection(db, name)));
         await assertFails(setDoc(doc(db, name, "guest-1"), { a: 2 }));
+        await assertFails(updateDoc(doc(db, name, "guest-1"), { a: 2 }));
+        await assertFails(deleteDoc(doc(db, name, "guest-1")));
       }
+    }
+  });
+
+  /** faceDeletionQueue holds the ids of faces that must be deleted from the
+   * index; a client that could read it would hold biometric pointers, and one
+   * that could write it could empty it. Couple and coordinator are no exception. */
+  it("keeps faceDeletionQueue closed to every role, for read, list and write", async () => {
+    const contexts = [
+      testEnv.unauthenticatedContext(),
+      testEnv.authenticatedContext("guest-2"),
+      testEnv.authenticatedContext("coord-1", { role: "coordinator" }),
+      testEnv.authenticatedContext("couple-1", { role: "couple" }),
+      testEnv.authenticatedContext("admin-1", { role: "admin" }),
+    ];
+    for (const ctx of contexts) {
+      const db = ctx.firestore();
+      await assertFails(getDoc(doc(db, "faceDeletionQueue", "guest-1")));
+      await assertFails(getDocs(collection(db, "faceDeletionQueue")));
+      await assertFails(setDoc(doc(db, "faceDeletionQueue", "new-photo"), { faceIds: ["x"], createdAt: new Date() }));
+      await assertFails(updateDoc(doc(db, "faceDeletionQueue", "guest-1"), { faceIds: [] }));
+      await assertFails(deleteDoc(doc(db, "faceDeletionQueue", "guest-1")));
     }
   });
 });

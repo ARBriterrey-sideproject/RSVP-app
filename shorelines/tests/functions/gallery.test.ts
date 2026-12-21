@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { FieldValue } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import { adminApp, adminDb, callFunction, forgedToken, freshUid, PROJECT_ID } from "./env";
 
@@ -722,6 +723,155 @@ describe("face search", { timeout: 90_000 }, () => {
     }
     expect((await adminDb().collection("galleryFaces").doc(id).get()).exists).toBe(false);
     expect((await adminDb().collection("_fakeFaceIndex").doc(newFaceId).get()).exists).toBe(false);
+  });
+
+  /* ---- children's faces that outlive a failed DeleteFaces ------------- */
+
+  /** Waits for a photo document to satisfy a condition (faceSettled would
+   * return at once for a photo already sitting in "failed"). */
+  async function photoUntil(
+    id: string,
+    done: (data: FirebaseFirestore.DocumentData) => boolean,
+    timeoutMs = 25_000
+  ): Promise<FirebaseFirestore.DocumentData> {
+    const ref = adminDb().collection("galleryPhotos").doc(id);
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const data = (await ref.get()).data();
+      if (data && done(data)) return data;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+    throw new Error(`galleryPhotos/${id} never reached the expected state`);
+  }
+
+  /** Approves a fresh photo of one colour with simulated ages and a fault on DeleteFaces. */
+  async function approveWithFault(
+    color: string,
+    ages: number[],
+    fault: { failDeletes: number; mode: "throw" | "partial" }
+  ) {
+    const owner = freshUid("guest");
+    const id = photoId();
+    await upload(owner, id, await jpeg(null, { width: 320, height: 240 }, color));
+    await settled(id);
+    await adminDb().collection("_fakeFaceAges").doc(id).set({ ages });
+    await adminDb().collection("_fakeFaceFaults").doc(id).set(fault);
+    await adminDb().collection("galleryPhotos").doc(id).update({ duplicateOf: null });
+    const res = await callFunction("moderateGalleryPhoto", { photoId: id, action: "approve", eventId: "wedding" }, couple());
+    expect(res.status).toBe(200);
+    return { id, doc: await faceSettled(id) };
+  }
+
+  async function searchFor(color: string): Promise<string[]> {
+    const guest = verified();
+    await openSearch();
+    await consent(guest.token);
+    const res = await callFunction<Found>("findMyPhotos", { image: await selfie(color) }, guest.token);
+    expect(res.status).toBe(200);
+    return [...res.result!.confident, ...res.result!.possible].map((photo) => photo.id);
+  }
+
+  const faceDocsOf = async (id: string) =>
+    (await adminDb().collection("_fakeFaceIndex").where("photoId", "==", id).get()).docs.map((d) => d.id).sort();
+
+  it("when DeleteFaces fails outright: errors the photo, queues every face id, never returns it, and clears it on the next attempt", async () => {
+    const { id, doc } = await approveWithFault("#c81eb4", [30, 7], { failDeletes: 1, mode: "throw" });
+    expect(doc.faceStatus).toBe("failed");
+    expect(doc.faceIndexVersion).toBeUndefined();
+
+    // The adult and the child both sit in the collection, and the queue names both.
+    const stuck = await faceDocsOf(id);
+    expect(stuck).toHaveLength(2);
+    const queued = await adminDb().collection("faceDeletionQueue").doc(id).get();
+    expect(queued.exists).toBe(true);
+    expect(Object.keys(queued.data()!).sort()).toEqual(["createdAt", "faceIds"]);
+    expect([...(queued.get("faceIds") as string[])].sort()).toEqual(stuck);
+    // Nothing was recorded as searchable.
+    expect((await adminDb().collection("galleryFaces").doc(id).get()).exists).toBe(false);
+
+    // In between, a selfie search returns nothing for it — the child's face matches, the record doesn't.
+    expect(await searchFor("#c81eb4")).not.toContain(id);
+
+    // The next attempt drains the queue, then indexes cleanly.
+    expect((await callFunction("reindexGalleryFaces", { photoId: id }, couple())).status).toBe(200);
+    const redone = await photoUntil(id, (d) => d.faceStatus === "indexed");
+    expect(redone.faceIndexVersion).toBe(2);
+    expect(redone.faceMinorsSkipped).toBe(1);
+    expect((await adminDb().collection("faceDeletionQueue").doc(id).get()).exists).toBe(false);
+    const remaining = await faceDocsOf(id);
+    expect(remaining).toHaveLength(1);
+    for (const old of stuck) expect(remaining).not.toContain(old);
+    expect((await adminDb().collection("galleryFaces").doc(id).get()).get("faceIds")).toEqual(remaining);
+    expect(await searchFor("#c81eb4")).toContain(id);
+  });
+
+  it("when DeleteFaces only partly succeeds: keeps what is still stuck in the queue, and finishes it later", async () => {
+    const { id, doc } = await approveWithFault("#1e1ec8", [30, 7, 6, 5], { failDeletes: 1, mode: "partial" });
+    expect(doc.faceStatus).toBe("failed");
+
+    // One of the three children went; two children and the adult are left.
+    const stuck = await faceDocsOf(id);
+    expect(stuck).toHaveLength(3);
+    const queued = await adminDb().collection("faceDeletionQueue").doc(id).get();
+    expect([...(queued.get("faceIds") as string[])].sort()).toEqual(stuck);
+    expect(await searchFor("#1e1ec8")).not.toContain(id);
+
+    expect((await callFunction("reindexGalleryFaces", { photoId: id }, couple())).status).toBe(200);
+    await photoUntil(id, (d) => d.faceStatus === "indexed");
+    expect((await adminDb().collection("faceDeletionQueue").doc(id).get()).exists).toBe(false);
+    const remaining = await faceDocsOf(id);
+    expect(remaining).toHaveLength(1);
+    for (const old of stuck) expect(remaining).not.toContain(old);
+    expect(await searchFor("#1e1ec8")).toContain(id);
+  });
+
+  it("ignores a matched face that was never recorded for that photo", async () => {
+    const { id } = await approvedPhoto("#1ec864");
+    expect(await searchFor("#1ec864")).toContain(id);
+
+    const ref = adminDb().collection("galleryFaces").doc(id);
+    const recorded = (await ref.get()).get("faceIds") as string[];
+    // The collection still holds the face and it still matches, but it isn't this photo's recorded face.
+    await ref.update({ faceIds: ["not-a-face-we-indexed"] });
+    expect(await searchFor("#1ec864")).not.toContain(id);
+    await ref.delete();
+    expect(await searchFor("#1ec864")).not.toContain(id);
+
+    await ref.set({ faceIds: recorded, indexedAt: new Date() });
+    expect(await searchFor("#1ec864")).toContain(id);
+  });
+
+  it("skips a photo that was not indexed by the current version", async () => {
+    const { id } = await approvedPhoto("#c81e1e");
+    const ref = adminDb().collection("galleryPhotos").doc(id);
+    expect((await ref.get()).get("faceIndexVersion")).toBe(2);
+    expect(await searchFor("#c81e1e")).toContain(id);
+
+    await ref.update({ faceIndexVersion: 1 });
+    expect(await searchFor("#c81e1e")).not.toContain(id);
+    await ref.update({ faceIndexVersion: FieldValue.delete() });
+    expect(await searchFor("#c81e1e")).not.toContain(id);
+
+    await ref.update({ faceIndexVersion: 2 });
+    expect(await searchFor("#c81e1e")).toContain(id);
+  });
+
+  it("backfill re-indexes a photo indexed by an older version, replacing its faces", async () => {
+    const { id } = await approvedPhoto("#1e5050");
+    const ref = adminDb().collection("galleryPhotos").doc(id);
+    const [oldFace] = (await adminDb().collection("galleryFaces").doc(id).get()).get("faceIds") as string[];
+    await ref.update({ faceIndexVersion: 1 });
+
+    // Backfill runs when the switch goes on; flip it off and on.
+    await openSearch({ faceSearchEnabled: false });
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await openSearch();
+    const redone = await photoUntil(id, (d) => d.faceStatus === "indexed" && d.faceIndexVersion === 2);
+    expect(redone.faceCount).toBe(1);
+    const [newFace] = (await adminDb().collection("galleryFaces").doc(id).get()).get("faceIds") as string[];
+    expect(newFace).not.toBe(oldFace);
+    expect((await adminDb().collection("_fakeFaceIndex").doc(oldFace).get()).exists).toBe(false);
+    expect(await searchFor("#1e5050")).toContain(id);
   });
 });
 

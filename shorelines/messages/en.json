@@ -221,7 +221,7 @@
       "withdraw": "Withdraw my consent",
       "errors": {
         "verify_phone": "Verify your mobile number to search.",
-        "consent_required": "Please read and agree to the note above first.",
+        "consent_required": "Please go through the steps and confirm you're 18 or over first.",
         "adult_required": "Please confirm you’re 18 or over.",
         "paused": "Photo search is paused right now. Try again later.",
         "no_face": "We couldn’t see a face. Retake the selfie with only your face in frame, in good light.",

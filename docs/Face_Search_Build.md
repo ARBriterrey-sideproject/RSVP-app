@@ -21,7 +21,7 @@ Built on `feat/face-search`, on top of the approval-first gallery (`feat/single-
 | Collection create/delete (§2.7, §7.4) | `functions/scripts/rekognition-collection.mjs` |
 | Selfie page (§6) | `FindMe.tsx`: the "Find me" tab on `/photos` |
 
-All five collections are sealed in `firestore.rules` (no client read or write, admin included). `functions/src/faceSearch.ts` is the only reader and writer.
+All the collections (`galleryFaces`, `faceDeletionQueue`, the consent, quota and log collections) are sealed in `firestore.rules` (no client read or write, admin included). `functions/src/faceSearch.ts` is the only reader and writer.
 
 ## 2. Decisions taken in the build
 
@@ -31,6 +31,11 @@ All five collections are sealed in `firestore.rules` (no client read or write, a
 - **Results are not tier-filtered.** A guest is shown photos they appear in, even from a ceremony outside their invite. Results are one flat grid with no event headings, so no ceremony is named. Photos placed in a hidden event, or not placed at all, are dropped.
 - **"Hide this photo of me" acts immediately.** It hides the photo, rotates its links (copies already shared stop working) and records which guest asked. Staff see "Hidden at a guest's request" on the card and can re-approve. Nothing links a guest to a face, so the server cannot check that the guest is in the photo. It is capped at 50 a day per guest instead.
 - **No-face retakes don't use up a search.** There are 10 searches an hour per guest. Every call also counts as an attempt, capped at 30 an hour, because each one costs a Rekognition request.
+- **A child's face is never returned, even when a delete fails.** Children's faces are deleted right after `IndexFaces` (a second call), so that delete can fail while the faces are already in the collection. Three layers cover it:
+  - `deleteFaces` reads Rekognition's answer (`UnsuccessfulFaceDeletions`, and a count check) and throws `FaceDeletionError` naming every id not confirmed gone. A face that is already absent counts as gone.
+  - On that error the ids go into `faceDeletionQueue/{photoId}` (`faceIds` and `createdAt` only, sealed to every client). The photo is not recorded as indexed. The queue is drained first on the next index attempt, in `backfillGalleryFaces`, and in `removeFaces`. A transient cause retries automatically; anything else leaves the photo `failed` until staff press Retry.
+  - `findMyPhotos` counts a match only if its `FaceId` is one recorded for that photo in `galleryFaces`. A face in the collection that nothing recorded is ignored, however well it matches.
+- **Photos carry a `faceIndexVersion`** (currently 2: children are excluded). `findMyPhotos` skips a photo below the current version, and the backfill re-indexes photos indexed by an older one (which replaces their faces). The backfill only runs when `faceSearchEnabled` goes from off to on, so after deploying a new index version, switch it off and on again; until then, older photos are not searchable.
 - **The emulator never calls AWS.** Under the Functions emulator, `FakeFaceIndex` stands in. It is *not* face recognition: an image's "face" is its average colour. That is enough to exercise every path (indexing, both confidence tiers, no face, deletion) offline and in tests.
 
 ## 3. What is built and tested
@@ -55,7 +60,9 @@ All five collections are sealed in `firestore.rules` (no client read or write, a
     - the hourly limit and its reset
     - guest hide with link rotation
     - re-index, and deletion of faces with the photo
-  - In `tests/rules/firestore.test.ts`, "face search collections" checks that all five collections are sealed.
+  - In `tests/rules/firestore.test.ts`, "face search collections" checks that every face-search collection, `faceDeletionQueue` included, is sealed against every role.
+  - In `tests/functions/gallery.test.ts`, five more cases cover a DeleteFaces failure (outright and partial: queued, never returned, drained on the next attempt), a matched face that was never recorded, a photo below the current index version, and the backfill re-indexing a v1 photo.
+  - In `tests/unit/faceIndex.test.ts`, `RekognitionFaceIndex` against a scripted client: `UnsuccessfulFaceDeletions`, count mismatch, children deleted, no-age faces treated as children.
 
 ## 4. Setting it up for real (not done: needs the couple's AWS account)
 
