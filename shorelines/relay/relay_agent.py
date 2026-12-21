@@ -54,7 +54,7 @@ import logging
 import os
 import pathlib
 import re
-import shutil
+import secrets
 import sys
 import threading
 import time
@@ -88,11 +88,6 @@ SOFT_RATIO = 0.35
 DATETIME_ORIGINAL = 36867
 SUBSEC_ORIGINAL = 37521
 EXIF_IFD = 0x8769
-
-# A file an in-process FTP server says is still being written is never
-# picked up -- unless it has been "open" this long, which means the server
-# lost track of it (a callback that never fired).
-BUSY_STALE_SECONDS = 15 * 60
 
 # ---------------------------------------------------------------- settings --
 # Module-level so the Linux path keeps working as `python relay_agent.py`
@@ -148,6 +143,8 @@ def configure(
     uploads=None,
 ):
     """Sets the agent up without environment variables (the desktop program)."""
+    global _wanted_after
+    _wanted_after = None
     global ROOT, KEEP, CULLED_DIR, PENDING, API, KEY, TOKEN, LAYOUT, PHOTOGRAPHER
     global WORKERS, POLL_SECONDS, SETTLE_SECONDS, CULL, CULL_SESSION_MINUTES, UPLOADS
     if root is not None:
@@ -426,10 +423,12 @@ def park(path: pathlib.Path, why: str) -> None:
     """A file that can never be ingested: kept, out of the inbox, for a human."""
     bad = KEEP / "refused"
     bad.mkdir(parents=True, exist_ok=True)
-    dest = bad / path.name
-    if dest.exists():
-        dest = bad / f"{int(time.time())}-{path.name}"
-    shutil.move(str(path), dest)
+    name = re.sub(r"^relay-[0-9a-f]{24}-", "", path.name)
+    try:
+        os.link(path, bad / name)
+    except FileExistsError:
+        os.link(path, bad / path.name)
+    path.unlink()
     stats.add("refused")
     stats.error(f"{path.name}: {why}")
     log.error("parked %s in %s: %s", path.name, bad, why)
@@ -440,6 +439,33 @@ def ingest(path: pathlib.Path) -> None:
     if photographer is None:
         log.warning("skipping %s: folder name is not a valid photographer slug", path)
         return
+    # Claim before hashing. A replacement at the camera path is another
+    # queued file. A crash leaves a normal, discoverable JPEG for retry.
+    name = re.sub(r"^relay-[0-9a-f]{24}-", "", path.name)
+    claimed = path.with_name(f"relay-{secrets.token_hex(12)}-{name}")
+    # Reserve the destination exclusively. Even a name collision must not
+    # let a POSIX rename replace a queued original.
+    with claimed.open("xb"):
+        pass
+    try:
+        path.replace(claimed)
+    except OSError:
+        claimed.unlink()
+        raise
+    try:
+        _ingest_claimed(claimed, photographer, name)
+    except Exception:
+        if claimed.exists():
+            try:
+                os.link(claimed, path)
+            except FileExistsError:
+                pass  # both remain queued
+            else:
+                claimed.unlink()
+        raise
+
+
+def _ingest_claimed(path, photographer, name):
     if path.stat().st_size > MAX_ORIGINAL_BYTES:
         park(path, "over 30 MB, the server would refuse the original")
         return
@@ -454,7 +480,7 @@ def ingest(path: pathlib.Path) -> None:
         park(path, f"not a readable JPEG ({e})")
         return
     reason = cull_verdict(burst_key_of(path, photographer), scores)
-    body = {"sha1": sha, "filename": path.name, **scores}
+    body = {"sha1": sha, "filename": name, **scores}
     if names_photographer():
         body["photographer"] = photographer
     if reason:
@@ -471,8 +497,13 @@ def ingest(path: pathlib.Path) -> None:
     r.raise_for_status()
     # Keep the original here until it is approved -- and afterwards; nothing
     # on the relay is deleted during the event.
-    os.replace(path, target)
     result = r.json()
+    if not isinstance(result, dict) or result.get("ok") is not True:
+        raise ValueError("missing ingest acknowledgement")
+    # A separate SFTP writer could still have an open handle across rename.
+    if sha1_of(path) != sha:
+        raise ValueError("file changed during ingest")
+    archive(path, target)
     with _lock:
         _last_shot[photographer] = time.time()
         if reason and not result.get("duplicate"):
@@ -486,6 +517,16 @@ def ingest(path: pathlib.Path) -> None:
         stats.add("sent_previews")
     log.info("ingested %s/%s -> %s (%s)", photographer, path.name, sha[:10],
              f"culled: {reason}" if reason else result.get("suggested", "duplicate"))
+
+
+def archive(path, target):
+    """Never replace an original, even on a duplicate or a hash collision."""
+    try:
+        os.link(path, target)
+    except FileExistsError:
+        if path.read_bytes() != target.read_bytes():
+            raise FileExistsError(f"different original already stored at {target}")
+    path.unlink()
 
 
 def find_original(sha: str):
@@ -533,7 +574,7 @@ def sweep_culled() -> None:
             if src.exists():
                 dest = CULLED_DIR / photographer
                 dest.mkdir(parents=True, exist_ok=True)
-                os.replace(src, dest / src.name)
+                archive(src, dest / src.name)
                 log.info("session over for %s: moved culled %s to %s", photographer, sha[:10], dest)
         tmp = PENDING.with_suffix(".tmp")
         tmp.write_text("".join(f"{p}\t{s}\n" for p, s in keep))
@@ -564,7 +605,7 @@ def ready_files():
         waiting += 1
         if UPLOADS is not None:
             busy_since = UPLOADS.busy(path)
-            if busy_since is not None and now - busy_since < BUSY_STALE_SECONDS:
+            if busy_since is not None:
                 continue  # the FTP server is still writing it
             if UPLOADS.completed(path):
                 yield path  # the FTP server saw the whole file arrive
@@ -647,10 +688,18 @@ def send_original(item: dict) -> None:
     log.info("uploaded original %s -> photo %s", sha[:10], up.json().get("photoId"))
 
 
+_wanted_after = None
+
+
 def send_wanted(stop=None) -> None:
-    r = _request("GET", f"{API}/wanted", headers=headers(), timeout=30)
+    global _wanted_after
+    params = {"after": _wanted_after} if _wanted_after else {}
+    r = _request("GET", f"{API}/wanted", headers=headers(), params=params, timeout=30)
     r.raise_for_status()
-    items = r.json().get("wanted", [])
+    page = r.json()
+    items = page.get("wanted", [])
+    # One page per poll. Wrap at the end to retry missing/refused originals.
+    _wanted_after = page.get("next")
     stats.set(wanted=len(items))
     for item in items:
         if (stop is not None and stop.is_set()) or _key_refused.is_set():
@@ -688,6 +737,7 @@ def run_loop(stop=None, once=False, passes=1) -> int:
             time.sleep(seconds)
     with ThreadPoolExecutor(max_workers=max(1, WORKERS)) as pool:
         done = 0
+        verified = LAYOUT != "bodies"
         while stop is None or not stop.is_set():
             if _key_refused.is_set() and not once:
                 try:
@@ -700,17 +750,26 @@ def run_loop(stop=None, once=False, passes=1) -> int:
                     continue
                 log.info("the relay accepts this key again: carrying on")
             try:
+                if not verified:
+                    # Also covers offline setup, reconnection and --once.
+                    response = health()
+                    response.raise_for_status()
+                    if response.json().get("photographer") != PHOTOGRAPHER:
+                        raise ValueError("key does not match this camera name; queued photos held")
+                    verified = True
                 scan_inbox(pool, stop)
                 if stop is not None and stop.is_set():
                     break
                 send_wanted(stop)
                 sweep_culled()
             except Exception as e:  # uplink down: keep looping, nothing is lost
+                if not verified:
+                    list(ready_files())
                 stats.error(f"loop error: {e}")
                 log.warning("loop error: %s", e)
             done += 1
             if once and done >= max(1, passes):
-                return 1 if _key_refused.is_set() else 0
+                return 1 if not verified or _key_refused.is_set() else 0
             if _key_refused.is_set():
                 log.error("the relay refused this laptop's key: nothing is sent until it is "
                           "accepted (photos keep arriving and are kept here)")

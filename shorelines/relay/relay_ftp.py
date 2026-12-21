@@ -10,8 +10,7 @@ admin rights.
 The server tells the relay agent exactly when a file has finished arriving
 (on_file_received), so the agent never reads a half-written JPEG, and moves a
 file a camera abandoned half-way into partial/ rather than deleting it.
-Cameras never lose anything here: deleting a file over FTP only ever touches
-the inbox copy, and the camera's card stays the photographer's backup.
+Camera logins can create files but cannot change or remove earlier uploads.
 """
 
 import datetime as dt
@@ -56,9 +55,8 @@ import relay_config  # noqa: E402
 
 log = logging.getLogger("relay.ftp")
 
-# e: cd, l: list, r: read, a: append (resume), d: delete (inbox copy only),
-# f: rename, m: mkdir, w: write, T: set a file's time. No chmod (M).
-CAMERA_PERMS = "elradfmwT"
+# No append, delete or rename over a queued original.
+CAMERA_PERMS = "elrmwT"
 
 
 def _norm(path) -> str:
@@ -96,8 +94,14 @@ class UploadTracker:
             self._busy[key] = time.time()
             self._done.pop(key, None)
 
+    def cancelled(self, path) -> None:
+        with self._lock:
+            self._busy.pop(_norm(path), None)
+
     def finished(self, body, path, ok: bool) -> None:
         key = _norm(path)
+        if not ok:
+            self._keep_partial(body, path)
         with self._lock:
             self._busy.pop(key, None)
             if ok:
@@ -110,8 +114,6 @@ class UploadTracker:
             if len(self._done) > 2000:
                 for old in [p for p in self._done if not os.path.exists(p)]:
                     del self._done[old]
-        if not ok:
-            self._keep_partial(body, path)
 
     def _keep_partial(self, body, path) -> None:
         """Out of the inbox so it is never ingested half-written; never deleted.
@@ -121,9 +123,10 @@ class UploadTracker:
             return
         dest_dir = self.partial_root / (body or "unknown")
         dest_dir.mkdir(parents=True, exist_ok=True)
-        dest = dest_dir / f"{dt.datetime.now():%Y%m%d-%H%M%S}-{src.name}"
+        dest = dest_dir / f"{dt.datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(8)}-{src.name}"
         try:
-            shutil.move(str(src), dest)
+            os.link(src, dest)
+            src.unlink()
             log.warning("incomplete upload from body %s kept in %s", body, dest)
         except OSError as e:
             log.warning("couldn't move incomplete upload %s: %s", src, e)
@@ -199,10 +202,23 @@ class CameraHandlerMixin:
                 self.tracker.refused_full += 1
                 self.respond("452 The laptop's disk is nearly full.")
                 return None
-        result = super().ftp_STOR(file, mode)
-        if result:
-            self.tracker.started(result)
-        return result
+        if self._restart_position or mode != "w":
+            self._restart_position = 0
+            self.respond("550 Send the entire file again.")
+            return None
+        if os.path.lexists(file):
+            stem, suffix = os.path.splitext(file)
+            file = f"{stem}-{secrets.token_hex(8)}{suffix}"
+        # Exclusive creation protects even simultaneous transfers.
+        # Clear any old completion flag before the new path becomes visible.
+        self.tracker.started(file)
+        result = None
+        try:
+            result = super().ftp_STOR(file, "x")
+            return result
+        finally:
+            if not result:
+                self.tracker.cancelled(file)
 
     def on_login(self, username):
         # A second USER/PASS in one session replaces the first login.

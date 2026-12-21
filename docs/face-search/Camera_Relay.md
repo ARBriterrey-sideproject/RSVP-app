@@ -47,7 +47,7 @@ camera ──FTP/FTPS──▶ the photographer's own laptop
 |---|---|
 | `photos` table, new columns, `proxy`/`awaiting_original`/`rejected` statuses | A separate collection, `officialShots/{sha1}`: `photographer`, `filename`, `takenAt`, `sha1`, `proxyPath`/`proxyUrl`, `thumbPath`/`thumbUrl`, `sharpness`, `lumaMean`, `clipPct`, `phash`, `groupId`, `cullScore`, `suggested` (`best`/`alternate`/`similar`/`reject`), `rejectReason`, `cullReason`, `previewWanted`, `status` (§7), `reviewedBy`, `reviewedAt`, `decidedBy` (`reviewer`/`auto`), `photoId`, `binnedFrom`/`binnedAt`/`binnedBy`, `galleryWasVisible`, `createdAt`, and after upload `originalPath`, `originalBytes`, `uploadedAt` |
 | unique index on `file_sha1` | The sha1 *is* the doc id |
-| S3 `proxies/{sha}.jpg` | Storage `official-proxies/{sha1}.jpg` + `{sha1}-thumb.jpg`, closed to every client, served by download-token URL |
+| S3 `proxies/{sha}.jpg` | Storage `official-proxies/{photographer}/{sha1}.jpg` + `{sha1}-thumb.jpg`, closed to every client, served by download-token URL |
 | FastAPI `/internal/ingest`, `/relay/wanted`, `/relay/uploaded` | One `onRequest` function, `relay`: `POST /ingest`, `GET /wanted`, `POST /original?sha1=`, `GET /health` |
 | `relay_auth` | `Authorization: Bearer <relay key>`: one per photographer, stored as a SHA-256 in `relayKeys/{keyId}` (§8). The shared secret `RELAY_TOKEN` also works, for an organiser-run relay only. Both compared in constant time |
 | `/api/admin/review`, `/api/admin/review/decide` | The review screen reads `officialShots` directly through the rules; decisions go through the `decideOfficialShots` callable |
@@ -276,6 +276,15 @@ two `alternate` frames: sharp (≥ 0.8 of the burst's sharpest), scoring within
 different moment, not the same frame twice. Keepers are what the screen ticks
 first and what auto-approve takes; the reviewer can tick any number. Approving
 a burst sends the ticked frames; the unticked ones become `kept_in_burst`.
+
+Night auto-approval rechecks the burst in the decision transaction. Only
+frames still in `proxy` can move. Every waiting keeper must have waited the
+full delay, measured from preview arrival (`rescuedAt` for rescued frames).
+
+The laptop follows the `next` cursor from `GET /wanted` as `?after=` on the
+next poll. It wraps to the oldest approval after the last page. The cursor
+contains the review timestamp and shot ID, so tied approvals and withdrawn
+shots at page boundaries cannot block later originals.
 
 ### Culled on the laptop
 

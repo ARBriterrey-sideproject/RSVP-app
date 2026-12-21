@@ -32,6 +32,7 @@ if __name__ == "__main__":
 import argparse  # noqa: E402
 import datetime as dt  # noqa: E402
 import getpass  # noqa: E402
+import json  # noqa: E402
 import logging  # noqa: E402
 import logging.handlers  # noqa: E402
 import os  # noqa: E402
@@ -203,6 +204,8 @@ def choose_key(config: dict, args) -> None:
                 raise
             print(f"  {e}")
 
+    if config.get("relay_url") and url != config["relay_url"]:
+        raise ConfigError("This data folder belongs to another relay URL. Use a new --data-dir.")
     env_key = os.environ.get(KEY_ENV, "").strip()
     while True:
         if env_key:
@@ -239,9 +242,10 @@ def choose_key(config: dict, args) -> None:
         if interactive:
             photographer = ask("Photographer name, exactly as on the key (a-z, 0-9, -)", photographer)
         photographer = relay_config.check_photographer(photographer)
-        print("  Saved without checking. Your shots go out under the name on the key,")
-        print("  whatever is typed here.")
+        print("  Photos will queue until the relay confirms this camera name.")
         break
+    if config.get("photographer") and photographer != config["photographer"]:
+        raise ConfigError("Different camera name. Keep the old key or use a new --data-dir.")
     config["relay_url"] = url
     config["relay_key"] = key
     config["photographer"] = relay_config.check_photographer(photographer)
@@ -279,7 +283,28 @@ def choose_port(config: dict, args) -> None:
     config["ftp_port"] = port
 
 
+def pin_identity(config, paths):
+    """Bind the data folder to a project and camera, never to a rotating key."""
+    marker = paths.home / ".relay-identity"
+    identity = [config["relay_url"].rstrip("/"), config["photographer"]]
+    paths.home.mkdir(parents=True, exist_ok=True)
+    if not marker.exists():
+        previous = relay_config.load(paths) or {}
+        if previous.get("relay_url") and previous.get("photographer"):
+            bound = [previous["relay_url"].rstrip("/"), previous["photographer"]]
+        elif any(f.is_file() for folder in (paths.inbox, paths.originals)
+                 for f in folder.rglob("*")):
+            raise ConfigError("Unidentified backlog. Restore its config.json or use a new --data-dir.")
+        else:
+            bound = identity
+        with marker.open("x", encoding="utf-8") as f:
+            json.dump(bound, f)
+    if marker.read_text(encoding="utf-8") != json.dumps(identity):
+        raise ConfigError("Different relay URL or camera name. Use a new --data-dir.")
+
+
 def finish_setup(config, paths, passwords) -> None:
+    pin_identity(config, paths)
     paths.make(b["name"] for b in config["bodies"])
     relay_config.save(paths, config)
     if relay_ftp.ensure_certificate(paths, relay_config.lan_addresses()):
@@ -428,6 +453,7 @@ def render_status(config: dict, paths: relay_config.Paths, agent: dict, ftp: dic
 
 
 def configure_agent(config: dict, paths: relay_config.Paths, tracker=None) -> None:
+    pin_identity(config, paths)
     relay_agent.configure(
         root=paths.inbox,
         originals=paths.originals,
@@ -438,28 +464,6 @@ def configure_agent(config: dict, paths: relay_config.Paths, tracker=None) -> No
         photographer=config["photographer"],
         uploads=tracker,
     )
-
-
-def confirm_photographer(config: dict, paths: relay_config.Paths) -> None:
-    """The key decides who this laptop sends as. If the relay says otherwise
-    (a new key for someone else), follow the key."""
-    try:
-        r = relay_agent.health()
-    except requests.RequestException:
-        log.warning("relay unreachable at start; carrying on, files will queue")
-        return
-    if r.status_code in (401, 403):
-        log.error("the relay refused this laptop's key (HTTP %s)", r.status_code)
-        return
-    try:
-        named = r.json().get("photographer")
-    except ValueError:
-        named = None
-    if named and named != config["photographer"]:
-        log.warning("the key belongs to %s, not %s: following the key", named, config["photographer"])
-        config["photographer"] = named
-        relay_config.save(paths, config)
-        relay_agent.configure(photographer=named)
 
 
 def run(config: dict, paths: relay_config.Paths, args) -> int:
@@ -482,7 +486,6 @@ def run(config: dict, paths: relay_config.Paths, args) -> int:
         print(f"Can't open FTP port {args.port or config['ftp_port']}: {e}")
         print("Is the relay already running in another window? Or pick another port in setup.")
         return 1
-    confirm_photographer(config, paths)
 
     ftp_thread = threading.Thread(target=relay_ftp.serve, args=(server, stop), name="ftp", daemon=True)
     agent_thread = threading.Thread(target=relay_agent.run_loop, kwargs={"stop": stop},

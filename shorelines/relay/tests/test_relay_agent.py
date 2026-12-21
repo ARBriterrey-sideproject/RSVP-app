@@ -313,7 +313,7 @@ def test_a_refused_key_stops_sending_and_resumes_when_accepted(waiting):
     try:
         time.sleep(1.5)
         posts = [h for h in FakeRelay.hits if h[0] == "POST"]
-        assert len(posts) == 1, FakeRelay.hits  # the one that was refused
+        assert not posts  # health refuses the key before any photo leaves
         assert 2 <= len(FakeRelay.hits) <= 7, FakeRelay.hits  # then just /health, now and then
         assert left(waiting) == 10
         FakeRelay.key = KEY  # accepted again
@@ -345,6 +345,8 @@ def test_stopping_does_not_wait_for_the_whole_queue(waiting, monkeypatch):
 def test_with_no_connection_a_pass_gives_up_early(waiting, monkeypatch):
     """Offline at the venue: don't re-score a full card's worth every pass."""
     relay_agent.configure(api="http://127.0.0.1:9/relay")
+    # The link drops after the initial identity check.
+    monkeypatch.setattr(relay_agent, "health", lambda: reply(b'{"photographer":"anil"}'))
     tried = []
     real = relay_agent.ingest
     monkeypatch.setattr(relay_agent, "ingest", lambda p: (tried.append(p), real(p)))
@@ -471,3 +473,117 @@ def test_ctrl_c_twice_still_stops_cleanly(tmp_path):
     assert child.returncode == 0, out
     assert "Stopped." in out and "Traceback" not in out, out
     assert "relay stopped" in paths.log_file.read_text()
+
+
+def queued_photo(tmp_path):
+    paths = relay_config.Paths(tmp_path)
+    paths.make(["a"])
+    config = {"relay_url": "https://example.org/relay", "relay_key": KEY, "photographer": "anil"}
+    shorelines_relay.configure_agent(config, paths)
+    relay_agent.configure(settle_seconds=0)
+    name, data = next(fake_camera.shots("2026-12-30T19:30:00", 1, 1))
+    path = paths.body_inbox("a") / name
+    path.write_bytes(data)
+    return paths, config, path, data
+
+
+def reply(payload):
+    response = relay_agent.requests.Response()
+    response.status_code = 200
+    response._content = payload
+    return response
+
+
+def test_filename_reused_during_ingest(tmp_path, monkeypatch):
+    paths, _, path, data = queued_photo(tmp_path)
+    sha = hashlib.sha1(data).hexdigest()
+
+    def resend(*args, **kwargs):
+        assert kwargs["json"]["sha1"] == sha
+        path.write_bytes(b"next photo")
+        return reply(b'{"ok":true}')
+
+    monkeypatch.setattr(relay_agent, "_request", resend)
+    relay_agent.ingest(path)
+    assert path.read_bytes() == b"next photo"
+    assert (paths.originals / f"{sha}.jpg").read_bytes() == data
+
+
+def test_archive_never_overwrites_an_original(tmp_path):
+    paths, _, path, data = queued_photo(tmp_path)
+    target = paths.originals / "existing.jpg"
+    target.write_bytes(b"other photo")
+    with pytest.raises(FileExistsError):
+        relay_agent.archive(path, target)
+    assert path.read_bytes() == data and target.read_bytes() == b"other photo"
+
+
+@pytest.mark.parametrize("payload", [b"<html>login</html>", b"{", b"{}", b'{"ok":false}', b'{"ok":1}'])
+def test_ingest_requires_acknowledgement(tmp_path, monkeypatch, payload):
+    paths, _, path, data = queued_photo(tmp_path)
+    monkeypatch.setattr(relay_agent, "_request", lambda *a, **kw: reply(payload))
+    with pytest.raises(ValueError):
+        relay_agent.ingest(path)
+    assert path.read_bytes() == data
+    assert not list(paths.originals.glob("*.jpg"))
+
+
+def test_backlog_identity_and_rotation(tmp_path, monkeypatch):
+    paths, config, path, data = queued_photo(tmp_path)
+    for changed in ({"photographer": "ravi"}, {"relay_url": "https://other.org/relay"}):
+        with pytest.raises(relay_config.ConfigError):
+            shorelines_relay.configure_agent({**config, **changed}, paths)
+    rotated = {**config, "relay_key": KEY[:-1] + "0"}
+    shorelines_relay.configure_agent(rotated, paths)
+    calls = []
+    responses = iter([b'{"photographer":"ravi"}', b'{"photographer":"anil"}',
+                      b'{"ok":true}', b'{"wanted":[]}'])
+
+    def request(method, url, **kwargs):
+        calls.append(url.split("/")[-1])
+        return reply(next(responses))
+
+    monkeypatch.setattr(relay_agent, "_request", request)
+    assert relay_agent.run_loop(once=True) == 1
+    assert calls == ["health"] and path.read_bytes() == data
+    assert relay_agent.run_loop(once=True) == 0
+    assert calls == ["health", "health", "ingest", "wanted"]
+    assert not path.exists()
+    assert relay_agent.find_original(hashlib.sha1(data).hexdigest()).read_bytes() == data
+
+
+def test_wanted_advances_past_missing_originals_then_wraps(monkeypatch):
+    pages = iter([b'{"wanted":[{"sha1":"missing"}],"next":"cursor"}',
+                  b'{"wanted":[{"sha1":"later"}]}', b'{"wanted":[]}'])
+    params, sent = [], []
+
+    def request(*args, **kwargs):
+        params.append(kwargs["params"])
+        return reply(next(pages))
+
+    def send(item):
+        if item["sha1"] == "missing":
+            raise FileNotFoundError()
+        sent.append(item["sha1"])
+
+    monkeypatch.setattr(relay_agent, "_request", request)
+    monkeypatch.setattr(relay_agent, "send_original", send)
+    for _ in range(3):
+        relay_agent.send_wanted()
+    assert params == [{}, {"after": "cursor"}, {}]
+    assert sent == ["later"]
+
+
+def test_open_writer_cannot_archive_changed_bytes_under_old_hash(tmp_path, monkeypatch):
+    paths, _, path, data = queued_photo(tmp_path)
+    with path.open("ab") as writer:
+        def finish(*args, **kwargs):
+            writer.write(b"more bytes")
+            writer.flush()
+            return reply(b'{"ok":true}')
+
+        monkeypatch.setattr(relay_agent, "_request", finish)
+        with pytest.raises(ValueError, match="changed during ingest"):
+            relay_agent.ingest(path)
+    assert path.read_bytes() == data + b"more bytes"
+    assert not list(paths.originals.glob("*.jpg"))

@@ -90,7 +90,14 @@ The first run asks four things:
 3. **How many camera bodies.**
 4. **FTP port** — press Enter to keep 2121.
 
-It then prints what to type into each camera:
+Each data folder belongs to one relay URL and camera name. If setup is
+offline, enter the exact name from the organiser. The laptop holds photos
+until the server confirms it. A replacement key for the same name and URL
+drains the queue. For another camera name or project, use a fresh
+`--data-dir` and keep the old folder intact. On upgrade, check the saved
+name and URL before starting with an existing backlog.
+
+The program then prints what to type into each camera:
 
 ```
  Server (this laptop) : 192.168.8.23
@@ -224,6 +231,18 @@ With each body, on the real router:
 
 - Mac: `~/Library/Application Support/ShorelinesRelay/`
 - Windows: `%LOCALAPPDATA%\ShorelinesRelay\`
+
+Use a local disk with hard links (APFS or NTFS). Keep the inbox and
+originals on the same volume. A repeat FTP filename gets a separate copy.
+Set cameras to send whole files. The server refuses resume, append, rename
+and delete. Check this with each body before the event. After an interrupted
+transfer, resend the whole photo from the card. Keep cards until you have
+verified the backups.
+
+A photo stays queued until the app acknowledges ingest. A login page or
+invalid response leaves it in the inbox for retry. Leave the relay running
+so it can poll subsequent pages of approved originals even if earlier files
+are missing or too large.
 
 Inside, `originals/` has every photo (named by its fingerprint, not the camera's
 file name), `originals/culled/` the likely rejects, and `logs/relay.log` the

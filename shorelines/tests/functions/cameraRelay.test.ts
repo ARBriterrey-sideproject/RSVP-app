@@ -204,6 +204,71 @@ describe("relay — the bearer token", () => {
   });
 });
 
+async function createTestKey(photographer: string) {
+  const admin = forgedToken(freshUid("admin"), { role: "admin", email: "admin@example.com" });
+  const created = await callFunction<{ key: string; keyId: string }>(
+    "createRelayKey", { photographer }, admin
+  );
+  if (!created.result) throw new Error("could not create test key");
+  return created.result;
+}
+
+describe("relay — concurrent ownership and wanted pages", { timeout: 60_000 }, () => {
+  it("isolates racing photographers' previews for the same sha1", async () => {
+    const owners = [slug(), slug()];
+    const keys = await Promise.all(owners.map(createTestKey));
+    const sha1 = randomSha1();
+    try {
+      const responses = await Promise.all(keys.map(async ({ key }, i) => {
+        const image = await sharp({
+          create: { width: 100, height: 100, channels: 3, background: i ? "#ffffff" : "#000000" },
+        }).jpeg().toBuffer();
+        return relay("/ingest", { token: key, json: {
+          sha1, sharpness: 500, luma_mean: 120, clip_pct: 0, phash: "0000000000000000",
+          proxy_b64: image.toString("base64"),
+        } });
+      }));
+      expect(responses.map((r) => r.status).sort()).toEqual([200, 403]);
+      const winner = responses.findIndex((r) => r.status === 200);
+      const doc = (await shot(sha1))!;
+      expect(doc.photographer).toBe(owners[winner]);
+      expect(doc.proxyPath).toBe(`official-proxies/${owners[winner]}/${sha1}.jpg`);
+      for (const url of [doc.proxyUrl, doc.thumbUrl]) {
+        const pixels = await sharp(Buffer.from(await (await fetch(url)).arrayBuffer())).stats();
+        expect(pixels.channels[0].mean).toBeCloseTo(winner ? 255 : 0, 0);
+      }
+    } finally {
+      await Promise.all(keys.map(({ keyId }) => adminDb().collection("relayKeys").doc(keyId).delete()));
+    }
+  });
+
+  it("pages past 200 unsendable originals with identical review times", async () => {
+    const photographer = slug();
+    const { key, keyId } = await createTestKey(photographer);
+    const db = adminDb();
+    const ids = Array.from({ length: 201 }, randomSha1).sort();
+    const refs = ids.map((id) => db.collection("officialShots").doc(id));
+    try {
+      const batch = db.batch();
+      for (const ref of refs) batch.set(ref, {
+        photographer, status: "approved", reviewedAt: new Timestamp(1700000000, 123456000), photoId: ref.id,
+      });
+      await batch.commit();
+      const first = await relay("/wanted", { token: key });
+      expect(first.body.wanted).toHaveLength(200);
+      await refs[199].delete(); // the cursor must survive a disappearing boundary
+      const second = await relay(`/wanted?after=${first.body.next}`, { token: key });
+      expect(second.body.wanted).toEqual([expect.objectContaining({ sha1: ids[200] })]);
+      expect(second.body.next).toBeNull();
+    } finally {
+      const cleanup = db.batch();
+      refs.forEach((ref) => cleanup.delete(ref));
+      cleanup.delete(db.collection("relayKeys").doc(keyId));
+      await cleanup.commit();
+    }
+  });
+});
+
 describe("relay — /ingest", { timeout: 60_000 }, () => {
   it("stores a preview and is idempotent by sha1", async () => {
     const sha1 = randomSha1();
@@ -219,7 +284,7 @@ describe("relay — /ingest", { timeout: 60_000 }, () => {
       filename: "DSC01234.JPG",
       status: "proxy",
       suggested: "best",
-      proxyPath: `official-proxies/${sha1}.jpg`,
+      proxyPath: `official-proxies/${photographer}/${sha1}.jpg`,
       photoId: null,
     });
     expect(doc!.takenAt.toDate().toISOString()).toBe("2026-12-30T14:00:00.000Z");
@@ -489,7 +554,7 @@ describe("culled on the laptop — metadata only, and Rescue", { timeout: 60_000
     process.env.FIREBASE_STORAGE_EMULATOR_HOST ??= `127.0.0.1:${process.env.STORAGE_EMULATOR_PORT ?? 9199}`;
     const [exists] = await getStorage(adminApp())
       .bucket(`${PROJECT_ID}.appspot.com`)
-      .file(`official-proxies/${culled}.jpg`)
+      .file(`official-proxies/${photographer}/${culled}.jpg`)
       .exists();
     expect(exists).toBe(false);
 
@@ -873,6 +938,31 @@ describe("night auto-approve", { timeout: 60_000 }, () => {
     );
     return frames.map((f) => f.sha1);
   }
+
+  it("skips stale automatic decisions after a reviewer keeps or bins a selection", async () => {
+    const [best, alternate, twin] = await oldBurst();
+    await decide({ keep: [best], bin: [alternate], approve: [twin] });
+    const result = await relayLib().decideShots(
+      { approve: [best, alternate], keep: [twin] }, { uid: "auto", by: "auto" }
+    );
+    expect(result.skipped).toBe(3);
+    expect((await shot(best))!.status).toBe("kept_in_burst");
+    expect((await shot(alternate))!.status).toBe("binned");
+    expect((await shot(twin))!.status).toBe("approved");
+  });
+
+  it.each(["createdAt", "rescuedAt"])("waits for the newest keeper's %s", async (field) => {
+    await adminDb().collection("config").doc("relay").delete();
+    const [best, alternate, twin] = await oldBurst();
+    const ref = adminDb().collection("officialShots").doc(alternate);
+    await ref.update({ [field]: Timestamp.fromMillis(NIGHT - 60_000) });
+    await relayLib().runAutoApprove(NIGHT);
+    for (const id of [best, alternate, twin]) expect((await shot(id))!.status).toBe("proxy");
+    await ref.update({ [field]: Timestamp.fromMillis(NIGHT - 61 * 60_000) });
+    await relayLib().runAutoApprove(NIGHT);
+    expect((await shot(best))!.status).toBe("approved");
+    expect((await shot(alternate))!.status).toBe("approved");
+  });
 
   it("is on by default: at night, approves every keeper of a waiting burst and keeps the rest, undoably", async () => {
     await adminDb().collection("config").doc("relay").delete();

@@ -205,3 +205,44 @@ def test_tracker_marks_busy_until_finished(tmp_path):
     assert tracker.busy(f) is None and tracker.completed(f)
     tracker.started(f)  # a resend of the same name is busy again
     assert not tracker.completed(f)
+
+
+def test_same_body_resend_preserves_both_files(server):
+    paths, _, passwords, _, port = server
+    with plain(port, "cama", passwords["a"]) as ftp:
+        for data in (b"first", b"second"):
+            ftp.storbinary("STOR DSC1.JPG", io.BytesIO(data))
+        with pytest.raises(ftplib.error_perm):
+            ftp.delete("DSC1.JPG")
+        with pytest.raises(ftplib.error_perm):
+            ftp.storbinary("APPE DSC1.JPG", io.BytesIO(b"overwritten"))
+    assert sorted(p.read_bytes() for p in paths.body_inbox("a").glob("*.JPG")) == [b"first", b"second"]
+
+
+def test_stor_opens_exclusively_even_while_first_upload_is_busy(tmp_path):
+    from types import SimpleNamespace
+
+    class Handler(relay_ftp.CameraHandlerMixin, relay_ftp.FTPHandler):
+        def __init__(self):
+            self.tracker = relay_ftp.UploadTracker()
+            self._restart_position = 0
+            self.data_channel = None
+            self.fs = SimpleNamespace(open=open)
+
+        def run_as_current_user(self, fn, *args):
+            return fn(*args)
+
+        def respond(self, message):
+            assert message.startswith("150")
+
+    handler = Handler()
+    original = str(tmp_path / "DSC1.JPG")
+    first = handler.ftp_STOR(original)
+    with handler._in_dtp_queue[0] as a:
+        a.write(b"first")
+        second = handler.ftp_STOR(original)
+        with handler._in_dtp_queue[0] as b:
+            b.write(b"second")
+            assert a.mode == b.mode == "xb"
+    assert first != second
+    assert sorted(p.read_bytes() for p in tmp_path.glob("*.JPG")) == [b"first", b"second"]

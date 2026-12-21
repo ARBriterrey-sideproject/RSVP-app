@@ -40,6 +40,7 @@
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import {
+  FieldPath,
   FieldValue,
   Timestamp,
   type DocumentData,
@@ -200,15 +201,15 @@ export async function relayCallerFrom(header: unknown): Promise<RelayCaller | nu
 
 /**
  * The preview and review thumbnail's download tokens, derived from the shot's
- * sha1 under the relay secret rather than random. A relay that retries an
+ * owner and sha1 under the relay secret rather than random. A relay that retries an
  * ingest whose first attempt is still running re-saves the same object, and a
  * random token would leave whichever doc write landed first pointing at a
  * token the second save replaced. Unguessable without the secret, like a
  * random one.
  */
-function derivedToken(kind: "proxy" | "thumb", sha1: string): string {
+function derivedToken(kind: "proxy" | "thumb", objectPath: string): string {
   const hex = createHmac("sha256", process.env.RELAY_TOKEN ?? "")
-    .update(`official-${kind}:${sha1}`)
+    .update(`official-${kind}:${objectPath}`)
     .digest("hex");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
@@ -358,16 +359,19 @@ async function previewCopies(b64: string): Promise<{ proxy: Buffer; thumb: Buffe
 }
 
 async function savePreview(
+  photographer: string,
   sha1: string,
   b64: string
 ): Promise<{ proxyPath: string; proxyUrl: string; thumbPath: string; thumbUrl: string }> {
   const { proxy, thumb } = await previewCopies(b64);
   const bucket = getStorage().bucket();
-  const proxyPath = `official-proxies/${sha1}.jpg`;
-  const thumbPath = `official-proxies/${sha1}-thumb.jpg`;
+  // Storage writes precede the Firestore commit. Racing owners must never
+  // share an object or download token, even when claiming the same sha1.
+  const proxyPath = `official-proxies/${photographer}/${sha1}.jpg`;
+  const thumbPath = `official-proxies/${photographer}/${sha1}-thumb.jpg`;
   const [proxyUrl, thumbUrl] = await Promise.all([
-    savePrivateCopy(bucket, proxyPath, proxy, derivedToken("proxy", sha1)),
-    savePrivateCopy(bucket, thumbPath, thumb, derivedToken("thumb", sha1)),
+    savePrivateCopy(bucket, proxyPath, proxy, derivedToken("proxy", proxyPath)),
+    savePrivateCopy(bucket, thumbPath, thumb, derivedToken("thumb", thumbPath)),
   ]);
   return { proxyPath, proxyUrl, thumbPath, thumbUrl };
 }
@@ -431,7 +435,7 @@ async function ingest(req: Request, res: Response, caller: RelayCaller): Promise
     }
     if (!culled && typeof before.get("proxyPath") !== "string") {
       // A culled frame's preview arriving after a reviewer pressed Rescue.
-      await rescued(ref, sha1, body.proxy_b64 as string, res);
+      await rescued(ref, String(before.get("photographer")), sha1, body.proxy_b64 as string, res);
       return;
     }
     // A camera resend, a relay restart, a retry after a timeout: all harmless.
@@ -439,7 +443,7 @@ async function ingest(req: Request, res: Response, caller: RelayCaller): Promise
     return;
   }
 
-  const preview = culled ? null : await savePreview(sha1, body.proxy_b64 as string);
+  const preview = culled ? null : await savePreview(photographer, sha1, body.proxy_b64 as string);
 
   const result = await db.runTransaction(async (tx) => {
     // Every ingest for this photographer reads and writes this doc, so their
@@ -448,6 +452,9 @@ async function ingest(req: Request, res: Response, caller: RelayCaller): Promise
     const lockRef = db.collection(PHOTOGRAPHERS).doc(photographer);
     const lock = await tx.get(lockRef);
     const existing = await tx.get(ref);
+    if (existing.exists && caller.kind === "key" && existing.get("photographer") !== photographer) {
+      throw new Forbidden("that shot belongs to another photographer");
+    }
     if (existing.exists) return { duplicate: true as const, status: existing.get("status") };
 
     // The neighbouring frames by camera time: the one just before, and the one
@@ -569,13 +576,17 @@ async function ingest(req: Request, res: Response, caller: RelayCaller): Promise
  */
 async function rescued(
   ref: DocumentReference,
+  photographer: string,
   sha1: string,
   b64: string,
   res: Response
 ): Promise<void> {
-  const preview = await savePreview(sha1, b64);
+  const preview = await savePreview(photographer, sha1, b64);
   const result = await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
+    if (snap.get("photographer") !== photographer) {
+      throw new Forbidden("that shot belongs to another photographer");
+    }
     if (typeof snap.get("proxyPath") === "string") {
       return { duplicate: true as const, status: snap.get("status") as ShotStatus };
     }
@@ -615,9 +626,19 @@ async function rescued(
  * has no one else's originals, and needn't learn they exist. The shared
  * token still sees everything.
  */
-async function wanted(res: Response, caller: RelayCaller): Promise<void> {
+async function wanted(req: Request, res: Response, caller: RelayCaller): Promise<void> {
   const mine = (query: Query): Query =>
     caller.kind === "key" ? query.where("photographer", "==", caller.photographer) : query;
+  let approved = mine(db.collection(SHOTS).where("status", "==", "approved" satisfies ShotStatus))
+    .orderBy("reviewedAt", "asc")
+    .orderBy(FieldPath.documentId(), "asc");
+  // Include the tie-breaker and full timestamp. The previous page may already
+  // have uploaded, or been withdrawn, by the time the laptop polls again.
+  if (req.query.after !== undefined) {
+    const match = /^(\d{1,12}):(\d{1,9}):([a-f0-9]{40})$/.exec(String(req.query.after));
+    if (!match || Number(match[1]) > 253402300799) throw new BadRequest("invalid wanted cursor");
+    approved = approved.startAfter(new Timestamp(Number(match[1]), Number(match[2])), match[3]);
+  }
   const [previews, originals] = await Promise.all([
     mine(
       db
@@ -627,12 +648,12 @@ async function wanted(res: Response, caller: RelayCaller): Promise<void> {
     )
       .limit(WANTED_PAGE)
       .get(),
-    mine(db.collection(SHOTS).where("status", "==", "approved" satisfies ShotStatus))
-      .orderBy("reviewedAt", "asc")
-      .limit(WANTED_PAGE)
-      .get(),
+    approved.limit(WANTED_PAGE).get(),
   ]);
+  const last = originals.docs[WANTED_PAGE - 1];
+  const at = last?.get("reviewedAt") as Timestamp | undefined;
   res.status(200).json({
+    next: at ? `${at.seconds}:${at.nanoseconds}:${last.id}` : null,
     wanted: [
       ...previews.docs.map((doc) => ({
         kind: "preview",
@@ -776,7 +797,7 @@ export const relay = onRequest(
           await ingest(req, res, caller);
           return;
         case "GET /wanted":
-          await wanted(res, caller);
+          await wanted(req, res, caller);
           return;
         case "POST /original":
           await original(req, res, caller);
@@ -810,6 +831,7 @@ export interface Decider {
    * not decided. Absent for couple/admin and the auto-approve.
    */
   cameras?: readonly string[];
+  autoBurst?: { group: string; cutoff: Timestamp };
 }
 
 export type DecideLists = Partial<Record<DecideAction, readonly string[]>>;
@@ -878,6 +900,22 @@ export async function decideShots(lists: DecideLists, decider: Decider): Promise
   for (let i = 0; i < work.length; i += 100) {
     const chunk = work.slice(i, i + 100);
     const outcome = await db.runTransaction(async (tx) => {
+      if (decider.by === "auto" && decider.autoBurst) {
+        const { group, cutoff } = decider.autoBurst;
+        // A burst fits in one chunk. Re-read membership and ranking on every
+        // retry, including keepers added or rescued since candidate selection.
+        const current = await tx.get(db.collection(SHOTS).where("groupId", "==", group));
+        const keepers = current.docs.filter(
+          (doc) => doc.get("status") === "proxy" && isKeeper(doc.get("suggested"))
+        );
+        if (!keepers.length || keepers.some((doc) => {
+          const since = doc.get("rescuedAt") ?? doc.get("createdAt");
+          return !(since instanceof Timestamp) || since.toMillis() > cutoff.toMillis() ||
+            !lists.approve?.includes(doc.id);
+        })) {
+          return { changed: [], skipped: chunk.length, rotate: [] };
+        }
+      }
       const snaps = await tx.getAll(...chunk.map((item) => db.collection(SHOTS).doc(item.sha1)));
       // The gallery docs of shots leaving or re-entering "uploaded". All reads
       // before any write, as a transaction requires.
@@ -904,6 +942,11 @@ export async function decideShots(lists: DecideLists, decider: Decider): Promise
       snaps.forEach((snap, index) => {
         const { action, sha1 } = chunk[index];
         const from = snap.get("status") as ShotStatus;
+        if (decider.by === "auto" && (from !== "proxy" ||
+            (action === "approve") !== isKeeper(snap.get("suggested")))) {
+          local.skipped += 1;
+          return;
+        }
         if (!snap.exists || !ACTION_FROM[action].includes(from)) {
           local.skipped += 1;
           return;
@@ -1319,6 +1362,7 @@ export async function runAutoApprove(nowMs: number): Promise<{ bursts: number; a
     AUTO_GROUPS_PER_RUN
   );
   let approved = 0;
+  let bursts = 0;
   for (const group of groups) {
     const frames = (await db.collection(SHOTS).where("groupId", "==", group).get()).docs.filter(
       (doc) => doc.get("status") === "proxy"
@@ -1326,10 +1370,14 @@ export async function runAutoApprove(nowMs: number): Promise<{ bursts: number; a
     const approve = frames.filter((doc) => isKeeper(doc.get("suggested"))).map((doc) => doc.id);
     const keep = frames.filter((doc) => !isKeeper(doc.get("suggested"))).map((doc) => doc.id);
     if (!approve.length) continue;
-    const result = await decideShots({ approve, keep }, { uid: "auto", by: "auto" });
+    const result = await decideShots(
+      { approve, keep },
+      { uid: "auto", by: "auto", autoBurst: { group, cutoff } }
+    );
+    if (result.approved) bursts++;
     approved += result.approved;
   }
-  return { bursts: groups.length, approved };
+  return { bursts, approved };
 }
 
 export const autoApproveOfficialShots = onSchedule(
