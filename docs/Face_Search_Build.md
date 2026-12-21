@@ -10,7 +10,7 @@ Built on `feat/face-search`, on top of the approval-first gallery (`feat/single-
 |---|---|
 | `photos` table | `galleryPhotos/{photoId}` (already existed), plus `faceStatus`, `faceCount`, `faceAttempts`, `faceError`, `faceIndexedAt`, `hiddenByGuest`, `hiddenByGuestAt` |
 | `faces` table | `galleryFaces/{photoId}` `{ faceIds, indexedAt }`, one per photo so a photo's faces can be deleted |
-| `biometric_consents` | `faceSearchConsents/{uid}` `{ version, acceptedAt }` |
+| `biometric_consents` | `faceSearchConsents/{uid}` `{ version, adult, acceptedAt }` |
 | `search_log` | `faceSearchLog/{auto}` `{ uid, matches, threshold, createdAt }`. Counts only: never a selfie, face id or score |
 | Rate limiting (§5.2) | `faceSearchQuota/{uid}` `{ windowStart, searches, attempts, hideDay, hides }` |
 | Ingestion worker (§4.3) | `indexGalleryFaces`: a Firestore trigger on `galleryPhotos/{photoId}` |
@@ -76,6 +76,7 @@ Follow the setup doc §2. In short:
    | `FACE_MATCH_THRESHOLD` | 90 |
    | `FACE_MATCH_THRESHOLD_LOW` | 80 |
    | `FACE_SEARCHES_PER_HOUR` | 10 |
+   | `FACE_MIN_AGE` | 18 (faces whose estimated age range midpoint is below this are deleted from the collection right after indexing and never recorded) |
 4. **Collection.** `node functions/scripts/rekognition-collection.mjs create`, run with an admin AWS identity.
 5. **Trigger region.** The Firestore triggers run in `asia-south1`. Check the production Firestore database's location first, since a Firestore trigger must be in a compatible region (the same question `GALLERY_TRIGGER_REGION` answered for Storage).
 6. **Consent placeholders.** In `wedding.config.ts` `photos.faceSearch`:
@@ -103,7 +104,7 @@ A guest's data request follows §7.4:
 ## 6. Open questions (ask, don't assume)
 
 - **Decision gate, Thu 11 Dec:** this build or a hosted vendor (fotoowl is Vedha's track).
-- **Children's faces.** India's DPDP Act sets rules for under-18s (setup doc §7.1). Get legal advice before switching search on. The options are host-level consent, masking, or not indexing.
+- **Children's faces (decision D3, implemented).** Consent (v2) requires the guest to confirm they're 18 or over, and indexing requests the age range and deletes every face under `FACE_MIN_AGE`. Photos indexed under v1 may still hold children's faces in the collection and need re-indexing. Still get legal advice before switching search on (DPDP Act, setup doc §7.1).
 - **Legal review** of the consent text and the AWS processor terms (§7.5).
 - Whether guests should be told *who* in the family can withdraw consent for a child.
 
