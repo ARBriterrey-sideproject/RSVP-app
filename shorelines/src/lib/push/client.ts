@@ -77,6 +77,27 @@ export async function fetchToken(registration: ServiceWorkerRegistration): Promi
   });
 }
 
+const DROP_TIMEOUT_MS = 3_000;
+
+/**
+ * Stops this browser receiving pushes at all, whatever the server still has
+ * saved: with its push subscription gone the old token is dead, and the server
+ * drops it at the next send. Best effort, and never waits long. Not Firebase's
+ * `deleteToken`, which registers a firebase-messaging-sw.js we don't have when
+ * nothing has asked for a token this visit. The next `getToken` makes a new one.
+ */
+export async function dropDevice(): Promise<void> {
+  const drop = async () => {
+    const registration = await navigator.serviceWorker?.getRegistration("/");
+    const subscription = await registration?.pushManager?.getSubscription();
+    await subscription?.unsubscribe();
+  };
+  await Promise.race([
+    drop().catch(() => {}),
+    new Promise<void>((resolve) => setTimeout(resolve, DROP_TIMEOUT_MS)),
+  ]);
+}
+
 /**
  * The account the subscription is saved under. Anyone signed in will do,
  * anonymous included; a guest with no session at all (landing straight on

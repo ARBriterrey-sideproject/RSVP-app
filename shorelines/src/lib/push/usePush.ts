@@ -15,6 +15,7 @@ import {
   currentPermission,
   currentSupport,
   currentUser,
+  dropDevice,
   ensureRegistration,
   ensureUser,
   fetchToken,
@@ -115,6 +116,13 @@ export function usePush(): PushSnapshot {
   );
 }
 
+/**
+ * The `resync` in flight, if any (it never rejects). A change of mind waits
+ * for it: a re-save landing after the guest turned something off would quietly
+ * put the old choice back on the server.
+ */
+let resyncRun: Promise<void> | null = null;
+
 export type TurnOnOutcome = "on" | "denied" | "dismissed" | "failed";
 
 /**
@@ -166,6 +174,7 @@ export async function changePrefs(prefs: PushPrefs, locale: string): Promise<voi
   if (snapshot.busy) return;
   set({ busy: true, error: false });
   try {
+    await resyncRun;
     const token = await fetchToken(await ensureRegistration());
     const user = await ensureUser();
     const clean: PushPrefs = { ...prefs, photos: false };
@@ -177,12 +186,18 @@ export async function changePrefs(prefs: PushPrefs, locale: string): Promise<voi
   }
 }
 
-/** Off from the bell: this device leaves the server's list. */
+/**
+ * Off from the bell: this device leaves the server's list, and stops receiving
+ * pushes itself, so a copy of its token still saved under an earlier account
+ * (an anonymous session from before the number was verified) is dead too.
+ */
 export async function turnOff(): Promise<void> {
   if (snapshot.busy) return;
   set({ busy: true, error: false });
   try {
+    await resyncRun;
     if (snapshot.local.token) await removeSubscription(snapshot.local.token);
+    await dropDevice();
     setLocal({ ...snapshot.local, decision: "off", prefs: NO_PREFS, token: null, savedAt: null });
     set({ busy: false });
   } catch {
@@ -209,7 +224,6 @@ export function closeDeniedNotice() {
   set({ deniedNoticeOpen: false });
 }
 
-let resyncing = false;
 /** uid|locale last checked this page load: a client-side navigation doesn't re-check. */
 let lastChecked = "";
 
@@ -220,10 +234,15 @@ let lastChecked = "";
  * weekly. Silent: permission is already granted, so nothing prompts.
  */
 export async function resync(locale: string): Promise<void> {
-  if (resyncing || snapshot.busy) return;
+  if (resyncRun || snapshot.busy) return;
   if (snapshot.local.decision !== "on" || snapshot.permission !== "granted") return;
   if (snapshot.support !== "supported") return;
-  resyncing = true;
+  resyncRun = resave(locale);
+  await resyncRun;
+  resyncRun = null;
+}
+
+async function resave(locale: string): Promise<void> {
   try {
     const user = await currentUser();
     if (!user) return;
@@ -236,20 +255,30 @@ export async function resync(locale: string): Promise<void> {
     setLocal({ ...snapshot.local, token, uid: user.uid, locale, savedAt: Date.now() });
   } catch {
     // Offline or FCM unreachable: the next page load tries again.
-  } finally {
-    resyncing = false;
   }
 }
+
+const SIGN_OUT_WAIT_MS = 3_000;
 
 /**
  * "Not you? Sign out": the pings this phone was set up for belonged to the
  * guest leaving, so the device comes off their list and forgets the choice.
- * Best effort — a failure never blocks signing out.
+ * Best effort — a failure or a stalled connection never holds up signing out,
+ * and `dropDevice` stops the pings on this phone even when the server can't be
+ * told.
  */
 export async function forgetOnSignOut(): Promise<void> {
   if (!PUSH_ENABLED) return;
   const local = readLocal();
-  if (local.token) await removeSubscription(local.token).catch(() => {});
+  if (local.token) {
+    await Promise.all([
+      Promise.race([
+        removeSubscription(local.token).catch(() => {}),
+        new Promise<void>((resolve) => setTimeout(resolve, SIGN_OUT_WAIT_MS)),
+      ]),
+      dropDevice(),
+    ]);
+  }
   try {
     localStorage.removeItem(STORAGE_KEY);
   } catch {}

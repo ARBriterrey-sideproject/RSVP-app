@@ -87,33 +87,59 @@ self.addEventListener("push", (event) => {
   event.waitUntil(self.registration.showNotification(title, options));
 });
 
+// Screens a tap may take over. Anything else open (a half-filled RSVP or
+// message, an upload, the dashboard, the DJ's display) is left alone and the
+// link opens on its own.
+const REUSABLE_PATHS = ["/", "/today", "/schedule", "/polls"];
+
 // Focus a tab that's already open on the app (navigating it to the link), or
 // open a new one.
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const link = safeLink(event.notification.data && event.notification.data.link);
-  const target = new URL(link, self.location.origin).href;
-  event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (windows) => {
-      const same = windows.find((client) => new URL(client.url).origin === self.location.origin);
-      if (same) {
-        try {
-          const navigated = await same.navigate(target);
-          return (navigated || same).focus();
-        } catch {
-          return same.focus();
-        }
-      }
-      return self.clients.openWindow(target);
-    })
-  );
+  const target = safeLink(event.notification.data && event.notification.data.link);
+  event.waitUntil(openLink(target));
 });
 
-/** Same-origin paths only: a push can never send a guest off-site. */
+async function openLink(target) {
+  const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  const reusable = windows.filter((client) => {
+    const url = new URL(client.url);
+    return url.origin === self.location.origin && REUSABLE_PATHS.includes(url.pathname);
+  });
+  const targetPath = new URL(target).pathname;
+  const tab =
+    reusable.find((client) => new URL(client.url).pathname === targetPath) || reusable[0];
+  if (tab) {
+    try {
+      // Null when the browser wouldn't say where it ended up.
+      const navigated = await tab.navigate(target);
+      if (navigated) return await navigated.focus();
+    } catch {
+      // Not controlled by this worker, or gone: open the link instead.
+    }
+  }
+  return self.clients.openWindow(target);
+}
+
+/**
+ * The absolute URL a link opens, or the home page when it leads off this site:
+ * a push can never send a guest elsewhere. Judged on where the browser would
+ * actually go, not on how the string starts: `/\evil.com` is another site.
+ * Returns the whole URL, never just its path: `/.//evil.com` is ours, but its
+ * path alone (`//evil.com`) is not.
+ */
 function safeLink(value) {
-  return typeof value === "string" && value.startsWith("/") && !value.startsWith("//")
-    ? value
-    : "/today";
+  const home = new URL("/", self.location.origin).href;
+  if (typeof value !== "string") return home;
+  try {
+    const url = new URL(value, self.location.origin);
+    // The protocol too: a `blob:` URL reports the origin that made it.
+    return url.origin === self.location.origin && url.protocol === self.location.protocol
+      ? url.href
+      : home;
+  } catch {
+    return home;
+  }
 }
 
 async function cacheFirst(request) {
