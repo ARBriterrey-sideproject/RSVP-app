@@ -24,7 +24,45 @@
 
 import type { ReactNode } from "react";
 import { BottomTabBar, type Tab } from "@/components/nav/BottomTabBar";
+import {
+  useFamilyCode,
+  useFamilyVisit,
+  useValidateFamilyCode,
+} from "@/components/today/useFamilyVisit";
+import { useGuestRsvp } from "@/components/today/useGuestRsvp";
 import type { Tier } from "@/content/wedding";
+
+type TabBarProps = {
+  active: Tab | "none";
+  tier: Tier;
+  live?: boolean;
+  photosTab?: boolean;
+  hideRsvp?: boolean;
+};
+
+/**
+ * Hides the RSVP tab app-wide on a device that has opened a family invite and
+ * has no reply of its own. The reply lookup only runs when a code is
+ * remembered — everyone else renders the plain bar with no extra reads.
+ */
+function FamilyAwareTabBar(props: TabBarProps) {
+  const code = useFamilyCode();
+  if (!code) return <BottomTabBar {...props} />;
+  return <RememberedFamilyTabBar {...props} code={code} />;
+}
+
+function RememberedFamilyTabBar({
+  code,
+  ...props
+}: TabBarProps & { code: string }) {
+  const guest = useGuestRsvp();
+  useValidateFamilyCode(code);
+  const view = useFamilyVisit({
+    loaded: guest.loaded,
+    hasReply: guest.perEventAttendance !== null,
+  });
+  return <BottomTabBar {...props} hideRsvp={props.hideRsvp || view.hideRsvp} />;
+}
 
 export function AppShell({
   children,
@@ -51,7 +89,7 @@ export function AppShell({
           top bar and needs to be the first flex child to land at the top,
           full-bleed rather than capped to the reading column below. */}
       {tab && tier ? (
-        <BottomTabBar
+        <FamilyAwareTabBar
           active={tab}
           tier={tier}
           live={live}

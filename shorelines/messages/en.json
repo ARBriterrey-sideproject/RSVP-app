@@ -398,7 +398,12 @@
       "done": "You're all set — {party, plural, =1 {one guest} other {# guests}}, {going} of {total} events.",
       "pending": "We haven't heard from you yet.",
       "cta": "Reply now",
-      "changeCta": "Change my reply"
+      "changeCta": "Change my reply",
+      "family": {
+        "heading": "You're on your family's reply",
+        "body": "Someone in your family has already replied for the whole party, so there's nothing more to send. Everything they chose is on your family's page.",
+        "cta": "See your family's reply"
+      }
     },
     "attending": {
       "title": "You're coming to",

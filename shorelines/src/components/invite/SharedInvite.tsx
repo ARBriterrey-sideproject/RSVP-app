@@ -17,6 +17,7 @@ import {
 import { getFirebase } from "@/lib/firebase/client";
 import { eventCopy, override } from "@/i18n/weddingCopy";
 import { useLocaleTag } from "@/i18n/useLocaleTag";
+import { isShareCode, rememberFamilyCode } from "@/lib/guest/familyVisit";
 import { inferTier } from "@/lib/wedding/inferTier";
 import { inviteDays } from "@/lib/wedding/inviteDays";
 import { AppShell } from "@/components/layout/AppShell";
@@ -65,6 +66,14 @@ export function SharedInvite({
 }) {
   const t = useTranslations("shared");
   const invite = useInvite(shareCode, config);
+
+  // This device has now been handed a family's reply: remember which, so the
+  // rest of the app stops offering it a form of its own. Only once the invite
+  // really resolved — a mistyped code must not plant one. See familyVisit.ts.
+  const resolved = invite !== "loading" && invite !== "missing";
+  useEffect(() => {
+    if (resolved && isShareCode(shareCode)) rememberFamilyCode(shareCode);
+  }, [resolved, shareCode]);
 
   // No tier yet (loading, or nothing found) means no tab bar: AppShell only
   // draws it once it has a tier to build the links from.
