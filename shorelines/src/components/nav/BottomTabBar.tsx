@@ -151,7 +151,11 @@ export function BottomTabBar({
   live = true,
   photosTab,
 }: {
-  active: Tab;
+  /**
+   * `"none"` for a screen that sits inside the app but isn't one of its tabs
+   * (the read-only family invite): the bar shows, nothing is highlighted.
+   */
+  active: Tab | "none";
   tier: Tier;
   live?: boolean;
   /**

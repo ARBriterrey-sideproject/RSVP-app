@@ -34,7 +34,8 @@ export function AppShell({
   photosTab,
 }: {
   children: ReactNode;
-  tab?: Tab;
+  /** `"none"` shows the tab bar with no tab highlighted (see BottomTabBar). */
+  tab?: Tab | "none";
   tier?: Tier;
   live?: boolean;
   /** See BottomTabBar: the Photos tab outlives the wedding window. */
