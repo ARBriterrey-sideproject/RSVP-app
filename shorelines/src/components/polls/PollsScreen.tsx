@@ -313,7 +313,7 @@ export function PollsScreen({ tier, events }: { tier: Tier; events: PollEventInf
   );
 
   return (
-    <AppShell>
+    <AppShell bell={!remote}>
       <header className="flex-none px-6 pt-8 pb-3">
         <Link
           href={`/?tier=${tierCode(tier)}`}

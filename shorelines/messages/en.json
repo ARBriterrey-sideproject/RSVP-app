@@ -675,5 +675,28 @@
     "downloadsPaused": "Downloads are paused by the hosts.",
     "fullSizeUnavailable": "The full-size photo isn't available, so we saved the standard size.",
     "openInstead": "Open the photo to save it"
+  },
+  "push": {
+    "card": {
+      "title": "Get a ping for poll results and song requests",
+      "turnOn": "Turn on",
+      "turningOn": "Turning on…",
+      "notNow": "Not now",
+      "iosBody": "On iPhone, add this app to your Home Screen first: tap the Share icon in Safari, then \"Add to Home Screen\", and open it from there.",
+      "deniedTitle": "Notifications are blocked",
+      "deniedBody": "To allow them, open this site's settings in your browser (the icon beside the address) and turn notifications on.",
+      "deniedBodyIos": "To allow them, open Settings › Notifications, find this app and turn notifications on.",
+      "ok": "OK",
+      "failed": "Couldn't turn them on just now. Try again in a moment.",
+      "done": "You're set. We'll ping you."
+    },
+    "bell": {
+      "open": "Notification settings",
+      "title": "Notifications",
+      "intro": "Get a ping for:",
+      "polls": "Poll results",
+      "songs": "Song requests opening",
+      "failed": "Couldn't save that. Try again in a moment."
+    }
   }
 }

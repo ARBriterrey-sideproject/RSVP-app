@@ -1,0 +1,257 @@
+"use client";
+
+/**
+ * Push notification state shared by the opt-in card and the header bell: one
+ * module-level store (same pattern as useInstall), backed by localStorage, so
+ * turning notifications on from the card updates the bell at once and a
+ * choice made in one tab reaches the others.
+ *
+ * The server keeps only tokens and prefs (sealed to clients), so this device's
+ * own memory of what the guest chose lives here.
+ */
+
+import { useSyncExternalStore } from "react";
+import {
+  currentPermission,
+  currentSupport,
+  currentUser,
+  ensureRegistration,
+  ensureUser,
+  fetchToken,
+  removeSubscription,
+  requestPermission,
+  saveSubscription,
+} from "./client";
+import {
+  EMPTY_LOCAL,
+  NO_PREFS,
+  PUSH_ENABLED,
+  STORAGE_KEY,
+  anyOn,
+  needsResave,
+  parseLocal,
+  type Permission,
+  type PushLocal,
+  type PushPrefs,
+  type PushSupport,
+} from "./state";
+
+export interface PushSnapshot {
+  /** Null until checked on the client: the server render shows nothing. */
+  support: PushSupport | null;
+  permission: Permission;
+  local: PushLocal;
+  busy: boolean;
+  error: boolean;
+  /** The "blocked in your browser" note is open this session (until OK). */
+  deniedNoticeOpen: boolean;
+}
+
+const SERVER_SNAPSHOT: PushSnapshot = {
+  support: null,
+  permission: "default",
+  local: EMPTY_LOCAL,
+  busy: false,
+  error: false,
+  deniedNoticeOpen: false,
+};
+
+let snapshot: PushSnapshot = SERVER_SNAPSHOT;
+let initialised = false;
+const listeners = new Set<() => void>();
+
+function set(patch: Partial<PushSnapshot>) {
+  snapshot = { ...snapshot, ...patch };
+  listeners.forEach((listener) => listener());
+}
+
+function setLocal(local: PushLocal) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(local));
+  } catch {
+    // Private mode or storage full: the choice holds for this visit only.
+  }
+  set({ local });
+}
+
+function readLocal(): PushLocal {
+  try {
+    return parseLocal(localStorage.getItem(STORAGE_KEY));
+  } catch {
+    return EMPTY_LOCAL;
+  }
+}
+
+function init() {
+  if (initialised || typeof window === "undefined" || !PUSH_ENABLED) return;
+  initialised = true;
+  set({ support: currentSupport(), permission: currentPermission(), local: readLocal() });
+
+  // A change in the browser's site settings, or a choice made in another tab.
+  navigator.permissions
+    ?.query({ name: "notifications" as PermissionName })
+    .then((status) => {
+      status.addEventListener("change", () => set({ permission: currentPermission() }));
+    })
+    .catch(() => {});
+  window.addEventListener("storage", (event) => {
+    if (event.key === STORAGE_KEY) set({ local: parseLocal(event.newValue) });
+  });
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  init();
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function usePush(): PushSnapshot {
+  return useSyncExternalStore(
+    subscribe,
+    () => snapshot,
+    () => SERVER_SNAPSHOT
+  );
+}
+
+export type TurnOnOutcome = "on" | "denied" | "dismissed" | "failed";
+
+/**
+ * The tap on "Turn on" (or a bell toggle while off). Call it straight from the
+ * click handler: the permission prompt is the first thing it does.
+ */
+export async function turnOn(prefs: PushPrefs, locale: string): Promise<TurnOnOutcome> {
+  if (snapshot.busy) return "failed";
+  const asked = requestPermission();
+  set({ busy: true, error: false });
+  try {
+    const permission = await asked;
+    set({ permission });
+    if (permission !== "granted") {
+      set({ busy: false });
+      return permission === "denied" ? "denied" : "dismissed";
+    }
+    const token = await fetchToken(await ensureRegistration());
+    const user = await ensureUser();
+    const clean: PushPrefs = { ...prefs, photos: false };
+    await saveSubscription(token, clean, locale);
+    setLocal({
+      ...snapshot.local,
+      decision: "on",
+      prefs: clean,
+      token,
+      uid: user.uid,
+      locale,
+      savedAt: Date.now(),
+    });
+    set({ busy: false });
+    return "on";
+  } catch {
+    set({ busy: false, error: true });
+    return "failed";
+  }
+}
+
+/** A bell toggle. All off is the same as turning notifications off. */
+export async function changePrefs(prefs: PushPrefs, locale: string): Promise<void> {
+  if (!anyOn(prefs)) {
+    await turnOff();
+    return;
+  }
+  if (snapshot.local.decision !== "on" || snapshot.permission !== "granted") {
+    await turnOn(prefs, locale);
+    return;
+  }
+  if (snapshot.busy) return;
+  set({ busy: true, error: false });
+  try {
+    const token = await fetchToken(await ensureRegistration());
+    const user = await ensureUser();
+    const clean: PushPrefs = { ...prefs, photos: false };
+    await saveSubscription(token, clean, locale);
+    setLocal({ ...snapshot.local, prefs: clean, token, uid: user.uid, locale, savedAt: Date.now() });
+    set({ busy: false });
+  } catch {
+    set({ busy: false, error: true });
+  }
+}
+
+/** Off from the bell: this device leaves the server's list. */
+export async function turnOff(): Promise<void> {
+  if (snapshot.busy) return;
+  set({ busy: true, error: false });
+  try {
+    if (snapshot.local.token) await removeSubscription(snapshot.local.token);
+    setLocal({ ...snapshot.local, decision: "off", prefs: NO_PREFS, token: null, savedAt: null });
+    set({ busy: false });
+  } catch {
+    set({ busy: false, error: true });
+  }
+}
+
+/** "Not now" on the card. The card stays away on this device; the bell remains. */
+export function notNow() {
+  setLocal({ ...snapshot.local, decision: snapshot.local.decision ?? "later" });
+}
+
+/**
+ * The blocked-in-browser note is shown once: marked as shown the moment it
+ * first appears, and kept open for the rest of the visit until OK.
+ */
+export function openDeniedNotice() {
+  if (snapshot.local.deniedNoticeShown && !snapshot.deniedNoticeOpen) return;
+  if (!snapshot.local.deniedNoticeShown) setLocal({ ...snapshot.local, deniedNoticeShown: true });
+  if (!snapshot.deniedNoticeOpen) set({ deniedNoticeOpen: true });
+}
+
+export function closeDeniedNotice() {
+  set({ deniedNoticeOpen: false });
+}
+
+let resyncing = false;
+/** uid|locale last checked this page load: a client-side navigation doesn't re-check. */
+let lastChecked = "";
+
+/**
+ * Keeps an "on" device's server entry current: re-saves when the FCM token
+ * rotated, when the guest became someone else (an anonymous voter verifying a
+ * number moves the token to their phone uid), when they switched language, or
+ * weekly. Silent: permission is already granted, so nothing prompts.
+ */
+export async function resync(locale: string): Promise<void> {
+  if (resyncing || snapshot.busy) return;
+  if (snapshot.local.decision !== "on" || snapshot.permission !== "granted") return;
+  if (snapshot.support !== "supported") return;
+  resyncing = true;
+  try {
+    const user = await currentUser();
+    if (!user) return;
+    const key = `${user.uid}|${locale}`;
+    if (key === lastChecked) return;
+    lastChecked = key;
+    const token = await fetchToken(await ensureRegistration());
+    if (!needsResave(snapshot.local, { token, uid: user.uid, locale, nowMs: Date.now() })) return;
+    await saveSubscription(token, snapshot.local.prefs, locale);
+    setLocal({ ...snapshot.local, token, uid: user.uid, locale, savedAt: Date.now() });
+  } catch {
+    // Offline or FCM unreachable: the next page load tries again.
+  } finally {
+    resyncing = false;
+  }
+}
+
+/**
+ * "Not you? Sign out": the pings this phone was set up for belonged to the
+ * guest leaving, so the device comes off their list and forgets the choice.
+ * Best effort — a failure never blocks signing out.
+ */
+export async function forgetOnSignOut(): Promise<void> {
+  if (!PUSH_ENABLED) return;
+  const local = readLocal();
+  if (local.token) await removeSubscription(local.token).catch(() => {});
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+  } catch {}
+  if (initialised) set({ local: EMPTY_LOCAL });
+}

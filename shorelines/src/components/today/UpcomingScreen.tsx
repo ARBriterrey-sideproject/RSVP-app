@@ -43,6 +43,8 @@ import { Palm } from "@/components/motifs";
 import { ScallopEdge } from "@/components/rsvp/ui";
 import { useGuestRsvp } from "@/components/today/useGuestRsvp";
 import { InstallBanner } from "@/components/today/InstallBanner";
+import { PushOptInCard } from "@/components/push/PushOptInCard";
+import { isRemoteGuest } from "@/lib/guest/remote";
 
 export function UpcomingScreen({
   tier,
@@ -168,6 +170,12 @@ export function UpcomingScreen({
             </Link>
           </MorphSurface>
         </section>
+
+        {/* The one-time notifications ask, once the reply has loaded: a guest
+            who said no to everything (watching from afar) gets neither ping. */}
+        {loaded && !isRemoteGuest({ loaded, perEventAttendance }) ? (
+          <PushOptInCard className={`px-6 ${GROUP_GAP}`} />
+        ) : null}
 
         {/* Your reply. Held back until the lookup settles rather than flashing
             "you haven't replied" at a guest who has. */}

@@ -15,6 +15,7 @@ import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import { onAuthStateChanged, signOut, type User } from "firebase/auth";
 import { getFirebase } from "@/lib/firebase/client";
+import { forgetOnSignOut } from "@/lib/push/usePush";
 
 /** "+91 98765 43210" for an Indian number, the raw value otherwise. */
 function prettyPhone(phone: string): string {
@@ -51,6 +52,8 @@ export function GuestSignOut({ className = "" }: { className?: string }) {
         onClick={async () => {
           setBusy(true);
           try {
+            // This phone's pings were the leaving guest's: take it off their list.
+            await forgetOnSignOut();
             await signOut(getFirebase().auth);
             window.location.reload();
           } catch {

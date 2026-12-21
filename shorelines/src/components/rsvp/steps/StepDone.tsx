@@ -13,6 +13,7 @@ import { dietaryCopy, override, transportCopy } from "@/i18n/weddingCopy";
 import { useLocaleTag } from "@/i18n/useLocaleTag";
 import { FamilyShare } from "../FamilyShare";
 import { InstallPrompt } from "../InstallPrompt";
+import { PushOptInCard } from "@/components/push/PushOptInCard";
 import { RecoveryLink } from "../RecoveryLink";
 import type { PartyMember, Travel } from "../types";
 import { Eyebrow, ScallopEdge } from "../ui";
@@ -202,6 +203,8 @@ export function StepDone({
           and the one that still works from a number they've since lost. */}
       {recoveryCode && <RecoveryLink recoveryCode={recoveryCode} tier={tier} />}
       {recoveryCode && <InstallPrompt recoveryCode={recoveryCode} />}
+      {/* Poll results and the song queue are for guests at the venue. */}
+      {!declined && <PushOptInCard className="mt-2.5" />}
 
       <button
         type="button"
