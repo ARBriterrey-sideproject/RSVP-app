@@ -568,6 +568,17 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Per-photographer relay keys (functions/src/relayKeys.ts): a name and
+    // the SHA-256 of a key a photographer's laptop sends to the `relay`
+    // function. Sealed for every client, admin included: a readable row would
+    // hand out hashes to grind, and a writable one would let a client un-revoke
+    // a key or mint its own. Admins manage them through createRelayKey,
+    // revokeRelayKey and listRelayKeys (manageRelayKeys, admin rank), which
+    // never return a hash.
+    match /relayKeys/{keyId} {
+      allow read, write: if false;
+    }
+
     // ---- Photo credits ("by Andhan" under each photo) ----------------------
     // functions/src/galleryCredits.ts is the only writer (it also rewrites the
     // credit on the guest's photos). A guest may read their own, to prefill

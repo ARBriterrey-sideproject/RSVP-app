@@ -16,6 +16,7 @@ import { GalleryActivityPanel } from "./GalleryActivityPanel";
 import { PhotographerReviewPanel } from "./PhotographerReviewPanel";
 import { PollsPanel } from "./PollsPanel";
 import { PrivateEventsPanel } from "./PrivateEventsPanel";
+import { RelayKeysPanel } from "./RelayKeysPanel";
 import { RepliesPanel } from "./RepliesPanel";
 import { SchedulePanel } from "./SchedulePanel";
 import { SongRequestsPanel } from "./SongRequestsPanel";
@@ -180,6 +181,13 @@ const PANELS = [
     render: () => <StaffAccessPanel />,
   },
   {
+    capability: "manageRelayKeys",
+    title: "Relay keys",
+    description: "One key per photographer for the camera relay on their own laptop. Create, see when it was last used, revoke.",
+    group: "Access",
+    render: () => <RelayKeysPanel />,
+  },
+  {
     capability: "viewHelp",
     title: "Stream-day guide",
     description: "A checklist for the ceremony livestream: setup, testing, on the day.",
@@ -232,6 +240,8 @@ const PANEL_ICON_PATHS: Record<(typeof PANELS)[number]["capability"], string> = 
   viewGalleryAnalytics: "M4 20V4m0 16h16M8 16v-4m4 4V8m4 8v-6",
   manageStaff:
     "M12 3l7 3v5c0 4.5-3 7.7-7 10-4-2.3-7-5.5-7-10V6l7-3Z",
+  manageRelayKeys:
+    "M14.5 9.5a3.5 3.5 0 1 1-1-2.5M13.5 7l7 7m-3-3-2 2m4 0-2 2",
 };
 
 function PanelIcon({

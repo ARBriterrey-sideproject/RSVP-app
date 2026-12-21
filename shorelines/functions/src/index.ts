@@ -3979,5 +3979,6 @@ export * from "./faceSearch";
 export * from "./galleryExtras";
 
 export * from "./cameraRelay";
+export * from "./relayKeys";
 
 export * from "./galleryCredits";
