@@ -622,6 +622,7 @@
     }
   },
   "shared": {
+    "title": "Your invitation",
     "loading": "Opening the invitation…",
     "missingTitle": "We can’t find that",
     "missingBody": "This code doesn’t match an invitation. Ask whoever shared it to send it again — or open your own invite and reply there.",
@@ -633,15 +634,28 @@
     "replyingFor": "Replying for {names}{extra, plural, =0 {} other { and # more}}.",
     "theDays": "The days",
     "yourDays": "Your days",
-    "going": "Going",
-    "notGoing": "Not going",
+    "notOnReply": "Not on this reply",
     "meals": "Meals",
     "gettingThere": "Getting there",
     "trainTo": "Train to {station}",
     "flyInto": "Fly into {code} ({city})",
     "openInMaps": "Open in Google Maps",
     "askHost": "Travelling separately, or need your own seat counted? Ask {name} to add you to the reply.",
-    "askWhoeverShared": "Travelling separately, or need your own seat counted? Ask whoever shared this to add you to the reply."
+    "askWhoeverShared": "Travelling separately, or need your own seat counted? Ask whoever shared this to add you to the reply.",
+    "onboarding": {
+      "eyebrow": "Your family’s invitation",
+      "skip": "Skip",
+      "next": "Next",
+      "back": "Back",
+      "seeInvitation": "See the invitation",
+      "steps": {
+        "replied": "{name} has already replied for your family",
+        "repliedAnonymous": "Your family’s reply is already in",
+        "nothing": "Nothing to fill in — here are your days, times and what to wear",
+        "qr": "At the venue, scan the QR code to sign in for photos, polls and song requests",
+        "home": "Add this page to your home screen to find it again"
+      }
+    }
   },
   "live": {
     "eyebrow": "Live",
