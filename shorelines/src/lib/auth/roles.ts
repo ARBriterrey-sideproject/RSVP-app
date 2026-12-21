@@ -86,6 +86,14 @@ const CAPABILITIES = {
    * updateRelaySettings / updateOfficialPhotographer.
    */
   manageRelaySettings: RANK.couple,
+  /**
+   * Relay keys: the credential each photographer pastes into the camera
+   * relay on their own laptop. Create (shown once), list, revoke. Admin, like
+   * staff accounts: a key can post shots into review as its photographer, and
+   * the laptops it lives on aren't ours. Mirrored by assertAdmin in
+   * functions/src/relayKeys.ts; `relayKeys` is sealed in firestore.rules.
+   */
+  manageRelayKeys: RANK.admin,
 
   /** The response list and the headcount/dietary aggregates. */
   viewResponses: RANK.coordinator,

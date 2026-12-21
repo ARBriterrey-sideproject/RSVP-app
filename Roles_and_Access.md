@@ -54,6 +54,7 @@ Defined in `CAPABILITIES` in [roles.ts](shorelines/src/lib/auth/roles.ts). UI as
 |---|---|:---:|:---:|:---:|:---:|:---:|---|
 | `reviewOfficialShots` | photographer lane, or coordinator | ✅ | ❌ | ✅ | ✅ | ✅ | Photographer review (and `/dashboard/review`) |
 | `manageRelaySettings` | couple | ❌ | ❌ | ❌ | ✅ | ✅ | *(settings on `/dashboard/review`)* |
+| `manageRelayKeys` | admin | ❌ | ❌ | ❌ | ❌ | ✅ | Relay keys (one per photographer's laptop: create, list, revoke) |
 | `viewResponses` | coordinator | ❌ | ❌ | ✅ | ✅ | ✅ | Replies |
 | `viewContactDetails` | coordinator | ❌ | ❌ | ✅ | ✅ | ✅ | Travel & pickups |
 | `copyInviteLinks` | coordinator | ❌ | ❌ | ✅ | ✅ | ✅ | Invite links |
@@ -230,6 +231,7 @@ If `syncRole` fails for any reason *other* than `failed-precondition`, the provi
 | `galleryPhotos/{photoId}` | `read` | the uploader (`ownerUid == auth.uid`); `isCouple()`; staff with a `staffPhotoAccess` grant; any staff for an approved, ready, starred photo (the slideshow); any signed-in user for an approved (`visible`), ready photo while `config/live.galleryOpen == true` and `galleryKeepUntil` has not passed (end of day, IST) | Written only by `processGalleryPhoto`, `moderateGalleryPhoto` and `setGalleryCredit` |
 | `officialShots/{sha1}`, `officialPhotographers/{slug}`, `config/relay` | `read` | `isReviewer()` (`reviewOfficialShots`: the photographer lane, or coordinator and up). No client writes, admin included — written only by `relay`, `decideOfficialShots`, `updateRelaySettings`, `updateOfficialPhotographer` and the scheduled auto-approve. See [docs/face-search/Camera_Relay.md](docs/face-search/Camera_Relay.md) |
 | | `write` | `false` | |
+| `relayKeys/{keyId}` | *(none)* | **nobody** — not even admin | Photographers' relay keys: a name and a SHA-256, never the key. Only the three relay-key callables and the `relay` function touch it |
 | `galleryCredits/{uid}` | `get` | the guest whose uid it is. No list, no client writes, admin included | The guest's "by …" name; written only by `setGalleryCredit` |
 | `galleryEvents/{id}` | `create` | any signed-in user, for their own uid, a known `kind`, `createdAt == request.time`, fixed keys, `meta` limited to `src` and `size: 'web'`. No client read, update or delete, admin included | Read by `getGalleryAnalytics` only |
 | `galleryFavourites/{uid}_{photoId}` | `get/list/create/delete` | the guest whose uid is in the id; create only on a visible, ready photo. No update | Deleted with the photo by `onGalleryPhotoDeleted` |
@@ -286,7 +288,8 @@ The per-event albums that came before (`photos/{eventId}/…`, `albumSettings`, 
 | `getGalleryOriginal` | rank ≥ `couple`, or a coordinator with a live `staffPhotoAccess` grant | Returns a download URL for the full-resolution original |
 | `getGalleryDownload` | any signed-in user, anonymous included | A full-size, metadata-free copy of one approved, ready photo while the gallery is open (switched on and inside the keep date) and `config/live` has `downloadsEnabled` and `originalDownloads` on. Logs the download. See [docs/face-search/Gallery_Extras.md](docs/face-search/Gallery_Extras.md) |
 | `getGalleryAnalytics` | rank ≥ `couple` | Counts for the Gallery activity panel, read with the Admin SDK from `galleryEvents`, `faceSearchLog`, `galleryFavourites` and `galleryPhotos` |
-| `relay` | bearer `RELAY_TOKEN` (HTTP, not callable) | The on-site camera relay's API: `/ingest` a preview, `/wanted`, `/original`. No user account involved |
+| `relay` | bearer relay key, or the shared `RELAY_TOKEN` (HTTP, not callable) | The camera relay's API: `/ingest` a preview, `/wanted`, `/original`. No user account involved. A relay key acts only as the photographer on it; the token (organisers only) can act as any |
+| `createRelayKey`, `revokeRelayKey`, `listRelayKeys` | rank ≥ `admin` | One key per photographer for the relay on their own laptop. The key is returned once and stored only as a hash; revoking takes effect on its next request. The name on the key must match the photographer account's `cameras` |
 | `decideOfficialShots` | photographer lane, or rank ≥ `coordinator` | approve / keep / bin / restore / reopen / rescue official shots (`reject` = bin). Nothing it does deletes a frame; every action has an inverse (the review screen's Undo) |
 | `updateRelaySettings` | rank ≥ `couple` | Night auto-approve in `config/relay`: on/off, minutes, the IST night window |
 | `updateOfficialPhotographer` | rank ≥ `couple` | `officialPhotographers/{slug}.displayName`, the gallery's photo credit |

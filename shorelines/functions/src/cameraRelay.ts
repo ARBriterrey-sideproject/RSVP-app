@@ -3,7 +3,8 @@
  * Spec §4.6 of docs/rekognition-face-search-setup.md, translated to this
  * stack; docs/face-search/Camera_Relay.md says what changed and why.
  *
- *   camera ──SFTP──▶ relay laptop (shorelines/relay/relay_agent.py)
+ *   camera ──FTP──▶ the photographer's own laptop (shorelines/relay/
+ *     shorelines_relay.py; on an organiser-run Linux box, SFTP + relay_agent.py)
  *     keeps every original on its own disk, scores every frame, and sends a
  *     ~1600 px preview + scores — or, for a frame it scores as a likely
  *     reject, the scores alone (status "culled": no pixels leave the laptop)
@@ -29,9 +30,12 @@
  * `official-proxies/`, closed to every client and served by download-token
  * URL only, exactly like `gallery-derived/`.
  *
- * The relay holds one credential: a bearer token (`RELAY_TOKEN`). Bytes are
- * proxied through this function on purpose, so a venue laptop never holds a
- * service-account key that could write anywhere in the bucket.
+ * A relay laptop holds one credential: a bearer secret. On a photographer's
+ * own laptop that is their revocable relay key (relayKeys.ts), and the
+ * photographer comes from the key; on an organiser-run machine it may be the
+ * shared `RELAY_TOKEN` (break-glass). Bytes are proxied through this function
+ * on purpose, so no laptop ever holds a service-account key that could write
+ * anywhere in the bucket.
  */
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
@@ -41,6 +45,7 @@ import {
   type DocumentData,
   type DocumentReference,
   type DocumentSnapshot,
+  type Query,
   type QueryDocumentSnapshot,
   type Transaction,
 } from "firebase-admin/firestore";
@@ -76,12 +81,16 @@ import {
   storageTokenUrl,
   type Bucket,
 } from "./shared";
+import { relayKeyFrom } from "./relayKeys";
 
 const SHOTS = "officialShots";
 /** One doc per photographer: serialises their ingests and lists them for filters. */
 const PHOTOGRAPHERS = "officialPhotographers";
 
-/** A camera's SFTP account name becomes the slug (spec §4.6.2: photog1, photog2…). */
+/**
+ * The photographer's name on every shot: from their relay key, or on an
+ * organiser-run relay the camera account's folder (spec §4.6.2: photog1…).
+ */
 export const PHOTOGRAPHER_SLUG = /^[a-z0-9-]{1,32}$/;
 const SHA1 = /^[0-9a-f]{40}$/;
 
@@ -176,6 +185,20 @@ export function relayTokenMatches(header: unknown, expected: string | undefined)
 }
 
 /**
+ * Who is calling the relay. `token`: the shared RELAY_TOKEN, an organiser-run
+ * relay that may post for any photographer (named in each request). `key`: one
+ * photographer's laptop, which may only ever act as the photographer on its
+ * key — whatever the request says.
+ */
+export type RelayCaller = { kind: "token" } | { kind: "key"; keyId: string; photographer: string };
+
+export async function relayCallerFrom(header: unknown): Promise<RelayCaller | null> {
+  if (relayTokenMatches(header, process.env.RELAY_TOKEN)) return { kind: "token" };
+  const key = await relayKeyFrom(header);
+  return key ? { kind: "key", ...key } : null;
+}
+
+/**
  * The preview and review thumbnail's download tokens, derived from the shot's
  * sha1 under the relay secret rather than random. A relay that retries an
  * ingest whose first attempt is still running re-saves the same object, and a
@@ -228,6 +251,8 @@ function bounded(value: unknown, field: string, min: number, max: number): numbe
 }
 
 class BadRequest extends Error {}
+/** A relay key acting outside its own photographer's shots. */
+class Forbidden extends Error {}
 
 /* --------------------------------------------------------- relay routes -- */
 
@@ -347,13 +372,23 @@ async function savePreview(
   return { proxyPath, proxyUrl, thumbPath, thumbUrl };
 }
 
-async function ingest(req: Request, res: Response): Promise<void> {
+async function ingest(req: Request, res: Response, caller: RelayCaller): Promise<void> {
   const body = (req.body ?? {}) as IngestBody;
   const sha1 = typeof body.sha1 === "string" ? body.sha1.toLowerCase() : "";
   if (!SHA1.test(sha1)) throw new BadRequest("sha1 must be 40 hex characters");
-  const photographer = typeof body.photographer === "string" ? body.photographer : "";
-  if (!PHOTOGRAPHER_SLUG.test(photographer)) {
-    throw new BadRequest("photographer must be 1–32 of a-z, 0-9 and -");
+  let photographer: string;
+  if (caller.kind === "key") {
+    // The key names the photographer. The desktop relay leaves the name out;
+    // a body that gives one may repeat the key's but never name someone else.
+    if (body.photographer != null && body.photographer !== caller.photographer) {
+      throw new Forbidden(`this relay key belongs to ${caller.photographer}`);
+    }
+    photographer = caller.photographer;
+  } else {
+    photographer = typeof body.photographer === "string" ? body.photographer : "";
+    if (!PHOTOGRAPHER_SLUG.test(photographer)) {
+      throw new BadRequest("photographer must be 1–32 of a-z, 0-9 and -");
+    }
   }
   const phash = typeof body.phash === "string" ? body.phash.toLowerCase() : "";
   if (!isPhash(phash)) throw new BadRequest("phash must be 16 hex characters");
@@ -390,6 +425,10 @@ async function ingest(req: Request, res: Response): Promise<void> {
   const ref = db.collection(SHOTS).doc(sha1);
   const before = await ref.get();
   if (before.exists) {
+    if (caller.kind === "key" && before.get("photographer") !== caller.photographer) {
+      // Not theirs: no rescue preview onto it, and not even its status.
+      throw new Forbidden("that shot belongs to another photographer");
+    }
     if (!culled && typeof before.get("proxyPath") !== "string") {
       // A culled frame's preview arriving after a reviewer pressed Rescue.
       await rescued(ref, sha1, body.proxy_b64 as string, res);
@@ -510,7 +549,7 @@ async function ingest(req: Request, res: Response): Promise<void> {
         shots: FieldValue.increment(1),
         lastIngestAt: FieldValue.serverTimestamp(),
         // The gallery credits official photos "by <displayName>"; until the
-        // couple name the photographer, the SFTP account name stands in.
+        // couple name the photographer, the key's (or folder's) name stands in.
         ...(typeof lock.get("displayName") === "string" ? {} : { displayName: photographer }),
       },
       { merge: true }
@@ -571,18 +610,24 @@ async function rescued(
  * Rescue and is waiting to see the frame. Then approved originals, oldest
  * approval first. An old agent that predates `kind` only ever sees originals,
  * because it never culls and so nothing can be rescued.
+ *
+ * A photographer's laptop (relay key) is asked only for its own shots: it
+ * has no one else's originals, and needn't learn they exist. The shared
+ * token still sees everything.
  */
-async function wanted(res: Response): Promise<void> {
+async function wanted(res: Response, caller: RelayCaller): Promise<void> {
+  const mine = (query: Query): Query =>
+    caller.kind === "key" ? query.where("photographer", "==", caller.photographer) : query;
   const [previews, originals] = await Promise.all([
-    db
-      .collection(SHOTS)
-      .where("status", "==", "culled" satisfies ShotStatus)
-      .where("previewWanted", "==", true)
+    mine(
+      db
+        .collection(SHOTS)
+        .where("status", "==", "culled" satisfies ShotStatus)
+        .where("previewWanted", "==", true)
+    )
       .limit(WANTED_PAGE)
       .get(),
-    db
-      .collection(SHOTS)
-      .where("status", "==", "approved" satisfies ShotStatus)
+    mine(db.collection(SHOTS).where("status", "==", "approved" satisfies ShotStatus))
       .orderBy("reviewedAt", "asc")
       .limit(WANTED_PAGE)
       .get(),
@@ -604,7 +649,7 @@ async function wanted(res: Response): Promise<void> {
   });
 }
 
-async function original(req: Request, res: Response): Promise<void> {
+async function original(req: Request, res: Response, caller: RelayCaller): Promise<void> {
   const sha1 = String(req.query.sha1 ?? "").toLowerCase();
   if (!SHA1.test(sha1)) throw new BadRequest("sha1 must be 40 hex characters");
   const bytes: Buffer | undefined = req.rawBody;
@@ -628,6 +673,9 @@ async function original(req: Request, res: Response): Promise<void> {
   if (!snap.exists) {
     res.status(404).json({ error: "no such shot" });
     return;
+  }
+  if (caller.kind === "key" && snap.get("photographer") !== caller.photographer) {
+    throw new Forbidden("that shot belongs to another photographer");
   }
   const status = snap.get("status") as ShotStatus;
   if (status === "uploaded") {
@@ -674,10 +722,13 @@ async function original(req: Request, res: Response): Promise<void> {
 
 /**
  * The relay's whole API. `invoker: "public"` lets the request reach the code;
- * the bearer token is the gate, checked before any route. App Check doesn't
- * apply to a laptop script.
+ * the bearer secret is the gate, checked before any route: a photographer's
+ * relay key, or the shared RELAY_TOKEN. App Check doesn't apply to a laptop
+ * program.
  *
- *   GET  /health                    token check, nothing else
+ *   GET  /health                    credential check; with a relay key, also
+ *                                   names its photographer (the desktop
+ *                                   relay's setup reads it)
  *   POST /ingest                    JSON: metadata + base64 preview, or a culled
  *                                   frame's metadata alone; idempotent by sha1;
  *                                   a rescued frame's preview comes this way too
@@ -695,25 +746,40 @@ export const relay = onRequest(
     concurrency: 8,
   },
   async (req, res) => {
-    if (!relayTokenMatches(req.get("authorization"), process.env.RELAY_TOKEN)) {
+    res.set("Cache-Control", "no-store");
+    let caller: RelayCaller | null;
+    try {
+      // Read on every request, so a revoked key stops at its next one.
+      caller = await relayCallerFrom(req.get("authorization"));
+    } catch (error) {
+      logger.error("relay auth lookup failed", { error: String(error) });
+      res.status(500).json({ error: "internal" });
+      return;
+    }
+    if (!caller) {
       res.set("WWW-Authenticate", "Bearer").status(401).json({ error: "unauthorized" });
       return;
     }
-    res.set("Cache-Control", "no-store");
     const route = `${req.method} ${req.path.replace(/\/+$/, "") || "/"}`;
     try {
       switch (route) {
         case "GET /health":
-          res.status(200).json({ ok: true, time: new Date().toISOString() });
+          res.status(200).json({
+            ok: true,
+            time: new Date().toISOString(),
+            ...(caller.kind === "key"
+              ? { photographer: caller.photographer, keyId: caller.keyId }
+              : {}),
+          });
           return;
         case "POST /ingest":
-          await ingest(req, res);
+          await ingest(req, res, caller);
           return;
         case "GET /wanted":
-          await wanted(res);
+          await wanted(res, caller);
           return;
         case "POST /original":
-          await original(req, res);
+          await original(req, res, caller);
           return;
         default:
           res.status(404).json({ error: `no route ${route}` });
@@ -721,6 +787,10 @@ export const relay = onRequest(
     } catch (error) {
       if (error instanceof BadRequest) {
         res.status(400).json({ error: error.message });
+        return;
+      }
+      if (error instanceof Forbidden) {
+        res.status(403).json({ error: error.message });
         return;
       }
       logger.error("relay request failed", { route, error: String(error) });
