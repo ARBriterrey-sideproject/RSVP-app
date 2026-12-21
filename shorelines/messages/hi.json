@@ -768,6 +768,7 @@
   },
   "galleryExtras": {
     "filterFavourites": "पसंदीदा",
+    "filterMine": "मेरी",
     "emptyFavourites": "किसी भी फ़ोटो पर दिल दबाएँ, वह यहाँ रहेगी।",
     "favourite": "पसंदीदा में जोड़ें",
     "unfavourite": "पसंदीदा से हटाएँ",

@@ -1,6 +1,7 @@
 import "server-only";
 
 import { applyOverlay } from "@/content/overlay";
+import { isPreviewMode, withPreviewFeatures } from "./preview";
 import { getWeddingConfig } from "@/content/wedding";
 import type { WeddingConfig, WeddingOverlay } from "@/content/schema";
 
@@ -71,6 +72,13 @@ function overlayUrl(): string | null {
 export async function getWeddingOverlay(
   options: ReadOptions = {}
 ): Promise<WeddingOverlay | null> {
+  const overlay = await readStoredOverlay(options);
+  // Guest routes on a preview deployment see every feature on. The dashboard
+  // (`fresh`) always sees what is stored, so it can never save the flags back.
+  return !options.fresh && isPreviewMode() ? withPreviewFeatures(overlay) : overlay;
+}
+
+async function readStoredOverlay(options: ReadOptions): Promise<WeddingOverlay | null> {
   const url = overlayUrl();
   if (!url) return null;
 

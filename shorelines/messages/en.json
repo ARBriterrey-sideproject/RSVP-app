@@ -654,6 +654,7 @@
   },
   "galleryExtras": {
     "filterFavourites": "Favourites",
+    "filterMine": "Mine",
     "emptyFavourites": "Tap the heart on any photo to keep it here.",
     "favourite": "Add to favourites",
     "unfavourite": "Remove from favourites",

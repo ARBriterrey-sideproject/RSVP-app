@@ -51,7 +51,6 @@ import {
   dayKey,
   eventsForTier,
   mealsForEvents,
-  rsvpHref,
   scheduleTimeline,
   tierCode,
   type Tier,
@@ -193,23 +192,22 @@ function PollMiniRow({ poll }: { poll: Poll }) {
 const SONG_REQUEST_CUTOFF_MS = 30 * 60 * 1000;
 
 /**
- * What a guest sees in the banner's place when `submitSongRequest` would only
- * refuse them: no verified session, or no reply to be attending anything with.
+ * What a guest sees in the queue's place when `submitSongRequest` would only
+ * refuse them: signed out, or holding only an anonymous session. No RSVP is
+ * needed (assertCanUseSongQueue in functions/src/index.ts), so the way in is
+ * the venue sign-in at /join, which brings them back here afterwards.
  */
-function SongRequestRsvpPrompt({ tier, t }: { tier: Tier; t: Lookup }) {
+function SongRequestSignInPrompt({ tier, t }: { tier: Tier; t: Lookup }) {
   return (
     <Card className="px-5 py-4.5">
       <p className="font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-soft">
         {t("songRequests.title")}
       </p>
-      <p className="mt-1.5 font-sans text-[13px] leading-[1.5] text-driftwood-soft">
-        {t("songRequests.rsvpFirst")}
-      </p>
       <Link
-        href={rsvpHref(tier)}
-        className="mt-1 inline-block py-1.5 font-sans text-[13px] font-medium text-coral-ink underline underline-offset-4"
+        href={`/join?next=${encodeURIComponent(`/today?tier=${tierCode(tier)}`)}`}
+        className="mt-1.5 inline-block py-1.5 font-sans text-[13px] font-medium text-coral-ink underline underline-offset-4"
       >
-        {t("songRequests.rsvpCta")}
+        {t("songRequests.signIn")}
       </Link>
     </Card>
   );
@@ -759,7 +757,7 @@ export function TodayScreen({
               )}
               {songEvent && songRequestsOpen && (
                 <div id={SONG_SECTION_ID} className="scroll-mt-4">
-                  {verified && perEventAttendance ? (
+                  {verified ? (
                     <SongQueue
                       key={songOpenRequest}
                       defaultOpen={songOpenRequest > 0}
@@ -769,7 +767,7 @@ export function TodayScreen({
                       t={t}
                     />
                   ) : (
-                    <SongRequestRsvpPrompt tier={effectiveTier} t={t} />
+                    <SongRequestSignInPrompt tier={effectiveTier} t={t} />
                   )}
                 </div>
               )}

@@ -183,11 +183,11 @@ test.describe("/today after the Track A cleanup", () => {
     await expect(page.getByRole("link", { name: /Get directions/ })).toHaveCount(0);
     await expect(page.getByRole("link", { name: /View schedule/ })).toHaveCount(0);
 
-    // Opens the existing song UI: for a guest with no verified reply that is
-    // the RSVP prompt, scrolled into view.
+    // Opens the existing song UI: for a signed-out guest that is the venue
+    // sign-in prompt, scrolled into view.
     await page.getByRole("button", { name: "Song requests", exact: true }).click();
     await expect(
-      page.getByText("Confirm your RSVP first, then you can request a song.")
+      page.getByRole("link", { name: "Sign in to request a song" })
     ).toBeInViewport();
   });
 
@@ -205,11 +205,12 @@ test.describe("/today after the Track A cleanup", () => {
   });
 });
 
-// The song banner used to offer its form to anyone, and a guest with no
-// verified reply only learnt otherwise from the server's English refusal.
+// Any real sign-in may use the queue — no RSVP needed, so walk-ins who sign in
+// through the venue QR (/join) can request (assertCanUseSongQueue). Signed-out
+// and anonymous guests are pointed at /join instead of the form.
 test.describe("song requests inside the wedding window", () => {
   const LIVE = "/today?tier=f&asOf=2026-12-29T11:00:00%2B05:30";
-  const RSVP_FIRST = "Confirm your RSVP first, then you can request a song.";
+  const SIGN_IN = "Sign in to request a song";
 
   /** From "Which days?" through to a stored reply. */
   async function sendReply(page: Page) {
@@ -247,8 +248,7 @@ test.describe("song requests inside the wedding window", () => {
 
     await page.goto(LIVE);
     await readStarted;
-    await expect(page.getByText(RSVP_FIRST)).toHaveCount(0);
-    await expect(page.getByRole("link", { name: "Go to RSVP" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: SIGN_IN })).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: /See the queue/ })
     ).toHaveCount(0);
@@ -259,32 +259,30 @@ test.describe("song requests inside the wedding window", () => {
     await expect(
       page.getByRole("button", { name: /See the queue/ })
     ).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByText(RSVP_FIRST)).toHaveCount(0);
+    await expect(page.getByRole("link", { name: SIGN_IN })).toHaveCount(0);
   });
 
-  test("points to the RSVP until there is a verified reply", async ({
+  test("asks a signed-out guest to sign in, and takes a request with no reply", async ({
     page,
   }) => {
-    // Signed out.
+    // Signed out: the venue sign-in, which comes back to Today afterwards.
     await page.goto(LIVE);
-    await expect(page.getByText(RSVP_FIRST)).toBeVisible({ timeout: 15_000 });
+    const signIn = page.getByRole("link", { name: SIGN_IN });
+    await expect(signIn).toBeVisible({ timeout: 15_000 });
     await expect(
       page.getByRole("button", { name: /See the queue/ })
     ).not.toBeAttached();
-    await page.getByRole("link", { name: "Go to RSVP" }).click();
-    await expect(page).toHaveURL(/\/rsvp\?tier=f/);
+    await expect(signIn).toHaveAttribute(
+      "href",
+      `/join?next=${encodeURIComponent("/today?tier=f")}`
+    );
 
-    // Verified, but nothing sent yet.
+    // Verified, but no reply sent: a walk-in. The queue is theirs to use.
+    await page.goto("/rsvp?tier=f");
     await verifyPhone(page, freshPhone());
     await expect(page.getByRole("heading", { name: "Which days?" })).toBeVisible({
       timeout: 15_000,
     });
-    await page.goto(LIVE);
-    await expect(page.getByText(RSVP_FIRST)).toBeVisible({ timeout: 15_000 });
-
-    // Replied: the form is there and the server accepts the request.
-    await page.goto("/rsvp?tier=f");
-    await sendReply(page);
 
     await page.goto(LIVE);
     // The Up next card's button opens the queue already expanded.
@@ -295,7 +293,7 @@ test.describe("song requests inside the wedding window", () => {
       "aria-expanded",
       "true"
     );
-    await expect(page.getByText(RSVP_FIRST)).not.toBeAttached();
+    await expect(page.getByRole("link", { name: SIGN_IN })).not.toBeAttached();
     // No real iTunes lookup from the test: a failed search still lets the
     // guest send the title as typed.
     await page.route("**/itunes.apple.com/**", (route) => route.abort());

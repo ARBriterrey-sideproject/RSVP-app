@@ -49,9 +49,9 @@ import { UploadOnboarding } from "./UploadOnboarding";
 /**
  * One scrolling page, in the order a guest meets it: Upload, then the photos
  * they just shared (with their optional name above them), then everyone's
- * photos to heart. "Find me" — the selfie search — is the only other view.
+ * photos to heart. "Mine" — the selfie face search — is the gallery's third
+ * chip, next to Everyone's and Favourites (GalleryView).
  */
-type View = "photos" | "find";
 
 export function PhotosScreen({
   tier,
@@ -104,8 +104,6 @@ export function PhotosScreen({
   }, []);
 
   const showFind = galleryOpen && faceSearchOpen;
-  const [chosenView, setView] = useState<View>("photos");
-  const view: View = showFind ? chosenView : "photos";
 
   const queue = useUploadQueue(uploadsOpen ? uid : null);
 
@@ -118,9 +116,9 @@ export function PhotosScreen({
   const [everyone, setEveryone] = useState<GalleryPhoto[] | null>(null);
   const [galleryError, setGalleryError] = useState(false);
   useEffect(() => {
-    if (!uid || !galleryOpen || view !== "photos") return;
+    if (!uid || !galleryOpen) return;
     return subscribeGallery({ kind: "guest" }, setEveryone, () => setGalleryError(true));
-  }, [uid, galleryOpen, view]);
+  }, [uid, galleryOpen]);
 
   const favourites = useFavourites(uid);
   const terms = useTermsGate(uid);
@@ -134,9 +132,9 @@ export function PhotosScreen({
     logGalleryEventOnce("qr_open", "qr_open", { meta: { src: "qr" } });
   }, [uid, fromQr]);
   useEffect(() => {
-    if (!uid || !galleryOpen || view !== "photos") return;
+    if (!uid || !galleryOpen) return;
     logGalleryEventOnce("gallery_open", "gallery_open", fromQr ? { meta: { src: "qr" } } : {});
-  }, [uid, galleryOpen, view, fromQr]);
+  }, [uid, galleryOpen, fromQr]);
 
   const locale = useLocale();
   const keepUntilLabel = useMemo(() => {
@@ -173,92 +171,76 @@ export function PhotosScreen({
           </p>
         ) : null}
 
-        {showFind ? (
-          <div className="mt-4 inline-flex rounded-pill bg-shell p-1">
-            {(["photos", "find"] as const).map((option) => (
-              <button
-                key={option}
-                type="button"
-                onClick={() => setView(option)}
-                aria-pressed={view === option}
-                className={`rounded-pill px-4 py-1.5 font-sans text-[13px] font-medium transition-colors ${
-                  view === option ? "bg-deeptide text-foam" : "text-deeptide"
-                }`}
-              >
-                {option === "find" ? t("tabFind") : t("tabPhotos")}
-              </button>
-            ))}
-          </div>
-        ) : null}
       </header>
 
       <div
         className="flex-1 overflow-y-auto px-6"
         style={{ paddingBottom: BOTTOM_TAB_BAR_HEIGHT + 24 }}
       >
-        {view === "find" ? (
-          <FindMe
-            downloads={downloads}
-            consentVersion={config.photos?.faceSearch?.consentVersion ?? "v1"}
-            retainUntil={config.photos?.faceSearch?.retainUntil ?? ""}
-            contact={config.photos?.faceSearch?.contact ?? ""}
-          />
-        ) : (
-          <>
-            {uploadsOpen ? (
-              <UploadCard
-                queue={queue}
-                uid={uid}
-                tier={effectiveTier}
-                termsAccepted={terms.accepted}
-                acceptTerms={terms.accept}
-              />
-            ) : (
-              <p className="rounded-card bg-card px-5 py-4 font-sans text-[13px] leading-snug text-driftwood-soft">
-                {t("share.closed")}
-              </p>
-            )}
+        <>
+          {uploadsOpen ? (
+            <UploadCard
+              queue={queue}
+              uid={uid}
+              tier={effectiveTier}
+              termsAccepted={terms.accepted}
+              acceptTerms={terms.accept}
+            />
+          ) : (
+            <p className="rounded-card bg-card px-5 py-4 font-sans text-[13px] leading-snug text-driftwood-soft">
+              {t("share.closed")}
+            </p>
+          )}
 
-            {hasMine ? (
-              <section data-testid="my-photos" className="pt-9">
-                <SectionHeading>{t("mine.title")}</SectionHeading>
-                {uid && uploadsOpen ? (
-                  <div className="mb-3">
-                    <CreditPrompt
-                      key={uid}
-                      credit={credit}
-                      suggested={rsvpName}
-                      onSaved={setCredit}
+          {hasMine ? (
+            <section data-testid="my-photos" className="pt-9">
+              <SectionHeading>{t("mine.title")}</SectionHeading>
+              {uid && uploadsOpen ? (
+                <div className="mb-3">
+                  <CreditPrompt
+                    key={uid}
+                    credit={credit}
+                    suggested={rsvpName}
+                    onSaved={setCredit}
+                  />
+                </div>
+              ) : null}
+              <MyPhotos mine={mine ?? []} favourites={favourites} />
+            </section>
+          ) : null}
+
+          {galleryOpen ? (
+            <section className="pt-9">
+              <SectionHeading>{t("gallery.title")}</SectionHeading>
+              <p className="-mt-1 mb-3 font-sans text-[12.5px] leading-snug text-driftwood-soft">
+                {t("gallery.heartHint")}
+              </p>
+              <GalleryView
+                photos={everyone}
+                events={tierEvents}
+                allEvents={config.events}
+                error={galleryError}
+                photographerUrl={config.photos?.photographerGalleryUrl}
+                favourites={favourites}
+                downloads={downloads}
+                mine={
+                  showFind ? (
+                    <FindMe
+                      downloads={downloads}
+                      consentVersion={config.photos?.faceSearch?.consentVersion ?? "v1"}
+                      retainUntil={config.photos?.faceSearch?.retainUntil ?? ""}
+                      contact={config.photos?.faceSearch?.contact ?? ""}
                     />
-                  </div>
-                ) : null}
-                <MyPhotos mine={mine ?? []} favourites={favourites} />
-              </section>
-            ) : null}
-
-            {galleryOpen ? (
-              <section className="pt-9">
-                <SectionHeading>{t("gallery.title")}</SectionHeading>
-                <p className="-mt-1 mb-3 font-sans text-[12.5px] leading-snug text-driftwood-soft">
-                  {t("gallery.heartHint")}
-                </p>
-                <GalleryView
-                  photos={everyone}
-                  events={tierEvents}
-                  allEvents={config.events}
-                  error={galleryError}
-                  photographerUrl={config.photos?.photographerGalleryUrl}
-                  favourites={favourites}
-                  downloads={downloads}
-                />
-              </section>
-            ) : (
-              <p className="mt-6 text-center font-sans text-[12.5px] leading-snug text-driftwood-faint">
-                {t("share.galleryLater")}
-              </p>
-            )}
-          </>
-        )}
+                  ) : undefined
+                }
+              />
+            </section>
+          ) : (
+            <p className="mt-6 text-center font-sans text-[12.5px] leading-snug text-driftwood-faint">
+              {t("share.galleryLater")}
+            </p>
+          )}
+        </>
       </div>
     </AppShell>
   );

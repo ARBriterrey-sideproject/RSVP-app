@@ -17,7 +17,7 @@
  * hearted photo the couple later hide drops out of the list by itself.
  */
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import type { WeddingEvent } from "@/content/schema";
 import type { GalleryPhoto } from "@/lib/firebase/gallery";
@@ -26,7 +26,7 @@ import { Lightbox } from "./Lightbox";
 import { HeartButton, type DownloadPolicy } from "./PhotoActions";
 import type { Favourites } from "./useFavourites";
 
-type Filter = "all" | "favourites";
+type Filter = "all" | "favourites" | "mine";
 
 export function GalleryView({
   photos,
@@ -36,6 +36,7 @@ export function GalleryView({
   photographerUrl,
   favourites,
   downloads,
+  mine,
 }: {
   /** Visible, processed photos — the guest feed. `null` while loading. */
   photos: GalleryPhoto[] | null;
@@ -47,13 +48,19 @@ export function GalleryView({
   photographerUrl?: string;
   favourites: Favourites;
   downloads: DownloadPolicy;
+  /**
+   * The "Mine" tab: the selfie face search (FindMe), rendered in place of the
+   * grid. Left out when face search is off, which drops the chip with it.
+   */
+  mine?: ReactNode;
 }) {
   const t = useTranslations("photos");
   const tExtras = useTranslations("galleryExtras");
   // "Your uploads" used to be a filter here; the guest's own photos now sit
   // in their own section above the gallery (PhotosScreen), so it's gone.
   const [filter, setFilter] = useState<Filter>("all");
-  const options: Filter[] = ["all", "favourites"];
+  const options: Filter[] = mine ? ["all", "favourites", "mine"] : ["all", "favourites"];
+  const active: Filter = filter === "mine" && !mine ? "all" : filter;
   const [open, setOpen] = useState<number | null>(null);
 
   const feed = useMemo(() => {
@@ -93,21 +100,27 @@ export function GalleryView({
             key={option}
             type="button"
             onClick={() => setFilter(option)}
-            aria-pressed={filter === option}
+            aria-pressed={active === option}
             className={`rounded-pill px-3.5 py-2 font-sans text-[13px] font-medium transition-colors ${
-              filter === option
+              active === option
                 ? "bg-deeptide text-foam"
                 : "border border-deeptide/30 text-deeptide"
             }`}
           >
             {option === "favourites"
               ? tExtras("filterFavourites")
-              : t("gallery.filterAll")}
+              : option === "mine"
+                ? tExtras("filterMine")
+                : t("gallery.filterAll")}
           </button>
         ))}
       </div>
 
-      {error ? (
+      {active === "mine" ? (
+        <div data-testid="gallery-mine" className="mt-4">
+          {mine}
+        </div>
+      ) : error ? (
         <p className="pt-8 text-center font-sans text-sm text-coral-ink">
           {t("gallery.loadFailed")}
         </p>
