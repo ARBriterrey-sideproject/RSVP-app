@@ -187,10 +187,20 @@
       "phoneTitle": "Find your photos",
       "phoneIntro": "Verify your mobile number first — the same one you replied with. It keeps your searches yours.",
       "consentTitle": "Find my photos with a selfie",
-      "consentBody": "To show you the photos you appear in, we compare your selfie with faces detected in this wedding’s photos. Your selfie is used once for this search and is not saved. The wedding photos are processed so that faces can be matched; this face data is kept only until {retainUntil} and then deleted. You can hide any photo of you, or ask us to delete your data, by contacting {contact}.",
       "contactFallback": "the couple",
       "agree": "Agree and continue",
-      "declineNote": "Not comfortable? Skip this — the whole gallery is still yours to browse.",
+      "consent": {
+        "steps": {
+          "take": "Take one selfie to find the photos you’re in",
+          "once": "Your selfie is compared once, then thrown away — never stored",
+          "adults": "Only faces of adults are searchable; children’s faces are skipped",
+          "control": "You can hide any photo of you, or ask for your face data to be deleted",
+          "retain": "Face data is deleted by {retainUntil}"
+        },
+        "contact": "To ask for deletion, contact {contact}.",
+        "adult": "I’m 18 or over",
+        "notNow": "Not now"
+      },
       "selfieTitle": "Take a selfie",
       "tipLight": "Face the light.",
       "tipAlone": "Only you in the frame.",
@@ -212,6 +222,7 @@
       "errors": {
         "verify_phone": "Verify your mobile number to search.",
         "consent_required": "Please read and agree to the note above first.",
+        "adult_required": "Please confirm you’re 18 or over.",
         "paused": "Photo search is paused right now. Try again later.",
         "no_face": "We couldn’t see a face. Retake the selfie with only your face in frame, in good light.",
         "unreadable": "We couldn’t read that picture. Try taking the selfie again.",

@@ -4,7 +4,8 @@
  * "Find my photos with a selfie" — the guest half of docs/Face_Search_Build.md.
  *
  * Four screens, in order: phone (only for an anonymous session — the search
- * is tied to a verified number, like an RSVP), consent (the v1 text, once per
+ * is tied to a verified number, like an RSVP), consent (five single-line cards
+ * in the upload onboarding's style, ending in the "18 or over" tick; once per
  * uid and version), the selfie, and the results. The server checks every one
  * of those again; this component only decides what to show.
  *
@@ -16,6 +17,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { onAuthStateChanged, type User } from "firebase/auth";
+import { CalendarClock, Camera, EyeOff, ShieldCheck, UserCheck } from "lucide-react";
 import { getFirebase } from "@/lib/firebase/client";
 import {
   findMyPhotos,
@@ -31,7 +33,17 @@ import {
 } from "@/lib/firebase/faceSearch";
 import { StepPhone } from "@/components/rsvp/steps/StepPhone";
 import { Lightbox } from "./Lightbox";
+import { OnboardingCard, ProgressDots, StepCard } from "./OnboardingParts";
 import type { DownloadPolicy } from "./PhotoActions";
+
+/** The consent run, one line each; the last also carries the tick and the button. */
+const CONSENT_STEPS = [
+  { key: "take", Icon: Camera },
+  { key: "once", Icon: ShieldCheck },
+  { key: "adults", Icon: UserCheck },
+  { key: "control", Icon: EyeOff },
+  { key: "retain", Icon: CalendarClock },
+] as const;
 
 type Stage = "phone" | "consent" | "selfie" | "searching" | "results";
 
@@ -70,6 +82,8 @@ export function FindMe({
   const [result, setResult] = useState<FaceSearchResult | null>(null);
   const [refusal, setRefusal] = useState<FaceSearchRefusal | "generic" | null>(null);
   const [busy, setBusy] = useState(false);
+  // "Not now" folds the consent run away until the guest asks for it again.
+  const [declined, setDeclined] = useState(false);
 
   const stage: Stage | null =
     user === undefined
@@ -84,16 +98,16 @@ export function FindMe({
               ? "results"
               : "selfie";
 
-  async function agree() {
+  async function agree(adult: true) {
     if (!user) return;
     setBusy(true);
     setRefusal(null);
     try {
-      await setFaceSearchConsent({ version: consentVersion });
+      await setFaceSearchConsent({ version: consentVersion, adult });
       rememberConsent(user.uid, consentVersion);
       setConsented(true);
-    } catch {
-      setRefusal("generic");
+    } catch (error) {
+      setRefusal(refusalOf(error) ?? "generic");
     } finally {
       setBusy(false);
     }
@@ -148,25 +162,23 @@ export function FindMe({
       {stage === "phone" ? (
         <StepPhone title={t("phoneTitle")} intro={t("phoneIntro")} showLanguageSwitcher={false} />
       ) : stage === "consent" ? (
-        <section className="rounded-card border border-driftwood/[0.08] bg-foam px-5 py-5">
-          <h2 className="font-serif text-xl text-deeptide">{t("consentTitle")}</h2>
-          <p className="mt-2 font-sans text-[13.5px] leading-relaxed text-driftwood">
-            {t("consentBody", { retainUntil: retainLabel, contact: contact || t("contactFallback") })}
-          </p>
-          <div className="mt-5 flex flex-col gap-2.5">
-            <button
-              type="button"
-              onClick={agree}
-              disabled={busy}
-              className="w-full rounded-pill bg-coral py-3.5 font-sans text-[15px] font-medium text-foam disabled:opacity-60"
-            >
-              {t("agree")}
-            </button>
-          </div>
-          <p className="mt-3 text-center font-sans text-[12px] leading-snug text-driftwood-faint">
-            {t("declineNote")}
-          </p>
-        </section>
+        declined ? (
+          <button
+            type="button"
+            onClick={() => setDeclined(false)}
+            className="w-full rounded-pill border border-deeptide/30 py-3 font-sans text-[14px] font-medium text-deeptide"
+          >
+            {t("consentTitle")}
+          </button>
+        ) : (
+          <ConsentRun
+            retainUntil={retainLabel}
+            contact={contact || t("contactFallback")}
+            busy={busy}
+            onAccept={agree}
+            onDecline={() => setDeclined(true)}
+          />
+        )
       ) : stage === "searching" ? (
         <p className="pt-10 text-center font-sans text-sm text-driftwood-soft" role="status">
           {t("searching")}
@@ -194,6 +206,98 @@ export function FindMe({
         </button>
       ) : null}
     </div>
+  );
+}
+
+function ConsentRun({
+  retainUntil,
+  contact,
+  busy,
+  onAccept,
+  onDecline,
+}: {
+  /** Already formatted for the guest's language. */
+  retainUntil: string;
+  contact: string;
+  busy: boolean;
+  onAccept: (adult: true) => void;
+  onDecline: () => void;
+}) {
+  const t = useTranslations("photos.find");
+  const tOnboarding = useTranslations("photos.onboarding");
+  const [step, setStep] = useState(0);
+  const [adult, setAdult] = useState(false);
+  const last = step === CONSENT_STEPS.length - 1;
+  const current = CONSENT_STEPS[step];
+
+  return (
+    <section aria-label={t("consentTitle")}>
+      <div className="relative min-h-[188px]">
+        <OnboardingCard step={step}>
+          <StepCard
+            Icon={current.Icon}
+            line={t(`consent.steps.${current.key}`, { retainUntil })}
+            index={step}
+            total={CONSENT_STEPS.length}
+          />
+          {last ? (
+            <div className="mt-4 text-center">
+              <p className="font-sans text-[13px] leading-snug text-driftwood-soft">
+                {t("consent.contact", { contact })}
+              </p>
+              <label className="mt-4 flex items-center justify-center gap-3 font-sans text-[14px] leading-snug text-driftwood">
+                <input
+                  type="checkbox"
+                  checked={adult}
+                  onChange={(event) => setAdult(event.target.checked)}
+                  className="h-5 w-5 flex-none accent-deeptide"
+                />
+                <span>{t("consent.adult")}</span>
+              </label>
+            </div>
+          ) : null}
+        </OnboardingCard>
+      </div>
+
+      <ProgressDots count={CONSENT_STEPS.length} active={step} />
+
+      <div className="mt-5 flex items-center gap-3">
+        {step > 0 ? (
+          <button
+            type="button"
+            onClick={() => setStep((s) => s - 1)}
+            className="rounded-pill px-4 py-3.5 font-sans text-[14px] font-medium text-deeptide"
+          >
+            {tOnboarding("back")}
+          </button>
+        ) : null}
+        {last ? (
+          <button
+            type="button"
+            disabled={!adult || busy}
+            onClick={() => onAccept(true)}
+            className="flex-1 rounded-pill bg-coral py-3.5 font-sans text-[15px] font-medium text-foam transition-colors hover:bg-coral-deep disabled:opacity-50"
+          >
+            {t("agree")}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setStep((s) => s + 1)}
+            className="flex-1 rounded-pill bg-deeptide py-3.5 font-sans text-[15px] font-medium text-foam transition-colors hover:bg-deeptide-deep"
+          >
+            {tOnboarding("next")}
+          </button>
+        )}
+      </div>
+      <button
+        type="button"
+        onClick={onDecline}
+        className="mx-auto mt-3 block px-4 py-2 font-sans text-[13px] text-driftwood-faint underline underline-offset-4"
+      >
+        {t("consent.notNow")}
+      </button>
+    </section>
   );
 }
 

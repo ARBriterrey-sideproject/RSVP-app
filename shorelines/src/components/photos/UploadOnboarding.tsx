@@ -16,10 +16,9 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Camera, Heart, Images, Trophy, X } from "lucide-react";
 import { tierCode, type Tier } from "@/content/wedding";
-import { CARD_SHADOW } from "@/components/levels";
+import { OnboardingCard, ProgressDots, StepCard } from "./OnboardingParts";
 
 const STEPS = [
   { key: "share", Icon: Camera },
@@ -42,7 +41,6 @@ export function UploadOnboarding({
   onAccept: () => void;
 }) {
   const t = useTranslations("photos.onboarding");
-  const reduce = useReducedMotion();
   const [step, setStep] = useState(0);
   const [agreed, setAgreed] = useState(false);
   const last = step === STEPS.length;
@@ -91,39 +89,21 @@ export function UploadOnboarding({
         </div>
 
         <div className="relative mt-4 min-h-[188px]">
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.div
-              key={step}
-              initial={reduce ? { opacity: 0 } : { opacity: 0, x: 24 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={reduce ? { opacity: 0 } : { opacity: 0, x: -24 }}
-              transition={{ duration: 0.22, ease: "easeOut" }}
-              data-testid="onboarding-card"
-              className={`rounded-card bg-card px-5 py-6 ${CARD_SHADOW}`}
-            >
-              {last ? (
-                <TermsCard tier={tier} agreed={agreed} onAgreed={setAgreed} />
-              ) : (
-                <StepCard
-                  Icon={STEPS[step].Icon}
-                  line={t(`steps.${STEPS[step].key}`)}
-                  index={step}
-                />
-              )}
-            </motion.div>
-          </AnimatePresence>
+          <OnboardingCard step={step}>
+            {last ? (
+              <TermsCard tier={tier} agreed={agreed} onAgreed={setAgreed} />
+            ) : (
+              <StepCard
+                Icon={STEPS[step].Icon}
+                line={t(`steps.${STEPS[step].key}`)}
+                index={step}
+                total={STEPS.length}
+              />
+            )}
+          </OnboardingCard>
         </div>
 
-        <div className="mt-5 flex justify-center gap-1.5" aria-hidden>
-          {[...STEPS, null].map((_, index) => (
-            <span
-              key={index}
-              className={`h-1.5 rounded-full transition-all ${
-                index === step ? "w-5 bg-deeptide" : "w-1.5 bg-hairline"
-              }`}
-            />
-          ))}
-        </div>
+        <ProgressDots count={STEPS.length + 1} active={step} />
 
         <div className="mt-5 flex items-center gap-3">
           {step > 0 ? (
@@ -155,28 +135,6 @@ export function UploadOnboarding({
           )}
         </div>
       </div>
-    </div>
-  );
-}
-
-function StepCard({
-  Icon,
-  line,
-  index,
-}: {
-  Icon: typeof Camera;
-  line: string;
-  index: number;
-}) {
-  return (
-    <div className="flex flex-col items-center text-center">
-      <span className="flex h-14 w-14 items-center justify-center rounded-full bg-deeptide/10 text-deeptide">
-        <Icon className="h-6 w-6" aria-hidden />
-      </span>
-      <span className="mt-2 font-sans text-[11px] font-medium tabular-nums text-driftwood-faint">
-        {index + 1} / {STEPS.length}
-      </span>
-      <p className="mt-3 font-serif text-[22px] leading-snug text-deeptide">{line}</p>
     </div>
   );
 }
