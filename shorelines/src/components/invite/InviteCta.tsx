@@ -25,6 +25,9 @@ import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { rsvpHref, type Tier } from "@/content/wedding";
 import { useGuestRsvp } from "@/components/today/useGuestRsvp";
+import { useFamilyCode } from "@/components/today/useFamilyVisit";
+import { FamilyReplyCard } from "@/components/invite/FamilyReplyCard";
+import { landingCta } from "@/lib/guest/familyVisit";
 
 const CTA_CLASS =
   "rounded-pill bg-coral p-4 font-sans text-[14.5px] font-medium leading-none tracking-[0.04em] text-foam shadow-[0_8px_22px_rgba(226,138,118,0.4)] transition-colors hover:bg-coral-deep";
@@ -39,6 +42,28 @@ export function InviteCta({ tier }: { tier: Tier }) {
   // their *stored* tier, which is the one the server fixed at first submission
   // and cannot be widened by editing the address bar.
   const href = rsvpHref(storedTier ?? tier);
+
+  // A device that opened a family invite and has no reply of its own is shown
+  // the family's reply, not a way into the form — see `familyVisit.ts`.
+  const familyCode = useFamilyCode();
+  const mode = landingCta({
+    code: familyCode,
+    loaded,
+    hasReply: perEventAttendance !== null,
+  });
+
+  if (mode === "wait") {
+    // Same footprint as the button, so nothing jumps when the card lands.
+    return <div aria-hidden className="h-[46px]" />;
+  }
+
+  if (mode === "family" && familyCode) {
+    return (
+      <div className="animate-fade-in rounded-card border border-driftwood/[0.08] bg-foam px-5 py-4.5 text-center">
+        <FamilyReplyCard code={familyCode} />
+      </div>
+    );
+  }
 
   if (!loaded || !perEventAttendance) {
     return (

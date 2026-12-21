@@ -57,6 +57,8 @@
     "pausedBody": "The couple have paused the room for now. The coordinators are still a message away.",
     "verifyToJoin": "Verify your number to join",
     "verifyBody": "Anyone can read along. To post, confirm your mobile number first.",
+    "joinVenue": "Sign in to join the chat",
+    "joinVenueBody": "Anyone can read along. Sign in with Google or your phone number to post — this isn’t an RSVP.",
     "report": "Report",
     "reported": "Reported — thank you",
     "errors": {

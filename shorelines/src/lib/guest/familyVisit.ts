@@ -110,3 +110,42 @@ export function familyView(input: {
   }
   return { hideRsvp: true, showFamilyCard: loaded, code };
 }
+
+/**
+ * Where the landing's one call to action should go for this visitor. Pure, for
+ * the same reason `familyView` is.
+ *
+ *  - holding a code, lookup pending → "wait": the plain CTA would be a tap
+ *    straight to /rsvp for exactly the person the code says shouldn't, so the
+ *    landing holds the space empty until the lookup settles
+ *  - a code and no reply            → "family"
+ *  - a reply of their own           → "replied" (the existing card)
+ *  - neither                        → "rsvp" (today's button)
+ */
+export function landingCta(input: {
+  code: string | null;
+  loaded: boolean;
+  hasReply: boolean;
+}): "wait" | "family" | "replied" | "rsvp" {
+  const { code, loaded, hasReply } = input;
+  if (loaded && hasReply) return "replied";
+  if (!code) return "rsvp";
+  return loaded ? "family" : "wait";
+}
+
+/** The venue sign-in, not an RSVP: `/join` is the live-features door. */
+export const FAMILY_CHAT_JOIN_HREF = "/join?next=/chat";
+
+/**
+ * Where chat's "join" link points. Everyone but a remembered family device with
+ * no reply keeps the verify-on-/rsvp path; that device is sent to `/join`,
+ * which signs in without asking for a reply.
+ */
+export function chatJoinTarget(input: {
+  family: boolean;
+  rsvpHref: string;
+}): { href: string; family: boolean } {
+  return input.family
+    ? { href: FAMILY_CHAT_JOIN_HREF, family: true }
+    : { href: input.rsvpHref, family: false };
+}

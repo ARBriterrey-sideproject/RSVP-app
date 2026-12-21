@@ -37,6 +37,7 @@ import { BOTTOM_TAB_BAR_HEIGHT } from "@/components/nav/BottomTabBar";
 import { GuestSignOut } from "@/components/auth/GuestSignOut";
 import { Card, GROUP_GAP, PlainList, SectionHeading } from "@/components/levels";
 import { AppShell } from "@/components/layout/AppShell";
+import { FamilyReplyCard } from "@/components/invite/FamilyReplyCard";
 import { LocationCard } from "@/components/invite/LocationCard";
 import { MorphSurface } from "@/components/ui/morph-surface";
 import { Palm } from "@/components/motifs";
@@ -183,18 +184,7 @@ export function UpcomingScreen({
             <SectionHeading>{t("reply.title")}</SectionHeading>
             {family.showFamilyCard && family.code ? (
               <Card className="px-5 py-4.5">
-                <p className="font-sans text-[14px] font-medium leading-[1.4] text-deeptide">
-                  {t("reply.family.heading")}
-                </p>
-                <p className="mt-1.5 font-sans text-[13px] leading-[1.55] text-driftwood-soft">
-                  {t("reply.family.body")}
-                </p>
-                <Link
-                  href={`/i/${family.code}`}
-                  className="mt-3.5 block rounded-pill bg-deeptide px-3 py-3 text-center font-sans text-[13px] font-medium text-foam"
-                >
-                  {t("reply.family.cta")}
-                </Link>
+                <FamilyReplyCard code={family.code} />
               </Card>
             ) : (
             <Card className="px-5 py-4.5">

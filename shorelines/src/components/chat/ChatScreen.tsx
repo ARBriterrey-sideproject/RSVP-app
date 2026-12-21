@@ -38,6 +38,8 @@ import { onSnapshot } from "firebase/firestore";
 import { BOTTOM_TAB_BAR_HEIGHT } from "@/components/nav/BottomTabBar";
 import { AppShell } from "@/components/layout/AppShell";
 import { useGuestRsvp } from "@/components/today/useGuestRsvp";
+import { useFamilyVisit } from "@/components/today/useFamilyVisit";
+import { chatJoinTarget } from "@/lib/guest/familyVisit";
 import { getFirebase } from "@/lib/firebase/client";
 import { isVerified, watchGuestSession } from "@/lib/firebase/guestSession";
 import {
@@ -165,6 +167,14 @@ export function ChatScreen({
 
   const { storedTier, guestName, loaded, perEventAttendance } = useGuestRsvp();
   const remote = isRemoteGuest({ loaded, perEventAttendance });
+  // A remembered family device with no reply of its own is not sent to /rsvp to
+  // "verify" — that is the form the family page exists to keep it out of. It
+  // goes to the venue sign-in instead. See `familyVisit.ts`.
+  const family = useFamilyVisit({ loaded, hasReply: perEventAttendance !== null });
+  const joinLink = chatJoinTarget({
+    family: family.showFamilyCard,
+    rsvpHref: rsvpHref(storedTier ?? tier),
+  });
 
   useEffect(() => {
     const { auth } = getFirebase();
@@ -330,12 +340,14 @@ export function ChatScreen({
         ) : activeTab === "group" && authSettled && !verified ? (
           <div className="pb-2 text-center">
             <Link
-              href={rsvpHref(storedTier ?? tier)}
+              href={joinLink.href}
               className="inline-block rounded-full bg-deeptide px-5 py-2.5 text-sm font-medium text-sand"
             >
-              {t("verifyToJoin")}
+              {joinLink.family ? t("joinVenue") : t("verifyToJoin")}
             </Link>
-            <p className="mt-1 text-xs text-driftwood-faint">{t("verifyBody")}</p>
+            <p className="mt-1 text-xs text-driftwood-faint">
+              {joinLink.family ? t("joinVenueBody") : t("verifyBody")}
+            </p>
           </div>
         ) : showComposer ? (
           <>
