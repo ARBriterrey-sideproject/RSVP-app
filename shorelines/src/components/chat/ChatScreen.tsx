@@ -165,12 +165,16 @@ export function ChatScreen({
   const composerRef = useRef<HTMLDivElement | null>(null);
   const [composerHeight, setComposerHeight] = useState(0);
 
-  const { storedTier, guestName, loaded, perEventAttendance } = useGuestRsvp();
+  const { storedTier, guestName, loaded, failed, perEventAttendance } = useGuestRsvp();
   const remote = isRemoteGuest({ loaded, perEventAttendance });
   // A remembered family device with no reply of its own is not sent to /rsvp to
   // "verify" — that is the form the family page exists to keep it out of. It
   // goes to the venue sign-in instead. See `familyVisit.ts`.
-  const family = useFamilyVisit({ loaded, hasReply: perEventAttendance !== null });
+  const family = useFamilyVisit({
+    loaded,
+    failed,
+    hasReply: perEventAttendance !== null,
+  });
   const joinLink = chatJoinTarget({
     family: family.showFamilyCard,
     rsvpHref: rsvpHref(storedTier ?? tier),

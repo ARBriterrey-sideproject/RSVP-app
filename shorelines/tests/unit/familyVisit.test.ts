@@ -7,8 +7,12 @@ import {
   familyView,
   isShareCode,
   landingCta,
+  LOOKUP_TIMEOUT_MS,
+  lookupSettled,
+  probeInvite,
   readFamilyCode,
   rememberFamilyCode,
+  settleFamilyCode,
 } from "@/lib/guest/familyVisit";
 import { clearReplied, markReplied } from "@/lib/guest/replied";
 
@@ -198,5 +202,85 @@ describe("chatJoinTarget", () => {
     expect(divert(CODE, false)).toBe("/join?next=/chat");
     expect(divert(CODE, true)).toBe(rsvp);
     expect(divert(null, false)).toBe(rsvp);
+  });
+});
+
+describe("a deleted invite", () => {
+  let env: ReturnType<typeof stubBrowser>;
+  beforeEach(() => {
+    env = stubBrowser();
+    rememberFamilyCode(CODE);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("a successful read that finds nothing clears the remembered code", async () => {
+    const probe = await probeInvite(async () => false);
+    expect(probe).toBe("missing");
+    settleFamilyCode(CODE, probe);
+    expect(readFamilyCode()).toBeNull();
+    expect(env.events).toContain(FAMILY_CODE_EVENT);
+  });
+
+  it("a failed read keeps the code — a dropped signal isn't a deleted invite", async () => {
+    const probe = await probeInvite(async () => {
+      throw new Error("unavailable");
+    });
+    expect(probe).toBe("unknown");
+    settleFamilyCode(CODE, probe);
+    expect(readFamilyCode()).toBe(CODE);
+  });
+
+  it("an invite that still exists keeps the code", async () => {
+    const probe = await probeInvite(async () => true);
+    expect(probe).toBe("exists");
+    settleFamilyCode(CODE, probe);
+    expect(readFamilyCode()).toBe(CODE);
+  });
+
+  it("clearing one family's code leaves a different family's alone", () => {
+    settleFamilyCode(OTHER, "missing");
+    expect(readFamilyCode()).toBe(CODE);
+  });
+
+  it("once cleared the landing offers the normal RSVP button", async () => {
+    const before = landingCta({ code: readFamilyCode(), loaded: true, hasReply: false });
+    expect(before).toBe("family");
+    settleFamilyCode(CODE, await probeInvite(async () => false));
+    const after = landingCta({ code: readFamilyCode(), loaded: true, hasReply: false });
+    expect(after).toBe("rsvp");
+  });
+});
+
+describe("a reply lookup that never answers", () => {
+  it("is unsettled until it loads, fails, or times out", () => {
+    const base = { loaded: false, failed: false, timedOut: false };
+    expect(lookupSettled(base)).toBe(false);
+    expect(lookupSettled({ ...base, loaded: true })).toBe(true);
+    expect(lookupSettled({ ...base, failed: true })).toBe(true);
+    expect(lookupSettled({ ...base, timedOut: true })).toBe(true);
+  });
+
+  it("waits about four seconds, not forever", () => {
+    expect(LOOKUP_TIMEOUT_MS).toBe(4000);
+  });
+
+  it("falls back to the family card when a code is remembered", () => {
+    const settled = lookupSettled({ loaded: false, failed: true, timedOut: false });
+    expect(landingCta({ code: CODE, loaded: settled, hasReply: false })).toBe("family");
+    const timedOut = lookupSettled({ loaded: false, failed: false, timedOut: true });
+    expect(landingCta({ code: CODE, loaded: timedOut, hasReply: false })).toBe("family");
+  });
+
+  it("falls back to the normal button when no code is remembered", () => {
+    const settled = lookupSettled({ loaded: false, failed: false, timedOut: true });
+    expect(landingCta({ code: null, loaded: settled, hasReply: false })).toBe("rsvp");
+  });
+
+  it("never reports a blank placeholder once settled", () => {
+    for (const code of [CODE, null]) {
+      for (const hasReply of [false, true]) {
+        expect(landingCta({ code, loaded: true, hasReply })).not.toBe("wait");
+      }
+    }
   });
 });

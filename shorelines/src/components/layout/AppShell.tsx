@@ -59,6 +59,7 @@ function RememberedFamilyTabBar({
   useValidateFamilyCode(code);
   const view = useFamilyVisit({
     loaded: guest.loaded,
+    failed: guest.failed,
     hasReply: guest.perEventAttendance !== null,
   });
   return <BottomTabBar {...props} hideRsvp={props.hideRsvp || view.hideRsvp} />;

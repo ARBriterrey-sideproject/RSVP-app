@@ -149,3 +149,46 @@ export function chatJoinTarget(input: {
     ? { href: FAMILY_CHAT_JOIN_HREF, family: true }
     : { href: input.rsvpHref, family: false };
 }
+
+/** How long a family device waits on its own reply lookup before moving on. */
+export const LOOKUP_TIMEOUT_MS = 4000;
+
+/**
+ * Has the reply lookup given an answer we can act on? A lookup that failed
+ * (offline, blocked) or has been silent past `LOOKUP_TIMEOUT_MS` counts: the
+ * alternative is a blank space on the landing for as long as the venue has no
+ * signal. A settled-by-failure lookup reads as "no reply of its own", so the
+ * device falls back to the family card if it holds a code, else the plain
+ * button — the same two outcomes as a lookup that simply found nothing.
+ */
+export function lookupSettled(input: {
+  loaded: boolean;
+  failed: boolean;
+  timedOut: boolean;
+}): boolean {
+  return input.loaded || input.failed || input.timedOut;
+}
+
+/** What one read of `invites/<code>` told us. */
+export type InviteProbe = "exists" | "missing" | "unknown";
+
+/**
+ * Classify a read of the invite doc. Only a read that *succeeds* and finds
+ * nothing is "missing"; a thrown read — offline, permission, network — is
+ * "unknown", because forgetting the family on a dropped signal would hand the
+ * RSVP path back to a relative at the venue.
+ */
+export async function probeInvite(
+  read: () => Promise<boolean>
+): Promise<InviteProbe> {
+  try {
+    return (await read()) ? "exists" : "missing";
+  } catch {
+    return "unknown";
+  }
+}
+
+/** Forget `code` once its invite is known to be gone; anything else keeps it. */
+export function settleFamilyCode(code: string, probe: InviteProbe): void {
+  if (probe === "missing") clearFamilyCode(code);
+}

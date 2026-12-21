@@ -25,7 +25,11 @@ import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { rsvpHref, type Tier } from "@/content/wedding";
 import { useGuestRsvp } from "@/components/today/useGuestRsvp";
-import { useFamilyCode } from "@/components/today/useFamilyVisit";
+import {
+  useFamilyCode,
+  useLookupSettled,
+  useValidateFamilyCode,
+} from "@/components/today/useFamilyVisit";
 import { FamilyReplyCard } from "@/components/invite/FamilyReplyCard";
 import { landingCta } from "@/lib/guest/familyVisit";
 
@@ -34,8 +38,8 @@ const CTA_CLASS =
 
 export function InviteCta({ tier }: { tier: Tier }) {
   const t = useTranslations("landing");
-  const { storedTier, guestName, partySize, perEventAttendance, loaded } =
-    useGuestRsvp();
+  const guest = useGuestRsvp();
+  const { storedTier, guestName, partySize, perEventAttendance, loaded } = guest;
 
   // The tier rides along in the href. Without it the RSVP falls back to `full`
   // and a narrow invite quietly widens itself. A guest who has replied gets
@@ -46,9 +50,17 @@ export function InviteCta({ tier }: { tier: Tier }) {
   // A device that opened a family invite and has no reply of its own is shown
   // the family's reply, not a way into the form — see `familyVisit.ts`.
   const familyCode = useFamilyCode();
+  // The remembered invite may have been deleted since: ask the server, and let
+  // the code go if it's gone, so the landing falls back to the normal button
+  // rather than showing a family whose page now says "not found". A failed read
+  // keeps the code — see `useValidateFamilyCode`.
+  useValidateFamilyCode(familyCode);
+  // A lookup that failed or went quiet must not leave the placeholder up for
+  // good — see `lookupSettled`.
+  const settled = useLookupSettled(guest);
   const mode = landingCta({
     code: familyCode,
-    loaded,
+    loaded: settled,
     hasReply: perEventAttendance !== null,
   });
 

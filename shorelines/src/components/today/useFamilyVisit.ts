@@ -9,14 +9,17 @@
  * card swaps in — while the server snapshot stays null so hydration agrees.
  */
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { doc, getDoc } from "firebase/firestore";
 import { getFirebase } from "@/lib/firebase/client";
 import {
   FAMILY_CODE_EVENT,
-  clearFamilyCode,
+  LOOKUP_TIMEOUT_MS,
   familyView,
+  lookupSettled,
+  probeInvite,
   readFamilyCode,
+  settleFamilyCode,
 } from "@/lib/guest/familyVisit";
 
 function subscribe(onChange: () => void): () => void {
@@ -32,10 +35,45 @@ export function useFamilyCode(): string | null {
   return useSyncExternalStore(subscribe, readFamilyCode, () => null);
 }
 
-/** Pass the two facts `useGuestRsvp` already gives each screen. */
-export function useFamilyVisit(guest: { loaded: boolean; hasReply: boolean }) {
+/**
+ * True once `loaded` has stayed false for `LOOKUP_TIMEOUT_MS`. Starts no timer
+ * for a lookup that has already settled.
+ */
+function useLookupTimeout(loaded: boolean): boolean {
+  const [timedOut, setTimedOut] = useState(false);
+  useEffect(() => {
+    if (loaded) return;
+    const id = window.setTimeout(() => setTimedOut(true), LOOKUP_TIMEOUT_MS);
+    return () => window.clearTimeout(id);
+  }, [loaded]);
+  return timedOut;
+}
+
+/**
+ * The lookup as a screen should read it: settled by an answer, by a failure, or
+ * by running out of patience — never "pending" forever.
+ */
+export function useLookupSettled(guest: {
+  loaded: boolean;
+  failed?: boolean;
+}): boolean {
+  const timedOut = useLookupTimeout(guest.loaded);
+  return lookupSettled({
+    loaded: guest.loaded,
+    failed: guest.failed === true,
+    timedOut,
+  });
+}
+
+/** Pass the facts `useGuestRsvp` already gives each screen. */
+export function useFamilyVisit(guest: {
+  loaded: boolean;
+  hasReply: boolean;
+  failed?: boolean;
+}) {
   const code = useFamilyCode();
-  return familyView({ code, loaded: guest.loaded, hasReply: guest.hasReply });
+  const settled = useLookupSettled(guest);
+  return familyView({ code, loaded: settled, hasReply: guest.hasReply });
 }
 
 /**
@@ -49,13 +87,11 @@ export function useValidateFamilyCode(code: string | null): void {
     if (!code) return;
     let live = true;
     (async () => {
-      try {
+      const probe = await probeInvite(async () => {
         const { db } = getFirebase();
-        const snap = await getDoc(doc(db, "invites", code));
-        if (live && !snap.exists()) clearFamilyCode(code);
-      } catch {
-        // Offline or blocked: keep what we remember.
-      }
+        return (await getDoc(doc(db, "invites", code))).exists();
+      });
+      if (live) settleFamilyCode(code, probe);
     })();
     return () => {
       live = false;

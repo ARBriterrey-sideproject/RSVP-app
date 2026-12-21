@@ -17,7 +17,11 @@ import {
 import { getFirebase } from "@/lib/firebase/client";
 import { eventCopy, override } from "@/i18n/weddingCopy";
 import { useLocaleTag } from "@/i18n/useLocaleTag";
-import { isShareCode, rememberFamilyCode } from "@/lib/guest/familyVisit";
+import {
+  isShareCode,
+  rememberFamilyCode,
+  settleFamilyCode,
+} from "@/lib/guest/familyVisit";
 import { inferTier } from "@/lib/wedding/inferTier";
 import { inviteDays } from "@/lib/wedding/inviteDays";
 import { AppShell } from "@/components/layout/AppShell";
@@ -320,6 +324,11 @@ function useInvite(
 
         const data = snap.data();
         if (!snap.exists() || !data) {
+          // A read that *succeeded* and found nothing: the invite is gone, so
+          // a device that remembered it must stop being sent here. (The catch
+          // below shows the same page but never forgets — that is only a bad
+          // connection.)
+          settleFamilyCode(shareCode, "missing");
           setState("missing");
           return;
         }

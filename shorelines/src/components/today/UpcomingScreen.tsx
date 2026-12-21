@@ -68,13 +68,14 @@ export function UpcomingScreen({
   // at mount is enough for a number that changes once a night.
   const [now] = useState(() => initialNow ?? new Date());
 
-  const { storedTier, guestName, partySize, perEventAttendance, recoveryCode, loaded } =
+  const { storedTier, guestName, partySize, perEventAttendance, recoveryCode, loaded, failed } =
     useGuestRsvp();
   const effectiveTier = storedTier ?? tier;
   // A device that opened a family invite and has no reply of its own is shown
   // the family's reply in place of the "Reply now" card — see familyVisit.ts.
   const family = useFamilyVisit({
     loaded,
+    failed,
     hasReply: perEventAttendance !== null,
   });
 
