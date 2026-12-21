@@ -11,6 +11,7 @@ storage in place but nothing sends it yet (see "Photos of you" below).
 | Bell with per-type toggles (every screen with a tab bar, plus /polls) | `shorelines/src/components/push/PushBell.tsx`, mounted in `AppShell` |
 | Card logic, iOS detection, device memory (pure, unit-tested) | `shorelines/src/lib/push/state.ts` |
 | Browser half: service worker, FCM token, callables | `shorelines/src/lib/push/client.ts`, `usePush.ts` |
+| Which invite a device can say its guest is on | `shorelines/src/lib/guest/inviteTier.ts` |
 | Showing the notification and opening the link | `shorelines/public/sw.js` (`push`, `notificationclick`) |
 | Callables, poll trigger, song schedule, FCM sender | `shorelines/functions/src/notifications.ts` |
 | Invite tiers and tier links, as the functions know them | `shorelines/functions/src/tiers.ts` |
@@ -54,10 +55,16 @@ Nothing shows until a key exists. No key has been created.
   Sign out", and turning everything off, take the device off the list and end
   the browser's own push subscription.
 - **Invites.** Nobody is pinged about something their invite leaves out. The
-  tier stored on a guest's reply decides which events they hear about, and
-  their links carry its code (`/polls?tier=w`, `/today?tier=r`), because
-  `/polls` trusts the link. A subscriber with no reply has no stored tier: they
-  hear about every event and get a bare link, which shows the full invite.
+  tier on a guest's reply decides which events they hear about. Until they
+  reply, it's the tier of the invite link they came in on, which their device
+  saves with the subscription (`pushSubscriptions.tier`). Their links carry its
+  code (`/polls?tier=w`, `/today?tier=r`), because `/polls` trusts the link.
+  - The device saves `full` only when the page was opened on `?tier=f` from
+    outside the app (`shorelines/src/lib/guest/inviteTier.ts`). A bare visit
+    and the venue QR also end up on `?tier=f`, and that says nothing about the
+    guest's invite. A save without a tier keeps the one already stored.
+  - With neither a reply nor a saved tier (a walk-in from the venue QR), they
+    hear about every event and get a bare link, which shows the full invite.
 - **Poll results.** When a poll goes `open` → `closed`, the `prefs.polls`
   subscribers who can see that poll on `/polls` get "Poll results are in" + the
   question. That means the poll's event is on their invite, and they haven't
