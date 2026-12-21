@@ -292,8 +292,8 @@ The per-event albums that came before (`photos/{eventId}/…`, `albumSettings`, 
 | `updateOfficialPhotographer` | rank ≥ `couple` | `officialPhotographers/{slug}.displayName`, the gallery's photo credit |
 | `savePushSubscription` | any signed-in user, anonymous included (not a photographer account; a DJ only while `djGuestFeatures` is on) | Saves this device's FCM token, `{polls, songs, photos}` prefs and locale under the caller's own uid. Tokens deduped, newest 5 kept; a token saved under a new uid is taken off any other |
 | `removePushSubscription` | any signed-in user | Takes one token off the caller's own subscription only; the doc goes with its last token |
-| `notifyPollResults` | Firestore trigger on `polls/{id}` | Not callable. A poll going `open` → `closed` pings every subscriber with `prefs.polls`, once per close (`notificationLog`) |
-| `notifySongRequestsOpen` | scheduled, every 5 minutes | Not callable. Once per (event, start time), when now is in [start − 3 h, start − 30 min): subscribers with `prefs.songs` attending that event, plus those with no reply (walk-ins). Hidden events and switched-off queues are skipped |
+| `notifyPollResults` | Firestore trigger on `polls/{id}` | Not callable. A poll going `open` → `closed` pings the `prefs.polls` subscribers who can see it on `/polls` (its event is on their stored tier and they haven't declined everything; no reply counts as the full invite), once per close (`notificationLog`). Polls nobody voted on, on hidden events, or closed after the live window are skipped |
+| `notifySongRequestsOpen` | scheduled, every 5 minutes | Not callable. Once per (event, start time), when now is in [start − 3 h, start − 30 min): subscribers with `prefs.songs` attending that event on an invite that includes it, plus those with no reply (walk-ins). Hidden events and switched-off queues are skipped |
 | `setStaffPhotoAccess` | rank ≥ `admin` | Writes or deletes `staffPhotoAccess/{identity}`. A grant for a couple/admin identity is accepted but never read, since they already pass by rank |
 
 ---
