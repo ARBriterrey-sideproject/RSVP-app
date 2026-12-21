@@ -33,9 +33,9 @@ export function isTier(value: unknown): value is Tier {
 }
 
 /**
- * Whether an invite of this tier includes the event. No tier means no reply,
- * so nothing narrower than the whole invite is known: the pages show such a
- * guest everything too (`resolveTier` falls back to `full`).
+ * Whether an invite of this tier includes the event. No tier means nobody has
+ * told us (no reply, and no invite link seen): the pages show such a guest
+ * everything too (`resolveTier` falls back to `full`).
  */
 export function tierIncludes(tier: Tier | null, eventId: string): boolean {
   if (!Object.prototype.hasOwnProperty.call(EVENT_TIERS, eventId)) return false;

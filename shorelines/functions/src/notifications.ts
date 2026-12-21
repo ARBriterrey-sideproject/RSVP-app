@@ -8,11 +8,13 @@
  * functions are the only readers and writers, so no token ever sits in a
  * guest-readable document:
  *
- *   pushSubscriptions/{uid}  { tokens, prefs: {polls, songs, photos}, locale, updatedAt }
+ *   pushSubscriptions/{uid}  { tokens, prefs: {polls, songs, photos}, locale, tier?, updatedAt }
  *                            tokens: FCM registration tokens, deduped, newest
  *                            last, at most MAX_TOKENS_PER_UID. A token lives
  *                            under one uid only: saving it under a new uid
  *                            (anonymous → phone-verified) takes it off the old.
+ *                            tier: the invite the guest was on when they saved,
+ *                            absent if their device couldn't tell.
  *   notificationLog/{key}    { kind, ..., recipients, sent, failed, pruned }
  *                            One row per notification, created with .create()
  *                            *before* sending. A retried trigger or two
@@ -28,10 +30,11 @@
  * Who can subscribe: any signed-in account, anonymous included — poll voters
  * and photo uploaders sign in anonymously and never verify a number.
  *
- * A ping never mentions something the guest's invite leaves out. Their stored
- * tier decides who hears about which event, and the link carries it
- * (`/polls?tier=w`), because /polls trusts the link. A subscriber with no
- * reply has no stored tier: they get what a bare link shows, everything.
+ * A ping never mentions something the guest's invite leaves out. The tier on
+ * their reply decides which events they hear about, else the tier saved with
+ * the subscription, and the link carries it (`/polls?tier=w`), because /polls
+ * trusts the link. With neither (a walk-in from the venue QR, who never had an
+ * invite link) they hear about everything and get a bare link.
  *
  * ── Photos of you (not built) ─────────────────────────────────────────────
  * `prefs.photos` is stored (always false today; the toggle is hidden) so the
@@ -216,6 +219,8 @@ export interface Subscriber {
   tokens: string[];
   prefs: PushPrefs;
   locale: PushLocale;
+  /** The invite saved with the subscription. Only counts until they reply. */
+  savedTier: Tier | null;
 }
 
 export function parseSubscriber(uid: string, data: DocumentData | undefined): Subscriber | null {
@@ -226,7 +231,13 @@ export function parseSubscriber(uid: string, data: DocumentData | undefined): Su
   if (tokens.length === 0) return null;
   const raw = (data.prefs ?? {}) as Record<string, unknown>;
   const prefs = Object.fromEntries(PUSH_TYPES.map((type) => [type, raw[type] === true])) as PushPrefs;
-  return { uid, tokens, prefs, locale: isPushLocale(data.locale) ? data.locale : "en" };
+  return {
+    uid,
+    tokens,
+    prefs,
+    locale: isPushLocale(data.locale) ? data.locale : "en",
+    savedTier: isTier(data.tier) ? data.tier : null,
+  };
 }
 
 /** Everyone who said yes to `type`, with at least one live token. */
@@ -237,7 +248,7 @@ export async function loadSubscribers(type: PushType): Promise<Subscriber[]> {
     .filter((s): s is Subscriber => s !== null && s.prefs[type]);
 }
 
-/** A subscriber matched to their reply: the tier it stored, or null with no reply. */
+/** A subscriber matched to the invite they're on, null when nothing says which. */
 export interface Recipient extends Subscriber {
   tier: Tier | null;
 }
@@ -254,8 +265,10 @@ async function loadReplies(uids: readonly string[]): Promise<Map<string, Documen
   return replies;
 }
 
-function replyTier(reply: DocumentData | null | undefined): Tier | null {
-  return isTier(reply?.tier) ? reply.tier : null;
+/** Their own reply always decides; the saved invite only stands in for a missing one. */
+function tierOf(sub: Subscriber, reply: DocumentData | null | undefined): Tier | null {
+  if (!reply) return sub.savedTier;
+  return isTier(reply.tier) ? reply.tier : null;
 }
 
 function attendanceOf(reply: DocumentData): Record<string, unknown> {
@@ -448,7 +461,7 @@ export function guestWindowEndMs(live: DocumentData): number {
  * Who hears a poll's results: the polls subscribers /polls would show it to.
  * That page lists the polls of the events on the guest's invite, and shows a
  * guest who declined every ceremony a note instead of any poll (isRemoteGuest
- * in src/lib/guest/remote.ts). With no reply it shows every event's polls.
+ * in src/lib/guest/remote.ts). With no reply it goes by the invite link alone.
  */
 export function pollRecipients(
   subscribers: readonly Subscriber[],
@@ -459,7 +472,7 @@ export function pollRecipients(
   for (const sub of subscribers) {
     if (!sub.prefs.polls) continue;
     const reply = replies.get(sub.uid);
-    const tier = replyTier(reply);
+    const tier = tierOf(sub, reply);
     if (!tierIncludes(tier, eventId)) continue;
     if (reply) {
       const answers = Object.values(attendanceOf(reply));
@@ -588,9 +601,9 @@ export function songEventsDue(
 
 /**
  * Who hears that an event's song requests are open: songs subscribers coming
- * to it per their reply, plus subscribers with no reply at all — walk-ins at
- * the venue, who can use the queue without an RSVP. A reply that says no to
- * this event, or whose invite doesn't include it, is left out.
+ * to it per their reply, plus subscribers with no reply at all, who can use the
+ * queue without an RSVP. Nobody whose invite leaves the event out, replied or
+ * not, and nobody whose reply says no to it.
  */
 export function songRecipients(
   subscribers: readonly Subscriber[],
@@ -601,8 +614,9 @@ export function songRecipients(
   for (const sub of subscribers) {
     if (!sub.prefs.songs) continue;
     const reply = replies.get(sub.uid);
-    const tier = replyTier(reply);
-    if (reply && (attendanceOf(reply)[eventId] !== true || !tierIncludes(tier, eventId))) continue;
+    const tier = tierOf(sub, reply);
+    if (!tierIncludes(tier, eventId)) continue;
+    if (reply && attendanceOf(reply)[eventId] !== true) continue;
     recipients.push({ ...sub, tier });
   }
   return recipients;
@@ -700,6 +714,10 @@ function parsePrefs(value: unknown): PushPrefs {
  * signed-in account, anonymous included. The token moves off any other uid it
  * was saved under, so one phone never hears the same thing twice after its
  * guest verifies a number.
+ *
+ * `tier` is the invite the guest is on, sent only when their device knows it.
+ * A save without one keeps the one already stored. Client-claimed, so it can
+ * only ever choose which pings they get; submitRsvp never reads it.
  */
 export const savePushSubscription = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
@@ -709,14 +727,17 @@ export const savePushSubscription = onCall(
     rejectPhotographer(request.auth);
     await rejectDjIfGuestOff(request.auth);
 
-    const { token: rawToken, prefs: rawPrefs, locale } = (request.data ?? {}) as {
+    const { token: rawToken, prefs: rawPrefs, locale, tier } = (request.data ?? {}) as {
       token?: unknown;
       prefs?: unknown;
       locale?: unknown;
+      tier?: unknown;
     };
     const token = parseToken(rawToken);
     const prefs = parsePrefs(rawPrefs);
     assert(isPushLocale(locale), "locale must be en, hi, kn or or");
+    const claimedTier = tier ?? null;
+    assert(claimedTier === null || isTier(claimedTier), "tier is not a recognised invite tier");
 
     const ref = db.collection(SUBSCRIPTIONS).doc(uid);
     await db.runTransaction(async (tx) => {
@@ -725,10 +746,12 @@ export const savePushSubscription = onCall(
         (t): t is string => typeof t === "string" && t !== token
       );
       const tokens = [...current, token].slice(-MAX_TOKENS_PER_UID);
+      const knownTier = claimedTier ?? (snap.get("tier") as unknown);
       tx.set(ref, {
         tokens,
         prefs,
         locale,
+        ...(isTier(knownTier) ? { tier: knownTier } : {}),
         updatedAt: FieldValue.serverTimestamp(),
       });
     });

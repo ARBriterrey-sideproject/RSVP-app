@@ -56,7 +56,8 @@ async function seedSub(
   uid: string,
   tokens: string[],
   prefs: { polls?: boolean; songs?: boolean; photos?: boolean },
-  locale = "en"
+  locale = "en",
+  tier?: string
 ) {
   await adminDb()
     .collection(SUBS)
@@ -65,9 +66,16 @@ async function seedSub(
       tokens,
       prefs: { polls: false, songs: false, photos: false, ...prefs },
       locale,
+      ...(tier ? { tier } : {}),
       updatedAt: new Date(),
     });
 }
+
+/** Each token's label (see fcmToken) and the link it was sent. */
+const linksSent = (transport: RecordingTransport) =>
+  Object.fromEntries(
+    transport.calls.flatMap((call) => call.tokens.map((token) => [token.split(":")[0], call.payload.link]))
+  );
 
 async function seedReply(
   uid: string,
@@ -168,6 +176,11 @@ describe("savePushSubscription", () => {
       { ...good, prefs: { polls: true, songs: true, chat: true } },
       { ...good, locale: "fr" },
       { ...good, locale: undefined },
+      { ...good, tier: "r" }, // the link's letter, not the tier
+      { ...good, tier: "vip" },
+      { ...good, tier: "" },
+      { ...good, tier: ["full"] },
+      { ...good, tier: 1 },
     ];
     for (const data of cases) {
       const res = await callFunction("savePushSubscription", data, token);
@@ -196,6 +209,25 @@ describe("savePushSubscription", () => {
     );
     expect(res.status).toBe(200);
     expect((await subscription(uid))?.prefs).toEqual({ polls: false, songs: true, photos: false });
+  });
+
+  it("keeps the invite's tier through a save that doesn't name one, and updates it with one that does", async () => {
+    const uid = freshUid("push-tier");
+    const auth = forgedToken(uid, ANON);
+    const save = async (extra: object) => {
+      expect((await callFunction("savePushSubscription", { ...valid(), ...extra }, auth)).status).toBe(200);
+      return (await subscription(uid))?.tier;
+    };
+    expect(await save({})).toBeUndefined();
+    expect(await save({ tier: "reception_only" })).toBe("reception_only");
+    expect(await save({})).toBe("reception_only");
+    expect(await save({ tier: null, prefs: { polls: false, songs: true } })).toBe("reception_only");
+    expect(await save({ tier: "wedding_only" })).toBe("wedding_only");
+
+    // A refused save changes nothing.
+    const bad = await callFunction("savePushSubscription", { ...valid(), tier: "everything" }, auth);
+    expect(bad.error?.status).toBe("INVALID_ARGUMENT");
+    expect((await subscription(uid))?.tier).toBe("wedding_only");
   });
 
   it("dedupes tokens and keeps the newest five", async () => {
@@ -315,11 +347,12 @@ describe("songEventsDue", () => {
 describe("songRecipients", () => {
   it("is songs subscribers coming to the event, plus those with no reply at all", () => {
     const { songRecipients } = lib();
-    const sub = (uid: string, songs = true) => ({
+    const sub = (uid: string, songs = true, savedTier: "full" | "reception_only" | null = null) => ({
       uid,
       tokens: [fcmToken(uid)],
       prefs: { polls: true, songs, photos: false },
       locale: "en" as const,
+      savedTier,
     });
     const replies = new Map<string, DocumentData | null>([
       ["coming", { tier: "full", perEventAttendance: { sangeet: true } }],
@@ -339,6 +372,8 @@ describe("songRecipients", () => {
         sub("walk-in"),
         sub("never-looked-up"),
         sub("coming-polls-only", false),
+        sub("no-reply-full", true, "full"),
+        sub("no-reply-reception", true, "reception_only"),
       ],
       replies,
       "sangeet"
@@ -347,6 +382,7 @@ describe("songRecipients", () => {
       ["coming", "full"],
       ["walk-in", null],
       ["never-looked-up", null],
+      ["no-reply-full", "full"],
     ]);
   });
 });
@@ -422,6 +458,31 @@ describe("runSongRequestNotifications", () => {
     expect(third.key).toBe(`songs_sangeet_${movedStart}`);
     expect(third.summary?.sent).toBe(4);
     expect(moved.calls.find((c) => c.tokens.includes(fcmToken("walkin")))!.payload.body).toMatch(/7:00\s?pm/i);
+  });
+
+  it("goes by the invite link of a guest who hasn't replied, and by the reply once there is one", async () => {
+    const { runSongRequestNotifications } = lib();
+    await setLive({});
+    // No reply: a reception-only invite doesn't include the Sangeet.
+    await seedSub(freshUid("saved-r"), [fcmToken("savedReception")], { songs: true }, "en", "reception_only");
+    await seedSub(freshUid("saved-f"), [fcmToken("savedFull")], { songs: true }, "en", "full");
+    await seedSub(freshUid("saved-none"), [fcmToken("walkIn")], { songs: true });
+    // Replied on the full invite after subscribing from a narrower link.
+    const widened = freshUid("saved-r-replied-f");
+    await seedReply(widened, { sangeet: true }, "full");
+    await seedSub(widened, [fcmToken("repliedFull")], { songs: true }, "en", "reception_only");
+    // And the other way round.
+    const narrowed = freshUid("saved-f-replied-r");
+    await seedReply(narrowed, { reception: true }, "reception_only");
+    await seedSub(narrowed, [fcmToken("repliedReception")], { songs: true }, "en", "full");
+
+    const transport = new RecordingTransport();
+    await runSongRequestNotifications(SANGEET_START - 2 * HOUR, transport);
+    expect(linksSent(transport)).toEqual({
+      savedFull: "/today?tier=f",
+      walkIn: "/today",
+      repliedFull: "/today?tier=f",
+    });
   });
 
   it("sends nothing for a hidden event or a switched-off queue", async () => {
@@ -547,28 +608,32 @@ describe("notifyPollClosed", () => {
       await seedReply(uid, attendance, tier);
       await seedSub(uid, [fcmToken(name)], { polls: true });
     }
-    await seedSub(freshUid("tier-noreply"), [fcmToken("noreply")], { polls: true });
+    // No reply, on a reception-only link; no reply and no link at all.
+    await seedSub(freshUid("tier-link"), [fcmToken("linkReception")], { polls: true }, "en", "reception_only");
+    await seedSub(freshUid("tier-noreply"), [fcmToken("walkIn")], { polls: true });
+    // Subscribed from a full link, then replied on a reception-only one: the reply wins.
+    const replied = freshUid("tier-replied");
+    await seedReply(replied, { reception: true }, "reception_only");
+    await seedSub(replied, [fcmToken("repliedReception")], { polls: true }, "en", "full");
 
     const linksFor = async (eventId: string) => {
       const transport = new RecordingTransport();
       await notifyPollClosed(freshUid("poll-tier"), { status: "open" }, after({ eventId }), 0, transport);
-      return Object.fromEntries(
-        transport.calls.flatMap((call) =>
-          call.tokens.map((token) => [token.split(":")[0], call.payload.link])
-        )
-      );
+      return linksSent(transport);
     };
 
-    expect(await linksFor("sangeet")).toEqual({ full: "/polls?tier=f", noreply: "/polls" });
+    expect(await linksFor("sangeet")).toEqual({ full: "/polls?tier=f", walkIn: "/polls" });
     expect(await linksFor("wedding")).toEqual({
       full: "/polls?tier=f",
       weddingOnly: "/polls?tier=w",
-      noreply: "/polls",
+      walkIn: "/polls",
     });
     expect(await linksFor("reception")).toEqual({
       full: "/polls?tier=f",
       receptionOnly: "/polls?tier=r",
-      noreply: "/polls",
+      linkReception: "/polls?tier=r",
+      repliedReception: "/polls?tier=r",
+      walkIn: "/polls",
     });
   });
 
@@ -700,6 +765,7 @@ describe("notifyPollClosed", () => {
       tokens: [fcmToken(`batch-${i}`)],
       prefs: { polls: true, songs: false, photos: false },
       locale: "en" as const,
+      savedTier: null,
     }));
     const transport = new RecordingTransport();
     const summary = await sendToSubscribers(
