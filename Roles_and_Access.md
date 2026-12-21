@@ -236,6 +236,7 @@ If `syncRole` fails for any reason *other* than `failed-precondition`, the provi
 | `chatAnonAuthors/{messageId}` | `read` | `isStaff()` | Who really sent each anonymous group post. Never readable by a guest, the author included: one guest reading it would unmask everyone |
 | | `write` | `false` | Written by `sendChatMessage` in the same batch as the anonymous post; deleted with it by `moderateChatMessage` |
 | `staffPhotoAccess/{identity}` | `read`, `write` | `false` | Only `setStaffPhotoAccess` (admin) reads/writes this — same as `config/live`, nobody gets a client path, admin included |
+| `pushSubscriptions/{uid}`, `notificationLog/{key}`, `_fakePushOutbox/{id}` | `read`, `write` | `false` | Push tokens, prefs and the send-once ledger. Sealed to every client, the subscription's own guest and admin included: a token lets whoever holds it push to that phone. Written only by `savePushSubscription` / `removePushSubscription` and the senders in `functions/src/notifications.ts`; the outbox is the emulator's FCM stand-in |
 | `aggregates/{docId}` | `read` | `isStaff()` | |
 | | `write` | `false` | Written by Functions only |
 | `{document=**}` | `read/write` | `false` | Anything unmatched is denied |
@@ -289,6 +290,10 @@ The per-event albums that came before (`photos/{eventId}/…`, `albumSettings`, 
 | `decideOfficialShots` | photographer lane, or rank ≥ `coordinator` | approve / keep / bin / restore / reopen / rescue official shots (`reject` = bin). Nothing it does deletes a frame; every action has an inverse (the review screen's Undo) |
 | `updateRelaySettings` | rank ≥ `couple` | Night auto-approve in `config/relay`: on/off, minutes, the IST night window |
 | `updateOfficialPhotographer` | rank ≥ `couple` | `officialPhotographers/{slug}.displayName`, the gallery's photo credit |
+| `savePushSubscription` | any signed-in user, anonymous included (not a photographer account; a DJ only while `djGuestFeatures` is on) | Saves this device's FCM token, `{polls, songs, photos}` prefs, locale and (when the device knows it) invite tier under the caller's own uid. The tier only chooses which pings a guest without a reply gets; a save without one keeps the stored one. Tokens deduped, newest 5 kept; a token saved under a new uid is taken off any other |
+| `removePushSubscription` | any signed-in user | Takes one token off the caller's own subscription only; the doc goes with its last token |
+| `notifyPollResults` | Firestore trigger on `polls/{id}` | Not callable. A poll going `open` → `closed` pings the `prefs.polls` subscribers who can see it on `/polls` (its event is on their stored tier and they haven't declined everything; with no reply, the tier saved with the subscription, else the full invite), once per close (`notificationLog`). Polls nobody voted on, on hidden events, or closed after the live window are skipped |
+| `notifySongRequestsOpen` | scheduled, every 5 minutes | Not callable. Once per (event, start time), when now is in [start − 3 h, start − 30 min): subscribers with `prefs.songs` attending that event on an invite that includes it, plus those with no reply (walk-ins). Hidden events and switched-off queues are skipped |
 | `setStaffPhotoAccess` | rank ≥ `admin` | Writes or deletes `staffPhotoAccess/{identity}`. A grant for a couple/admin identity is accepted but never read, since they already pass by rank |
 
 ---

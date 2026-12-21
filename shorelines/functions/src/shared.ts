@@ -250,6 +250,16 @@ export const EVENT_START_TIMES: Record<string, { startsAt: string; endsAt: strin
   reception: { startsAt: "2026-12-30T18:30:00+05:30", endsAt: "2026-12-30T21:00:00+05:30" },
 };
 
+/**
+ * The song queue: which events take requests, and when they stop. Requests
+ * close 30 minutes before the event's real, overlay-adjusted start — guests
+ * should be dancing, not on their phones. Used by the queue callables in
+ * index.ts and by the "song requests are open" push in notifications.ts.
+ */
+export const SONG_REQUEST_CUTOFF_MS = 30 * 60 * 1000;
+/** DJ requests are a Sangeet thing only — no other ceremony has a DJ. */
+export const SONG_REQUEST_EVENT_ID = "sangeet";
+
 export const GALLERY_PHOTO_ID = /^[A-Za-z0-9_-]{8,64}$/;
 
 export type Bucket = ReturnType<ReturnType<typeof getStorage>["bucket"]>;

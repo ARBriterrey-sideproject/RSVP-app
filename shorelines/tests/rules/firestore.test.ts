@@ -1101,6 +1101,49 @@ describe("face search collections", () => {
   });
 });
 
+describe("push notification collections", () => {
+  const SEALED = ["pushSubscriptions", "notificationLog", "_fakePushOutbox"];
+
+  beforeEach(async () => {
+    await seed(async (db) => {
+      for (const name of SEALED) {
+        await setDoc(doc(db, name, "guest-1"), {
+          tokens: ["fcm-token-guest-1"],
+          prefs: { polls: true, songs: true, photos: false },
+          locale: "en",
+        });
+      }
+    });
+  });
+
+  /**
+   * Whoever holds an FCM token can push to that phone, so tokens must never
+   * sit anywhere a client can read — the guest's own row included. Only
+   * savePushSubscription / removePushSubscription write here.
+   */
+  it("are sealed to every role, the row's own guest and anonymous sessions included", async () => {
+    const contexts = [
+      testEnv.unauthenticatedContext(),
+      testEnv.authenticatedContext("guest-1"),
+      testEnv.authenticatedContext("guest-1", { firebase: { sign_in_provider: "anonymous" } }),
+      testEnv.authenticatedContext("coord-1", { role: "coordinator" }),
+      testEnv.authenticatedContext("couple-1", { role: "couple" }),
+      testEnv.authenticatedContext("admin-1", { role: "admin" }),
+    ];
+    for (const ctx of contexts) {
+      const db = ctx.firestore();
+      for (const name of SEALED) {
+        await assertFails(getDoc(doc(db, name, "guest-1")));
+        await assertFails(getDocs(collection(db, name)));
+        await assertFails(setDoc(doc(db, name, "guest-1"), { tokens: ["mine"] }));
+        await assertFails(setDoc(doc(db, name, "someone-new"), { tokens: ["mine"] }));
+        await assertFails(updateDoc(doc(db, name, "guest-1"), { locale: "hi" }));
+        await assertFails(deleteDoc(doc(db, name, "guest-1")));
+      }
+    }
+  });
+});
+
 // ---- Gallery extras (docs/face-search/Gallery_Extras.md) -------------------
 // Kept in this file rather than their own: every suite here clears the one
 // emulator database before each case, and a second file running in parallel

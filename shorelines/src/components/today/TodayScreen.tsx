@@ -25,6 +25,7 @@ import { onSnapshot } from "firebase/firestore";
 import { getFirebase } from "@/lib/firebase/client";
 import { useGuestRsvp } from "@/components/today/useGuestRsvp";
 import { InstallBanner } from "@/components/today/InstallBanner";
+import { PushOptInCard } from "@/components/push/PushOptInCard";
 import { isRemoteGuest } from "@/lib/guest/remote";
 import {
   pollFromDoc,
@@ -635,6 +636,10 @@ export function TodayScreen({
             </HeroCard>
           </section>
         )}
+
+        {/* The one-time notifications ask. A guest watching from afar gets
+            neither ping (polls and the song queue are for the venue). */}
+        {loaded && !remote ? <PushOptInCard className="px-6 pt-4.5" /> : null}
 
         {weather || dressCodes.length > 0 ? (
           <section className={`px-6 ${GROUP_GAP}`}>

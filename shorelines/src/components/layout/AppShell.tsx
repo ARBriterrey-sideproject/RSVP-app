@@ -30,6 +30,7 @@ import {
   useValidateFamilyCode,
 } from "@/components/today/useFamilyVisit";
 import { useGuestRsvp } from "@/components/today/useGuestRsvp";
+import { PushBell } from "@/components/push/PushBell";
 import type { Tier } from "@/content/wedding";
 
 type TabBarProps = {
@@ -72,6 +73,7 @@ export function AppShell({
   live,
   photosTab,
   hideRsvp,
+  bell,
 }: {
   children: ReactNode;
   /** `"none"` shows the tab bar with no tab highlighted (see BottomTabBar). */
@@ -82,21 +84,35 @@ export function AppShell({
   photosTab?: boolean;
   /** See BottomTabBar: leaves the RSVP tab out of the bar. */
   hideRsvp?: boolean;
+  /**
+   * The notifications bell, top right. Defaults to wherever the tab bar shows
+   * (a guest who is in the app, not mid-form); /polls opts in too.
+   */
+  bell?: boolean;
 }) {
+  const showTabs = Boolean(tab && tier);
   return (
     <div className="relative flex h-dvh w-full flex-col overflow-hidden bg-sand">
       {/* Ahead of the capped wrapper: BottomTabBar's mobile nav is `fixed`, so
           DOM order doesn't affect it, but its desktop nav is a normal-flow
           top bar and needs to be the first flex child to land at the top,
           full-bleed rather than capped to the reading column below. */}
-      {tab && tier ? (
+      {showTabs ? (
         <FamilyAwareTabBar
-          active={tab}
-          tier={tier}
+          active={tab!}
+          tier={tier!}
           live={live}
           photosTab={photosTab}
           hideRsvp={hideRsvp}
         />
+      ) : null}
+      {/* Over the screen's own header, clear of the notch; on desktop it sits
+          at the right end of the top nav. Renders nothing until push is
+          configured (NEXT_PUBLIC_FIREBASE_VAPID_KEY). */}
+      {(bell ?? showTabs) ? (
+        <div className="absolute right-4 top-[max(12px,env(safe-area-inset-top))] z-30 md:top-2.5">
+          <PushBell />
+        </div>
       ) : null}
       <div className="mx-auto flex min-h-0 w-full max-w-content flex-1 flex-col">
         {children}

@@ -615,6 +615,24 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // ---- Push notifications (functions/src/notifications.ts) ----------------
+    // `pushSubscriptions/{uid}` holds a guest's FCM tokens, their choices and
+    // their language; whoever holds a token can push to that phone, so no
+    // client reads it — not even its own guest, who keeps their choices on the
+    // device. `savePushSubscription` / `removePushSubscription` are the only
+    // writers. `notificationLog` is the send-once ledger, and
+    // `_fakePushOutbox` is the emulator's stand-in for FCM (never in
+    // production). Spelled out for the same reason as the face collections.
+    match /pushSubscriptions/{uid} {
+      allow read, write: if false;
+    }
+    match /notificationLog/{key} {
+      allow read, write: if false;
+    }
+    match /_fakePushOutbox/{entry} {
+      allow read, write: if false;
+    }
+
     // Deny anything not matched above.
     match /{document=**} {
       allow read, write: if false;
