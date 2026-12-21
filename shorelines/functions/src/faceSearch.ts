@@ -14,7 +14,7 @@
  * Collections, all closed to clients (firestore.rules):
  *   galleryFaces/{photoId}       { faceIds, indexedAt }       — per photo, so
  *                                  one photo's faces can be deleted
- *   faceSearchConsents/{uid}     { version, acceptedAt }
+ *   faceSearchConsents/{uid}     { version, adult, acceptedAt }
  *   faceSearchQuota/{uid}        { windowStart, searches, attempts }
  *   faceSearchLog/{auto}         { uid, matches, threshold, createdAt } —
  *                                  counts only, never a selfie or a face id
@@ -52,8 +52,10 @@ import {
 /**
  * Mirrors `photos.faceSearch.consentVersion` in src/content/wedding.config.ts.
  * Bump both when the consent text or its facts change; everyone is asked again.
+ * v2: adults only (the guest confirms they're 18 or over) and children's faces
+ * are not indexed.
  */
-const FACE_CONSENT_VERSION = "v1";
+const FACE_CONSENT_VERSION = "v2";
 
 /** Setup doc §5.3 starting points — tune on the labelled test set (§9). */
 const MATCH_THRESHOLD = Number(process.env.FACE_MATCH_THRESHOLD ?? 90);
@@ -195,7 +197,13 @@ export const indexGalleryFaces = onDocumentWritten(
       // A re-index (staff pressed retry, or a crashed earlier run got as far
       // as Rekognition) must not leave the old faces searchable twice.
       await removeFaces(photoId);
-      const faces = await faceIndex().index(photoId, jpeg);
+      // Adults only: the index deletes any face estimated under FACE_MIN_AGE
+      // before returning, so `faces` never names a child's face.
+      const { faces, minorsSkipped } = await faceIndex().index(photoId, jpeg);
+      if (minorsSkipped > 0) {
+        // A number only — no image data, no face id.
+        logger.info("children's faces skipped", { photoId, minorsSkipped });
+      }
 
       await db.collection("galleryFaces").doc(photoId).set({
         faceIds: faces.map((face) => face.faceId),
@@ -204,6 +212,7 @@ export const indexGalleryFaces = onDocumentWritten(
       await ref.update({
         faceStatus: faces.length ? "indexed" : "no_faces",
         faceCount: faces.length,
+        faceMinorsSkipped: minorsSkipped,
         faceError: FieldValue.delete(),
         faceIndexedAt: FieldValue.serverTimestamp(),
       });
@@ -315,14 +324,19 @@ function requireIdentifiedGuest(auth: { uid: string; token: Record<string, unkno
   return auth.uid;
 }
 
-/** Records (or withdraws) the guest's agreement to the current consent text. */
+/**
+ * Records (or withdraws) the guest's agreement to the current consent text.
+ * Accepting needs `adult: true` — the guest's own confirmation that they're 18
+ * or over, stored with the record. Nothing else here can establish it.
+ */
 export const acceptFaceSearchConsent = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
     const uid = requireIdentifiedGuest(request.auth);
-    const { version, withdraw } = (request.data ?? {}) as {
+    const { version, withdraw, adult } = (request.data ?? {}) as {
       version?: unknown;
       withdraw?: unknown;
+      adult?: unknown;
     };
     const ref = db.collection("faceSearchConsents").doc(uid);
     if (withdraw === true) {
@@ -333,7 +347,12 @@ export const acceptFaceSearchConsent = onCall(
       version === FACE_CONSENT_VERSION,
       "That consent text is out of date. Reload and read it again."
     );
-    await ref.set({ version, acceptedAt: FieldValue.serverTimestamp() });
+    if (adult !== true) {
+      throw new HttpsError("invalid-argument", "Confirm that you're 18 or over.", {
+        reason: "adult_required",
+      });
+    }
+    await ref.set({ version, adult: true, acceptedAt: FieldValue.serverTimestamp() });
     return { ok: true, version };
   }
 );
@@ -377,7 +396,7 @@ export const findMyPhotos = onCall(
     }
 
     const consent = await db.collection("faceSearchConsents").doc(uid).get();
-    if (consent.get("version") !== FACE_CONSENT_VERSION) {
+    if (consent.get("version") !== FACE_CONSENT_VERSION || consent.get("adult") !== true) {
       throw new HttpsError("failed-precondition", "Consent needed.", {
         reason: "consent_required",
         version: FACE_CONSENT_VERSION,

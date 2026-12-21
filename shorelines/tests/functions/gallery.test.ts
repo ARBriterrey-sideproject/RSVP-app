@@ -470,7 +470,7 @@ describe("face search", { timeout: 90_000 }, () => {
   }
 
   async function consent(token: string) {
-    const res = await callFunction("acceptFaceSearchConsent", { version: "v1" }, token);
+    const res = await callFunction("acceptFaceSearchConsent", { version: "v2", adult: true }, token);
     expect(res.status).toBe(200);
   }
 
@@ -531,7 +531,7 @@ describe("face search", { timeout: 90_000 }, () => {
     const anon = await callFunction("findMyPhotos", { image }, anonymous());
     expect(anon.error?.status).toBe("UNAUTHENTICATED");
     expect(reasonOf(anon)).toBe("verify_phone");
-    expect((await callFunction("acceptFaceSearchConsent", { version: "v1" }, anonymous())).error?.status).toBe(
+    expect((await callFunction("acceptFaceSearchConsent", { version: "v2", adult: true }, anonymous())).error?.status).toBe(
       "UNAUTHENTICATED"
     );
 
@@ -547,6 +547,82 @@ describe("face search", { timeout: 90_000 }, () => {
 
     const stale = await callFunction("acceptFaceSearchConsent", { version: "v0" }, guest.token);
     expect(stale.error?.status).toBe("INVALID_ARGUMENT");
+  });
+
+  it("won't record consent without the adult confirmation, and stores it with the current version", async () => {
+    const guest = verified();
+    const record = () => adminDb().collection("faceSearchConsents").doc(guest.uid).get();
+
+    for (const body of [{ version: "v2" }, { version: "v2", adult: false }, { version: "v2", adult: "yes" }]) {
+      const refused = await callFunction("acceptFaceSearchConsent", body, guest.token);
+      expect(refused.error?.status).toBe("INVALID_ARGUMENT");
+      expect(reasonOf(refused)).toBe("adult_required");
+    }
+    expect((await record()).exists).toBe(false);
+
+    const ok = await callFunction("acceptFaceSearchConsent", { version: "v2", adult: true }, guest.token);
+    expect(ok.status).toBe(200);
+    const saved = await record();
+    expect(saved.get("version")).toBe("v2");
+    expect(saved.get("adult")).toBe(true);
+  });
+
+  it("treats a consent given under the old version (or without the adult flag) as none", async () => {
+    await openSearch();
+    const image = await selfie("#c81e64");
+
+    const oldVersion = verified();
+    await adminDb()
+      .collection("faceSearchConsents")
+      .doc(oldVersion.uid)
+      .set({ version: "v1", acceptedAt: new Date() });
+    const first = await callFunction("findMyPhotos", { image }, oldVersion.token);
+    expect(first.error?.status).toBe("FAILED_PRECONDITION");
+    expect(reasonOf(first)).toBe("consent_required");
+
+    const noFlag = verified();
+    await adminDb()
+      .collection("faceSearchConsents")
+      .doc(noFlag.uid)
+      .set({ version: "v2", acceptedAt: new Date() });
+    const second = await callFunction("findMyPhotos", { image }, noFlag.token);
+    expect(second.error?.status).toBe("FAILED_PRECONDITION");
+    expect(reasonOf(second)).toBe("consent_required");
+  });
+
+  it("deletes children's faces at indexing and keeps only the adult's", async () => {
+    const owner = freshUid("guest");
+    const id = photoId();
+    await upload(owner, id, await jpeg(null, { width: 320, height: 240 }, "#3c64c8"));
+    await settled(id);
+    // The fake index reads its simulated ages from here; set before approval triggers indexing.
+    await adminDb().collection("_fakeFaceAges").doc(id).set({ ages: [30, 7] });
+    await adminDb().collection("galleryPhotos").doc(id).update({ duplicateOf: null });
+    const res = await callFunction("moderateGalleryPhoto", { photoId: id, action: "approve", eventId: "wedding" }, couple());
+    expect(res.status).toBe(200);
+
+    const doc = await faceSettled(id);
+    expect(doc.faceStatus).toBe("indexed");
+    expect(doc.faceCount).toBe(1);
+    expect(doc.faceMinorsSkipped).toBe(1);
+    const recorded = (await adminDb().collection("galleryFaces").doc(id).get()).get("faceIds");
+    expect(recorded).toHaveLength(1);
+    const inCollection = await adminDb().collection("_fakeFaceIndex").where("photoId", "==", id).get();
+    expect(inCollection.docs.map((d) => d.id)).toEqual(recorded);
+
+    // A photo of only children leaves nothing searchable.
+    const kids = freshUid("guest");
+    const kidsId = photoId();
+    await upload(kids, kidsId, await jpeg(null, { width: 320, height: 240 }, "#c8643c"));
+    await settled(kidsId);
+    await adminDb().collection("_fakeFaceAges").doc(kidsId).set({ ages: [6, 11] });
+    await adminDb().collection("galleryPhotos").doc(kidsId).update({ duplicateOf: null });
+    await callFunction("moderateGalleryPhoto", { photoId: kidsId, action: "approve", eventId: "wedding" }, couple());
+    const kidsDoc = await faceSettled(kidsId);
+    expect(kidsDoc.faceStatus).toBe("no_faces");
+    expect(kidsDoc.faceCount).toBe(0);
+    expect(kidsDoc.faceMinorsSkipped).toBe(2);
+    expect((await adminDb().collection("_fakeFaceIndex").where("photoId", "==", kidsId).get()).size).toBe(0);
   });
 
   it("finds approved photos in two confidence tiers, and nothing hidden", async () => {
