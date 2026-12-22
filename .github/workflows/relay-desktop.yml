@@ -26,14 +26,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # macos-latest is Apple silicon. The x86_64 build runs an x64
-          # Python under Rosetta 2 on the same runner, so pip installs x86_64
-          # wheels and PyInstaller builds an Intel binary.
+          # Use native Apple silicon and Intel runners so Python, wheels
+          # and the PyInstaller binary all match the target architecture.
           - os: macos-latest
             python-arch: arm64
             expect-arch: arm64
             artifact: shorelines-relay-macos-arm64
-          - os: macos-latest
+          - os: macos-15-intel
             python-arch: x64
             expect-arch: x86_64
             artifact: shorelines-relay-macos-x86_64

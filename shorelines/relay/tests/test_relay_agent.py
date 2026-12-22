@@ -6,9 +6,11 @@ import hashlib
 import importlib
 import io
 import json
+import os
 import random
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -574,8 +576,12 @@ def test_wanted_advances_past_missing_originals_then_wraps(monkeypatch):
     assert sent == ["later"]
 
 
-def test_open_writer_cannot_archive_changed_bytes_under_old_hash(tmp_path, monkeypatch):
+def test_open_writer_cannot_archive_changed_bytes_under_old_hash(tmp_path, monkeypatch, caplog):
     paths, _, path, data = queued_photo(tmp_path)
+    if os.name == "nt":
+        check_busy_writer(paths, path, data, monkeypatch, caplog)
+        return
+
     with path.open("ab") as writer:
         def finish(*args, **kwargs):
             writer.write(b"more bytes")
@@ -587,3 +593,44 @@ def test_open_writer_cannot_archive_changed_bytes_under_old_hash(tmp_path, monke
             relay_agent.ingest(path)
     assert path.read_bytes() == data + b"more bytes"
     assert not list(paths.originals.glob("*.jpg"))
+
+
+def check_busy_writer(paths, path, data, monkeypatch, caplog, *, simulate=False):
+    sent = []
+
+    def accept(*args, **kwargs):
+        sent.append(kwargs["json"]["sha1"])
+        return reply(b'{"ok":true}')
+
+    monkeypatch.setattr(relay_agent, "_request", accept)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with path.open("ab") as writer, monkeypatch.context() as busy:
+            if simulate:
+                def sharing_violation(src, dest):
+                    exc = PermissionError("file in use")
+                    exc.winerror = 32
+                    raise exc
+
+                busy.setattr(type(path), "replace", sharing_violation)
+
+            for _ in range(3):  # initial size check, then two busy scans
+                relay_agent.scan_inbox(pool)
+            assert list(path.parent.iterdir()) == [path]
+            assert path.read_bytes() == data
+            assert not sent and not list(paths.originals.glob("*.jpg"))
+            assert relay_agent.stats.snapshot()["errors"] == 0
+            assert "ingest retry later" not in caplog.text
+            writer.write(b"more bytes")
+
+        relay_agent.scan_inbox(pool)  # changed size
+        relay_agent.scan_inbox(pool)  # stable again
+    final = data + b"more bytes"
+    sha = hashlib.sha1(final).hexdigest()
+    assert sent == [sha]
+    assert (paths.originals / f"{sha}.jpg").read_bytes() == final
+    assert not list(path.parent.iterdir())
+
+
+def test_simulated_windows_sharing_violation(tmp_path, monkeypatch, caplog):
+    paths, _, path, data = queued_photo(tmp_path)
+    check_busy_writer(paths, path, data, monkeypatch, caplog, simulate=True)

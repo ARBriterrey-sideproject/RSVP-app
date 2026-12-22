@@ -449,8 +449,12 @@ def ingest(path: pathlib.Path) -> None:
         pass
     try:
         path.replace(claimed)
-    except OSError:
+    except OSError as exc:
         claimed.unlink()
+        if getattr(exc, "winerror", None) == 32:
+            # Windows sharing violation: the writer still has the original
+            # open. Leave it queued for the next scan, like a busy FTP file.
+            return
         raise
     try:
         _ingest_claimed(claimed, photographer, name)

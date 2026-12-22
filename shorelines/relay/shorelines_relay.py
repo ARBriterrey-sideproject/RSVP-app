@@ -470,7 +470,8 @@ def run(config: dict, paths: relay_config.Paths, args) -> int:
     if args.port:
         config = {**config, "ftp_port": args.port}  # this run only, not saved
     paths.make(b["name"] for b in config["bodies"])
-    relay_ftp.ensure_certificate(paths, relay_config.lan_addresses())
+    addresses = relay_config.lan_addresses()
+    relay_ftp.ensure_certificate(paths, addresses)
     tracker = relay_ftp.UploadTracker(partial_root=paths.partial)
     configure_agent(config, paths, tracker)
     stop = threading.Event()
@@ -505,13 +506,14 @@ def run(config: dict, paths: relay_config.Paths, args) -> int:
 
     ansi = not args.plain and enable_ansi()
     last_line = 0.0
-    addresses = relay_config.lan_addresses()
+    refresh_at = time.monotonic() + 30
     try:
         while not asked_to_stop.is_set():
             now = time.time()
             if ansi:
-                if int(now) % 30 == 0:
+                if time.monotonic() >= refresh_at:
                     addresses = relay_config.lan_addresses()
+                    refresh_at = time.monotonic() + 30
                 text = render_status(config, paths, relay_agent.stats.snapshot(),
                                      tracker.snapshot(), shutil.disk_usage(paths.home).free,
                                      now, addresses)

@@ -166,3 +166,33 @@ def test_masked_key_never_shows_the_secret():
     masked = relay_config.masked_key(GOOD_KEY)
     assert masked.startswith("srk_A1b2")
     assert "0123456789abcdef" not in masked
+
+
+def test_slow_lookup_does_not_block_or_lose_secondary_addresses(monkeypatch):
+    import threading
+    import time
+
+    monkeypatch.setattr(relay_config, "_host_addresses", relay_config._HostAddresses())
+    release = threading.Event()
+    calls = []
+
+    def resolve(host):
+        calls.append(host)
+        release.wait(3)
+        return host, [], ["192.0.2.42", "127.0.0.1", "192.0.2.42"]
+
+    monkeypatch.setattr(relay_config.socket, "gethostbyname_ex", resolve)
+    try:
+        start = time.monotonic()
+        for _ in range(3):
+            relay_config.lan_addresses()
+        assert time.monotonic() - start < 1
+        assert len(calls) == 1
+    finally:
+        release.set()
+    deadline = time.monotonic() + 1
+    while "192.0.2.42" not in (addresses := relay_config.lan_addresses()):
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+    assert addresses.count("192.0.2.42") == 1
+    assert "127.0.0.1" not in addresses

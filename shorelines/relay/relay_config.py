@@ -33,6 +33,8 @@ import re
 import secrets
 import socket
 import string
+import threading
+import time
 
 APP_NAME = "ShorelinesRelay"
 CONFIG_VERSION = 1
@@ -261,9 +263,44 @@ def body_of_user(config: dict, user: str):
 # ---------------------------------------------------------------- network --
 
 
+class _HostAddresses:
+    """Keep at most one outstanding lookup, even if mDNS never returns."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.worker = None
+        self.addresses = ()
+        self.refresh_after = 0.0
+
+    def _resolve(self):
+        try:
+            addresses = socket.gethostbyname_ex(socket.gethostname())[2]
+        except OSError:
+            addresses = ()
+        with self.lock:
+            self.addresses = addresses
+            self.refresh_after = time.monotonic() + 5
+
+    def get(self):
+        with self.lock:
+            if self.worker is not None and self.worker.is_alive():
+                return self.addresses
+            if time.monotonic() < self.refresh_after:
+                return self.addresses
+            # A daemon won't hold up interpreter shutdown. Give quick answers
+            # a chance to make the certificate and the initial camera card.
+            self.worker = threading.Thread(target=self._resolve, daemon=True)
+            self.worker.start()
+        self.worker.join(timeout=0.4)
+        return self.addresses
+
+
+_host_addresses = _HostAddresses()
+
+
 def lan_addresses() -> list:
     """This laptop's IPv4 addresses that a camera could reach, best guess
-    first. No packets are sent: connecting a UDP socket only picks a route."""
+    first. UDP probes only pick routes. Hostname resolution may use DNS."""
     found = []
 
     def add(ip):
@@ -285,11 +322,8 @@ def lan_addresses() -> list:
             pass
         finally:
             s.close()
-    try:
-        for ip in socket.gethostbyname_ex(socket.gethostname())[2]:
-            add(ip)
-    except OSError:
-        pass
+    for ip in _host_addresses.get():
+        add(ip)
     # Private (camera-network) addresses first.
     found.sort(key=lambda ip: not ipaddress.ip_address(ip).is_private)
     return found
