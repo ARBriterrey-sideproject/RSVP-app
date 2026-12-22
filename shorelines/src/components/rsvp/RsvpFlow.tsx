@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
+import { termsHref } from "@/lib/terms";
 import {
   onAuthStateChanged,
   signInWithCustomToken,
@@ -103,6 +105,7 @@ export function RsvpFlow({
   photosTab?: boolean;
 }) {
   const t = useTranslations("rsvp");
+  const tTerms = useTranslations("terms");
   const tCommon = useTranslations("common");
   const tWedding = useTranslations("wedding");
   const locale = useLocale();
@@ -590,6 +593,19 @@ export function RsvpFlow({
           >
             {error}
           </p>
+        )}
+
+        {(screen === "phone" || screen === "days") && (
+          <div className="pt-6 text-center">
+            <Link
+              href={termsHref(tierCode(effectiveTier), "rsvp")}
+              target="_blank"
+              rel="noopener"
+              className="font-sans text-[12px] text-driftwood-faint underline underline-offset-4"
+            >
+              {tTerms("linkLabel")}
+            </Link>
+          </div>
         )}
 
         {screen === "days" && (

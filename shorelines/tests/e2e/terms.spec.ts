@@ -90,7 +90,7 @@ test.describe("photo upload onboarding and terms", () => {
     await expect(dialog).toBeVisible();
     for (const line of [
       "Share photos for the couple",
-      "View all the photos everyone has shared",
+      "View the approved photos",
       "Heart the photos that you like",
       "Try to get the most likes",
     ]) {
@@ -225,15 +225,19 @@ test.describe("/terms page", () => {
       await page.goto("/terms?tier=f");
 
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-      // Five sections plus contact.
-      await expect(page.getByRole("heading", { level: 2 })).toHaveCount(6);
+      // Six sections plus contact.
+      await expect(page.getByRole("heading", { level: 2 })).toHaveCount(7);
+      await expect(page.getByRole("link", { name: "vedha@arbriterrey.com" })).toHaveAttribute(
+        "href",
+        "mailto:vedha@arbriterrey.com"
+      );
       if (locale === "hi") {
         await expect(page.getByRole("heading", { level: 1 })).toHaveText("इस आयोजन की शर्तें");
       } else {
         await expect(page.getByRole("heading", { level: 1 })).toHaveText("Terms for this event");
       }
       // No unresolved catalogue keys leaking through.
-      await expect(page.locator("body")).not.toContainText(/terms\.(uploading|gallery)/);
+      await expect(page.locator("body")).not.toContainText(/terms\.(uploading|gallery|reply)/);
       expect(errors).toEqual([]);
     });
   }

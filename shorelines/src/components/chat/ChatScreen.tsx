@@ -33,6 +33,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
+import { termsHref } from "@/lib/terms";
 import type { User } from "firebase/auth";
 import { onSnapshot } from "firebase/firestore";
 import { BOTTOM_TAB_BAR_HEIGHT } from "@/components/nav/BottomTabBar";
@@ -53,7 +54,7 @@ import {
 import { firstEffect, segmentMessage } from "@/lib/chat/keywords";
 import { useKeywordBursts, type FireBurst } from "./KeywordBursts";
 import { isRemoteGuest } from "@/lib/guest/remote";
-import { rsvpHref, type Tier } from "@/content/wedding";
+import { rsvpHref, tierCode, type Tier } from "@/content/wedding";
 
 type RoomTab = "group" | "concierge";
 
@@ -147,6 +148,7 @@ export function ChatScreen({
   anonymousAllowed?: boolean;
 }) {
   const t = useTranslations("chat");
+  const tTerms = useTranslations("terms");
   const { fire, layer } = useKeywordBursts();
 
   const [user, setUser] = useState<User | null>(null);
@@ -262,7 +264,15 @@ export function ChatScreen({
   return (
     <AppShell tab="chat" tier={tier}>
       <header className="flex-none px-6 pt-8 pb-3">
-        <h1 className="font-serif text-2xl text-deeptide">{t("title")}</h1>
+        <div className="flex items-baseline justify-between gap-3">
+          <h1 className="font-serif text-2xl text-deeptide">{t("title")}</h1>
+          <Link
+            href={termsHref(tierCode(tier), "chat")}
+            className="font-sans text-[12px] text-driftwood-faint underline underline-offset-4"
+          >
+            {tTerms("linkLabel")}
+          </Link>
+        </div>
         {remote ? (
           <p className="mt-1 font-sans text-[12.5px] text-driftwood-faint">
             {t("remoteLabel")}

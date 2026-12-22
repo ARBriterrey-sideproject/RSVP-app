@@ -226,6 +226,7 @@ export function PhotosScreen({
                 mine={
                   showFind ? (
                     <FindMe
+                      tier={effectiveTier}
                       downloads={downloads}
                       consentVersion={config.photos?.faceSearch?.consentVersion ?? "v2"}
                       retainUntil={config.photos?.faceSearch?.retainUntil ?? ""}

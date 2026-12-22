@@ -26,8 +26,10 @@
  */
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
+import { termsHref } from "@/lib/terms";
 import { FirebaseError } from "firebase/app";
 import {
   PhoneAuthProvider,
@@ -40,7 +42,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { Palm } from "@/components/motifs";
 import { Card, Eyebrow, TextField, WaveRule } from "@/components/rsvp/ui";
-import { COUPLE, type Tier } from "@/content/wedding";
+import { COUPLE, tierCode, type Tier } from "@/content/wedding";
 import { resetVerifier, sendLinkOtp, sendOtp, toE164 } from "@/lib/firebase/auth";
 import { releaseWalkIn, venueCheckIn } from "@/lib/firebase/polls";
 import { getFirebase } from "@/lib/firebase/client";
@@ -69,6 +71,7 @@ type Status = "checking" | "ready" | "rsvpCheck" | "switching" | "in";
 
 export function JoinScreen({ next, tier }: { next: string; tier: Tier }) {
   const t = useTranslations("join");
+  const tTerms = useTranslations("terms");
   const router = useRouter();
 
   const [status, setStatus] = useState<Status>("checking");
@@ -464,6 +467,17 @@ export function JoinScreen({ next, tier }: { next: string; tier: Tier }) {
             )}
           </div>
         )}
+
+        <div className="mt-6 text-center">
+          <Link
+            href={termsHref(tierCode(tier), "join")}
+            target="_blank"
+            rel="noopener"
+            className="font-sans text-[12px] text-driftwood-faint underline underline-offset-4"
+          >
+            {tTerms("linkLabel")}
+          </Link>
+        </div>
 
         {/* Invisible, but it has to be in the DOM before sendOtp runs. */}
         <div id={RECAPTCHA_CONTAINER_ID} />

@@ -77,13 +77,12 @@ export const weddingConfig: WeddingConfig = {
     // the dashboard. Mirrored as DEFAULT_GALLERY_KEEP_UNTIL in
     // functions/src/shared.ts.
     keepUntil: "2027-03-30",
-    // "Find my photos" consent facts — docs/Face_Search_Build.md. PLACEHOLDERS
-    // until the couple confirm: the retention date (the setup doc suggests 30
-    // days after the event) and a monitored contact for data requests.
+    // Confirmed 23 Dec 2026. The face-search retention date and contact
+    // also appear on /terms alongside the gallery date.
     faceSearch: {
       consentVersion: "v2",
       retainUntil: "2027-01-29",
-      contact: "",
+      contact: "vedha@arbriterrey.com",
     },
   },
 

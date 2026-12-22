@@ -15,9 +15,12 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
 import { onAuthStateChanged, type User } from "firebase/auth";
 import { CalendarClock, Camera, EyeOff, ShieldCheck, UserCheck } from "lucide-react";
+import { tierCode, type Tier } from "@/content/wedding";
+import { termsHref } from "@/lib/terms";
 import { getFirebase } from "@/lib/firebase/client";
 import {
   findMyPhotos,
@@ -48,17 +51,19 @@ const CONSENT_STEPS = [
 type Stage = "phone" | "consent" | "selfie" | "searching" | "results";
 
 export function FindMe({
+  tier,
   consentVersion,
   retainUntil,
   contact,
   downloads,
 }: {
+  tier: Tier;
   /** The couple's download switches, so a match obeys them like the gallery does. */
   downloads: DownloadPolicy;
   consentVersion: string;
   /** ISO date; face data is deleted by then. */
   retainUntil: string;
-  /** Who to write to for a data request; empty until the couple confirm one. */
+  /** Who to write to for a data request. */
   contact: string;
 }) {
   const t = useTranslations("photos.find");
@@ -150,7 +155,12 @@ export function FindMe({
     const date = new Date(`${retainUntil}T12:00:00+05:30`);
     return Number.isNaN(date.getTime())
       ? retainUntil
-      : new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", year: "numeric" }).format(date);
+      : new Intl.DateTimeFormat(locale, {
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+          timeZone: "Asia/Kolkata",
+        }).format(date);
   }, [retainUntil, locale]);
 
   if (stage === null) {
@@ -172,6 +182,7 @@ export function FindMe({
           </button>
         ) : (
           <ConsentRun
+            tier={tier}
             retainUntil={retainLabel}
             contact={contact || t("contactFallback")}
             busy={busy}
@@ -196,26 +207,33 @@ export function FindMe({
       ) : null}
 
       {verified && consented && stage !== "searching" ? (
-        <button
-          type="button"
-          onClick={withdraw}
-          disabled={busy}
-          className="mx-auto mt-8 block font-sans text-[12px] text-driftwood-faint underline underline-offset-4"
-        >
-          {t("withdraw")}
-        </button>
+        <>
+          <button
+            type="button"
+            onClick={withdraw}
+            disabled={busy}
+            className="mx-auto mt-8 block font-sans text-[12px] text-driftwood-faint underline underline-offset-4"
+          >
+            {t("withdraw")}
+          </button>
+          <p className="mt-2 text-center font-sans text-[12px] text-driftwood-faint">
+            {t("withdrawNote", { contact: contact || t("contactFallback") })}
+          </p>
+        </>
       ) : null}
     </div>
   );
 }
 
 function ConsentRun({
+  tier,
   retainUntil,
   contact,
   busy,
   onAccept,
   onDecline,
 }: {
+  tier: Tier;
   /** Already formatted for the guest's language. */
   retainUntil: string;
   contact: string;
@@ -297,6 +315,14 @@ function ConsentRun({
       >
         {t("consent.notNow")}
       </button>
+      <Link
+        href={termsHref(tierCode(tier))}
+        target="_blank"
+        rel="noopener"
+        className="block text-center font-sans text-[12px] text-driftwood-faint underline underline-offset-4"
+      >
+        {t("termsLink")}
+      </Link>
     </section>
   );
 }

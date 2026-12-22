@@ -112,7 +112,7 @@
     "title": "Photos",
     "intro": "One gallery for the whole wedding. Add yours, then heart the ones you love.",
     "introUploadsOnly": "Add the moments you catch. The couple open the gallery to everyone soon.",
-    "introClosed": "Every photo guests shared, from the whole weekend.",
+    "introClosed": "Photos from the whole weekend, chosen by the couple.",
     "keepUntil": "Photos stay here until {date}. Save your favourites before then.",
     "tabPhotos": "Photos",
     "tabFind": "Find me",
@@ -195,11 +195,11 @@
         "steps": {
           "take": "Take one selfie to find the photos you’re in",
           "once": "Your selfie is compared once, then thrown away — never stored",
-          "adults": "Only faces of adults are searchable; children’s faces are skipped",
+          "adults": "We use age estimates to leave out children’s faces, though they aren’t perfect",
           "control": "You can hide any photo of you, or ask for your face data to be deleted",
           "retain": "Face data is deleted by {retainUntil}"
         },
-        "contact": "To ask for deletion, contact {contact}.",
+        "contact": "To ask for deletion, email {contact}.",
         "adult": "I’m 18 or over",
         "notNow": "Not now"
       },
@@ -213,7 +213,7 @@
       "foundTitle": "{count, plural, one {# photo of you} other {# photos of you}}",
       "possibleTitle": "Might be you",
       "possibleIntro": "Less certain matches. Have a look.",
-      "none": "We couldn’t find you yet. Photos join the gallery as the couple approve them — try again later, or with a clearer selfie.",
+      "none": "We couldn’t find you yet. Photos join the gallery as they’re approved — try again later, or with a clearer selfie.",
       "again": "Try another selfie",
       "hide": "Hide this photo of me",
       "hideConfirm": "Take this photo out of the gallery for everyone?",
@@ -230,19 +230,21 @@
         "unreadable": "We couldn’t read that picture. Try taking the selfie again.",
         "rate_limited": "Too many tries. Please wait a little and try again.",
         "generic": "Something went wrong. Please try again."
-      }
+      },
+      "withdrawNote": "This stops searches with your selfie. To have your face data removed from gallery photos, email {contact}.",
+      "termsLink": "How we handle your photos"
     },
     "onboarding": {
       "eyebrow": "How the gallery works",
       "close": "Close",
       "steps": {
         "share": "Share photos for the couple",
-        "view": "View all the photos everyone has shared",
+        "view": "View the approved photos",
         "heart": "Heart the photos that you like",
         "likes": "Try to get the most likes"
       },
       "termsTitle": "One last thing",
-      "termsBody": "Only share photos you took and are happy for every guest to see. The couple choose what goes in the gallery.",
+      "termsBody": "Only share photos you took or have the right to share, and are happy for every guest to see. The couple choose what goes in the gallery.",
       "termsAgree": "I accept the terms and conditions.",
       "termsLink": "Read the terms",
       "next": "Next",
@@ -253,7 +255,7 @@
   "terms": {
     "title": "Terms for this event",
     "back": "Back",
-    "intro": "These are the ground rules for sharing photos and taking part in {couple}’s celebration. By ticking “I accept the terms” on the Photos page, you agree to them.",
+    "intro": "These are the ground rules for sharing photos and taking part in {couple}’s celebration, and how we handle your details. By ticking “I accept the terms and conditions.” on the Photos page, you agree to them.",
     "uploading": {
       "title": "Uploading photos",
       "b1": "Upload only photos you took yourself, or that you have the right to share.",
@@ -264,30 +266,38 @@
     },
     "gallery": {
       "title": "Gallery and face search",
-      "b1": "Photos you share may appear in the event gallery, which is open to guests of this event.",
-      "b2": "If face search is offered, it is optional and has its own separate consent. Accepting these terms does not switch it on.",
-      "b3": "The gallery and any face-search data are kept until {date}, after which they are deleted unless the couple tell you otherwise."
+      "b1": "Photos you share may appear in the event gallery, which anyone with the event link can open.",
+      "b2": "Searching for your photos with a selfie is optional and has its own separate consent. Accepting these terms does not give it.",
+      "b3": "Faces in approved gallery photos are processed so guests can find their own photos. You can ask us to remove yours.",
+      "b4": "Face matching runs on a trusted cloud service (Amazon Web Services) and is only used to help guests find their photos.",
+      "b5": "The gallery is kept until {galleryDate}, and face data is deleted by {faceDate}, unless the couple tell you otherwise."
     },
     "children": {
       "title": "Photos of children",
       "b1": "Take extra care with photos of children. Share a child’s photo only if you are their parent or guardian, or you have a parent’s or guardian’s say-so.",
       "b2": "A parent or guardian can ask for any photo of their child to be removed, at any time."
     },
+    "reply": {
+      "title": "Your reply",
+      "b1": "Your reply holds the names and age groups in your party (children included), what you eat, your travel plans and your phone number. It is used to plan the celebration.",
+      "b2": "The couple and their coordinators can see it.",
+      "b3": "The family link and QR code show the names, age groups and events in your reply to anyone who has them. They never show your phone number, travel plans or notes."
+    },
     "phone": {
       "title": "Your phone number",
-      "b1": "If you verify a phone number in this app, it is used to recognise your reply and nothing else.",
-      "b2": "It is never shown to other guests or put on the photos you share."
+      "b1": "We use your phone number to recognise you and contact you about your reply. If you’re coming, or asked to be kept posted, we may also send wedding updates and photos. The couple and their coordinators can see it; other guests can’t.",
+      "b2": "It is never put on the photos you share."
     },
     "conduct": {
       "title": "Chat and messages",
       "b1": "Be kind in chat and in your messages to the couple. No harassment, spam or anything that would spoil the day for someone else.",
-      "b2": "The coordinators can hide messages that break this, and may remove a guest from chat."
+      "b2": "The coordinators can hide or delete messages that break this."
     },
     "contact": {
       "title": "Contact",
-      "body": "To ask for a photo to be removed, or with any question about these terms, message the coordinators in Chat.",
-      "link": "Open Chat"
-    }
+      "body": "To have a photo or your face data removed, or with any question about these terms, email us."
+    },
+    "linkLabel": "Terms and privacy"
   },
   "schedule": {
     "title": "The schedule",
