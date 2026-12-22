@@ -177,6 +177,19 @@ function summary(result: DecideResult): string {
 }
 
 export function PhotographerReview() {
+  const { state } = useStaffAuth();
+  if (state.status === "ready" && state.role === "photographer" && !state.hasCamera) {
+    return (
+      <main className="mx-auto max-w-lg px-6 py-16 text-driftwood">
+        <h1 className="font-display text-3xl text-deeptide">Ask the organisers to add your camera.</h1>
+        <a className="mt-4 inline-flex min-h-11 items-center underline" href="/dashboard/camera">Connect your camera</a>
+      </main>
+    );
+  }
+  return <ReviewScreen />;
+}
+
+function ReviewScreen() {
   const { state, allows } = useStaffAuth();
   const canReview = state.status === "ready" && allows("reviewOfficialShots");
   const canSettings = state.status === "ready" && allows("manageRelaySettings");

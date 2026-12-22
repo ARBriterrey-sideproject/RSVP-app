@@ -23,14 +23,14 @@ A guest never carries a `role`, so every staff rule evaluates to false for them 
 
 The ladder roles **nest** — they do not overlap. Everything a coordinator may do, the couple may do; everything the couple may do, an admin may do.
 
-`photographer` is a **lane**, not a rung: it sits beside the ladder at rank 0 and opens exactly one capability (`reviewOfficialShots`). A lane check reads `role == lane || rank >= coordinator`, so every ladder role holds the lane too, but the lane holds nothing on the ladder.
+`photographer` is a **lane**, not a rung: it sits beside the ladder at rank 0 and opens camera setup, review and slideshow controls. Review and slideshow checks also admit coordinator and above. Personal camera setup requires a current photographer assignment.
 
 | Role | Rank | Who holds it |
 |---|---|---|
 | `admin` | 4 | Whoever maintains the app |
 | `couple` | 3 | Bride and groom |
 | `coordinator` | 2 | Wedding planner, logistics helpers |
-| `photographer` | 0 *(lane)* | Whoever reviews the official photographers' shots at the venue laptop (and the photographers themselves). The review screen and its panel, **nothing else** — no replies, contacts, recovery links, chat, memories, private events, song requests or gallery |
+| `photographer` | 0 *(lane)* | Whoever reviews the official photographers' shots at the venue laptop (and the photographers themselves). Camera setup, review and the slideshow — no replies, contacts, recovery links, chat, memories, private events, song requests or gallery |
 | `dj` | 0 *(lane)* | Whoever runs the music — the song queue and the DJ display, nothing about guests. Like the photographer, a lane: rank 0 plus a role check (`lane("dj")` / `isDj()`) |
 | *(absent or unrecognised)* | 0 | A signed-in stranger — no access to anything |
 
@@ -54,7 +54,7 @@ Defined in `CAPABILITIES` in [roles.ts](shorelines/src/lib/auth/roles.ts). UI as
 |---|---|:---:|:---:|:---:|:---:|:---:|---|
 | `reviewOfficialShots` | photographer lane, or coordinator | ✅ | ❌ | ✅ | ✅ | ✅ | Photographer review (and `/dashboard/review`) |
 | `manageRelaySettings` | couple | ❌ | ❌ | ❌ | ✅ | ✅ | *(settings on `/dashboard/review`)* |
-| `manageRelayKeys` | admin | ❌ | ❌ | ❌ | ❌ | ✅ | Relay keys (one per photographer's laptop: create, list, revoke) |
+| `manageRelayKeys` | admin | ❌ | ❌ | ❌ | ❌ | ✅ | Invite a photographer and Relay keys |
 | `viewResponses` | coordinator | ❌ | ❌ | ✅ | ✅ | ✅ | Replies |
 | `viewContactDetails` | coordinator | ❌ | ❌ | ✅ | ✅ | ✅ | Travel & pickups |
 | `copyInviteLinks` | coordinator | ❌ | ❌ | ✅ | ✅ | ✅ | Invite links |
@@ -138,6 +138,12 @@ Because `syncRole` returns on a roster hit, **nothing reachable from the dashboa
 
 Changing it is a Secret Manager command *and a redeploy* — Gen 2 functions pin the secret version they were deployed with, so a `secrets:set` alone changes nothing.
 
+### Photographer invitations
+
+Under **Access → Invite a photographer**, an admin enters one camera name and copies a private link. Send it only to the intended photographer. The first verified email or phone to claim it within seven days gets photographer access for that camera. Existing photographers keep their other cameras (up to ten). Pinned accounts, other approved roles and denied requests cannot claim it. Revoking a link leaves existing access in place.
+
+At `/dashboard/camera`, photographers download the relay and make their own key. Replacing a key immediately stops that account’s previous key for the camera. Removing a camera or photographer in **Staff access** revokes the corresponding self-made keys. Admin-made keys remain separate and must be revoked under **Relay keys**.
+
 ### 2. `staffAccess/{identity}` — the everyday path
 
 Someone signs in at `/dashboard`, gets the "No access" screen, and presses **Ask for access**. That calls `requestStaffAccess`, which writes `staffAccess/{identity}` with `status: "pending"` — keyed by the same identity format as everything else here (`email:<lowercased>` / `phone:<e164>`), so a request survives them switching sign-in method.
@@ -159,7 +165,7 @@ Guards on the two callables, each of which exists because of a specific failure:
 | The claim is applied eagerly only for a *verified* account | So the fast path can't become a way around the verification gate. |
 | Approving `admin` logs at `warn` | Admin is the one role that can mint more admins. It should be visible in the logs. |
 
-Nothing here is client-writable: `firestore.rules` denies `staffAccess` for read *and* write, to everyone including admin — same as `config/live` and `staffPhotoAccess`. The two callables are the only path in, and admin reads the collection through `getStaffRoster`. A pending requester learns their own status from what `syncRole` returns, not by reading the row.
+Nothing here is client-writable: `firestore.rules` denies `staffAccess` for read *and* write, to everyone including admin — same as `config/live` and `staffPhotoAccess`. The staff and photographer invite callables are the only writers, and admin reads the collection through `getStaffRoster`. A pending requester learns their own status from what `syncRole` returns, not by reading the row.
 
 ### The `syncRole` callable
 
@@ -231,7 +237,8 @@ If `syncRole` fails for any reason *other* than `failed-precondition`, the provi
 | `galleryPhotos/{photoId}` | `read` | the uploader (`ownerUid == auth.uid`); `isCouple()`; staff with a `staffPhotoAccess` grant; any staff for an approved, ready, starred photo (the slideshow); any signed-in user for an approved (`visible`), ready photo while `config/live.galleryOpen == true` and `galleryKeepUntil` has not passed (end of day, IST) | Written only by `processGalleryPhoto`, `moderateGalleryPhoto` and `setGalleryCredit` |
 | `officialShots/{sha1}`, `officialPhotographers/{slug}`, `config/relay` | `read` | `isReviewer()` (`reviewOfficialShots`: the photographer lane, or coordinator and up). No client writes, admin included — written only by `relay`, `decideOfficialShots`, `updateRelaySettings`, `updateOfficialPhotographer` and the scheduled auto-approve. See [docs/face-search/Camera_Relay.md](docs/face-search/Camera_Relay.md) |
 | | `write` | `false` | |
-| `relayKeys/{keyId}` | *(none)* | **nobody** — not even admin | Photographers' relay keys: a name and a SHA-256, never the key. Only the three relay-key callables and the `relay` function touch it |
+| `photographerInvites/{inviteId}` | *(none)* | **nobody**, including admins | Only callables can check the code hash and record a claim |
+| `relayKeys/{keyId}` | *(none)* | **nobody** — not even admin | Photographers' relay keys: a name and a SHA-256, never the key. Issued by admins or photographers, checked by `relay` and revoked on access changes for self-made keys |
 | `galleryCredits/{uid}` | `get` | the guest whose uid it is. No list, no client writes, admin included | The guest's "by …" name; written only by `setGalleryCredit` |
 | `galleryEvents/{id}` | `create` | any signed-in user, for their own uid, a known `kind`, `createdAt == request.time`, fixed keys, `meta` limited to `src` and `size: 'web'`. No client read, update or delete, admin included | Read by `getGalleryAnalytics` only |
 | `galleryFavourites/{uid}_{photoId}` | `get/list/create/delete` | the guest whose uid is in the id; create only on a visible, ready photo. No update | Deleted with the photo by `onGalleryPhotoDeleted` |
@@ -289,6 +296,9 @@ The per-event albums that came before (`photos/{eventId}/…`, `albumSettings`, 
 | `getGalleryDownload` | any signed-in user, anonymous included | A full-size, metadata-free copy of one approved, ready photo while the gallery is open (switched on and inside the keep date) and `config/live` has `downloadsEnabled` and `originalDownloads` on. Logs the download. See [docs/face-search/Gallery_Extras.md](docs/face-search/Gallery_Extras.md) |
 | `getGalleryAnalytics` | rank ≥ `couple` | Counts for the Gallery activity panel, read with the Admin SDK from `galleryEvents`, `faceSearchLog`, `galleryFavourites` and `galleryPhotos` |
 | `relay` | bearer relay key, or the shared `RELAY_TOKEN` (HTTP, not callable) | The camera relay's API: `/ingest` a preview, `/wanted`, `/original`. No user account involved. A relay key acts only as the photographer on it; the token (organisers only) can act as any |
+| `createPhotographerInvite`, `listPhotographerInvites`, `revokePhotographerInvite` | admin | Manage single-use links, up to 50 open |
+| `claimPhotographerInvite` | verified email or phone | Approves the camera and consumes the invite atomically |
+| `getMyCameraSetup`, `createMyRelayKey` | approved photographer | Check current assignments and manage only the caller’s laptop keys |
 | `createRelayKey`, `revokeRelayKey`, `listRelayKeys` | rank ≥ `admin` | One key per photographer for the relay on their own laptop. The key is returned once and stored only as a hash; revoking takes effect on its next request. The name on the key must match the photographer account's `cameras` |
 | `decideOfficialShots` | photographer lane, or rank ≥ `coordinator` | approve / keep / bin / restore / reopen / rescue official shots (`reject` = bin). Nothing it does deletes a frame; every action has an inverse (the review screen's Undo) |
 | `updateRelaySettings` | rank ≥ `couple` | Night auto-approve in `config/relay`: on/off, minutes, the IST night window |

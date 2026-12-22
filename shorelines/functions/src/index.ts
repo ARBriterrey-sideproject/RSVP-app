@@ -1,4 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { RELAY_KEYS } from "./relayKeys";
+import { envRosterRole, normaliseCameras, staffRoster, staffPhoneRoster, verifiedStaffIdentity } from "./staffIdentity";
 import { getAuth } from "firebase-admin/auth";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
@@ -59,102 +61,11 @@ type TransportMode = (typeof TRANSPORT_MODES)[number];
 const LOCALES = ["en", "hi", "kn", "or"] as const;
 
 /**
- * Who gets which role, keyed by email address.
- *
- * A roster rather than a database collection, and a roster rather than a
- * one-off seeding script, because both alternatives have a bootstrap problem:
- * granting the *first* admin needs an admin. An env var has no such hole, it is
- * six lines for a six-person wedding, and it can't be edited by anything that
- * compromises the app — only by someone who can already deploy.
- *
- * Set STAFF_ROSTER as JSON: {"bride@example.com":"couple","dj@example.com":"dj"}
- * Locally that lives in functions/.env.local (emulator-only, never deployed).
- */
-function staffRoster(): Record<string, StaffRole> {
-  const raw = process.env.STAFF_ROSTER;
-  if (!raw) return {};
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    // Never throw here: a malformed roster must fail closed (nobody gets a
-    // role) rather than take down every callable in the app.
-    logger.error("STAFF_ROSTER is not valid JSON — no roles will be granted.");
-    return {};
-  }
-
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    logger.error("STAFF_ROSTER must be a JSON object of email -> role.");
-    return {};
-  }
-
-  const out: Record<string, StaffRole> = {};
-  for (const [email, role] of Object.entries(parsed as Record<string, unknown>)) {
-    if ((STAFF_ROLES as readonly string[]).includes(role as string)) {
-      out[email.trim().toLowerCase()] = role as StaffRole;
-    } else {
-      logger.error(`STAFF_ROSTER: "${role}" is not a role; skipping ${email}.`);
-    }
-  }
-  return out;
-}
-
-/**
- * The same roster, keyed by E.164 phone number instead of email — a second
- * way in for staff who'd rather not keep a password, added alongside the
- * email/Google path rather than instead of it (see `syncRole`).
- *
- * A phone number is its own verification: signing in still goes through a
- * real OTP, so there is no `phone_number_verified` gate to add here the way
- * there is for `email_verified` below. What a phone roster entry does *not*
- * get you is email's other property — the address can't be silently handed
- * to a new owner the way a mobile number can (a couple of months unused, in
- * India's telecom system, and it's reissued). Pull an entry the day that
- * number stops being that person's, not just whenever convenient — a stale
- * entry is a standing grant to whoever the carrier gives the number to next.
- *
- * Set STAFF_PHONE_ROSTER as JSON: {"+919876543210":"couple"}
- */
-function staffPhoneRoster(): Record<string, StaffRole> {
-  const raw = process.env.STAFF_PHONE_ROSTER;
-  if (!raw) return {};
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    logger.error("STAFF_PHONE_ROSTER is not valid JSON — no roles will be granted.");
-    return {};
-  }
-
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    logger.error("STAFF_PHONE_ROSTER must be a JSON object of phone -> role.");
-    return {};
-  }
-
-  const out: Record<string, StaffRole> = {};
-  for (const [phone, role] of Object.entries(parsed as Record<string, unknown>)) {
-    if (!(STAFF_ROLES as readonly string[]).includes(role as string)) {
-      logger.error(`STAFF_PHONE_ROSTER: "${role}" is not a role; skipping ${phone}.`);
-      continue;
-    }
-    const trimmed = phone.trim();
-    if (!/^\+[1-9]\d{7,14}$/.test(trimmed)) {
-      logger.error(`STAFF_PHONE_ROSTER: "${phone}" is not E.164; skipping.`);
-      continue;
-    }
-    out[trimmed] = role as StaffRole;
-  }
-  return out;
-}
-
-/**
  * ── The approval roster ──────────────────────────────────────────────────
  *
  * `staffAccess/{identity}` is the day-to-day way someone gets a role: they
  * sign in, ask for access, and an admin approves them with a role. The env
- * rosters above did not go away and are **not** redundant — they are the root
+ * rosters in staffIdentity.ts did not go away and are **not** redundant — they are the root
  * of trust:
  *
  *  - **Bootstrap.** Approving the first admin needs an admin. `STAFF_ROSTER`
@@ -169,7 +80,7 @@ function staffPhoneRoster(): Record<string, StaffRole> {
  *    so a compromised admin account cannot lock the real admin out.
  *
  * Nothing here is client-writable: the rules deny `staffAccess` outright and
- * these two callables are the only path in, same as `config/live`.
+ * only the staff and photographer invite callables can change it.
  */
 const STAFF_ACCESS_STATUSES = ["pending", "approved", "denied"] as const;
 type StaffAccessStatus = (typeof STAFF_ACCESS_STATUSES)[number];
@@ -212,27 +123,9 @@ async function readStaffAccess(
   };
 }
 
-/** A stored camera list, cleaned: valid slugs only, deduped, capped. */
-function normaliseCameras(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return [];
-  const ok = raw.filter((c): c is string => typeof c === "string" && CAMERA_SLUG.test(c));
-  return [...new Set(ok)].slice(0, MAX_CAMERAS_PER_ACCOUNT);
-}
-
 /** Same cameras, order-insensitive. */
 function sameCameras(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && [...a].sort().join(",") === [...b].sort().join(",");
-}
-
-/** Whether this identity is pinned by a deploy-time roster entry. */
-function envRosterRole(identity: string): StaffRole | null {
-  if (identity.startsWith("email:")) {
-    return staffRoster()[identity.slice("email:".length)] ?? null;
-  }
-  if (identity.startsWith("phone:")) {
-    return staffPhoneRoster()[identity.slice("phone:".length)] ?? null;
-  }
-  return null;
 }
 
 /**
@@ -1253,31 +1146,7 @@ export const getStaffRoster = onCall(
 export const requestStaffAccess = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK, secrets: ["STAFF_ROSTER", "STAFF_PHONE_ROSTER"] },
   async (request) => {
-    const auth = request.auth;
-    if (!auth) {
-      throw new HttpsError("unauthenticated", "Sign in first.");
-    }
-
-    const email = String(auth.token.email ?? "").trim().toLowerCase();
-    const phone = String(auth.token.phone_number ?? "").trim();
-
-    // Same gate as `syncRole`, for the same reason: an unverified address is
-    // not evidence of anything, so it can't be allowed to open a request an
-    // admin might approve on the strength of the address alone.
-    if (email && auth.token.email_verified !== true) {
-      throw new HttpsError(
-        "failed-precondition",
-        "Confirm your email address first — check your inbox for the link."
-      );
-    }
-
-    const identity = rosterIdentity(auth);
-    if (!identity) {
-      throw new HttpsError(
-        "failed-precondition",
-        "Sign in with an email address or a phone number first."
-      );
-    }
+    const { auth, email, phone, identity } = verifiedStaffIdentity(request.auth);
 
     // Already pinned by the env roster: a row here would never be read.
     if (envRosterRole(identity)) {
@@ -1400,31 +1269,41 @@ export const decideStaffAccess = onCall(
     }
 
     const ref = db.collection("staffAccess").doc(identity);
-    const snap = await ref.get();
-    if (!snap.exists) {
-      throw new HttpsError("not-found", "No such access request.");
-    }
-
-    // Below admin, both the role being given and the role being taken away
-    // must sit under the caller's rank — so the couple can't grant couple or
-    // admin, nor deny or demote someone an admin has already made one.
-    if (callerRank < RANK.admin) {
-      const current = snap.get("status") === "approved" ? snap.get("role") : null;
-      if (rankOf(decided) >= callerRank || rankOf(current) >= callerRank) {
-        throw new HttpsError(
-          "permission-denied",
-          "Only an admin can grant or change couple or admin access."
-        );
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) {
+        throw new HttpsError("not-found", "No such access request.");
       }
-    }
 
-    await ref.update({
-      status: decided ? "approved" : "denied",
-      role: decided,
-      cameras,
-      decidedAt: FieldValue.serverTimestamp(),
-      decidedBy: request.auth?.uid ?? null,
-      decidedByIdentity: callerIdentity,
+      // Below admin, both the role being given and the role being taken away
+      // must sit under the caller's rank — so the couple can't grant couple or
+      // admin, nor deny or demote someone an admin has already made one.
+      if (callerRank < RANK.admin) {
+        const current = snap.get("status") === "approved" ? snap.get("role") : null;
+        if (rankOf(decided) >= callerRank || rankOf(current) >= callerRank) {
+          throw new HttpsError(
+            "permission-denied",
+            "Only an admin can grant or change couple or admin access."
+          );
+        }
+      }
+
+      if (snap.get("role") === "photographer") {
+        const owned = await tx.get(db.collection(RELAY_KEYS).where("ownerIdentity", "==", identity));
+        for (const key of owned.docs) {
+          if (key.get("revokedAt") == null && !cameras.includes(key.get("photographer"))) {
+            tx.update(key.ref, { revokedAt: FieldValue.serverTimestamp(), revokedBy: request.auth!.uid });
+          }
+        }
+      }
+      tx.update(ref, {
+        status: decided ? "approved" : "denied",
+        role: decided,
+        cameras,
+        decidedAt: FieldValue.serverTimestamp(),
+        decidedBy: request.auth?.uid ?? null,
+        decidedByIdentity: callerIdentity,
+      });
     });
 
     // Apply (or clear) the claim now. Best-effort: the row is the authority
@@ -3977,6 +3856,7 @@ export * from "./galleryExtras";
 
 export * from "./cameraRelay";
 export * from "./relayKeys";
+export * from "./photographerInvites";
 
 export * from "./galleryCredits";
 

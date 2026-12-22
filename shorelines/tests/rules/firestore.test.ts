@@ -1182,6 +1182,38 @@ describe("relayKeys/{keyId} — photographers' laptop keys", () => {
   });
 });
 
+describe("photographerInvites/{inviteId} private links", () => {
+  it("is sealed to every role, admin included, for get, list and every write", async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "photographerInvites", "invite-1"), {
+        camera: "anil",
+        codeHash: "0".repeat(64),
+        createdAt: new Date(),
+        createdBy: "admin-1",
+        revokedAt: new Date(),
+        claimedAt: null,
+      });
+    });
+    const contexts = [
+      testEnv.unauthenticatedContext(),
+      testEnv.authenticatedContext("guest-1"),
+      testEnv.authenticatedContext("dj-1", { role: "dj" }),
+      testEnv.authenticatedContext("photog-1", { role: "photographer", cameras: ["anil"] }),
+      testEnv.authenticatedContext("coord-1", { role: "coordinator" }),
+      testEnv.authenticatedContext("couple-1", { role: "couple" }),
+      testEnv.authenticatedContext("admin-1", { role: "admin" }),
+    ];
+    for (const ctx of contexts) {
+      const db = ctx.firestore();
+      await assertFails(getDoc(doc(db, "photographerInvites", "invite-1")));
+      await assertFails(getDocs(collection(db, "photographerInvites")));
+      await assertFails(setDoc(doc(db, "photographerInvites", "invite-2"), { camera: "anil", codeHash: "x", revokedAt: null }));
+      await assertFails(updateDoc(doc(db, "photographerInvites", "invite-1"), { revokedAt: null }));
+      await assertFails(deleteDoc(doc(db, "photographerInvites", "invite-1")));
+    }
+  });
+});
+
 // ---- Gallery extras (docs/face-search/Gallery_Extras.md) -------------------
 // Kept in this file rather than their own: every suite here clears the one
 // emulator database before each case, and a second file running in parallel

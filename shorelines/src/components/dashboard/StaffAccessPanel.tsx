@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { listPhotographerInvites } from "@/lib/firebase/photographerInvites";
 import { grantableRoles, type StaffRole } from "@/lib/auth/roles";
 import {
   decideStaffAccess,
@@ -40,12 +41,23 @@ const ROLE_LABEL: Record<string, string> = {
   admin: "Admin",
   couple: "Couple",
   coordinator: "Coordinator",
-  photographer: "Photographer (review only)",
+  photographer: "Photographer (camera and review)",
   dj: "DJ (song queue)",
 };
 
 export function StaffAccessPanel() {
-  const { state } = useStaffAuth();
+  const { state, allows } = useStaffAuth();
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const canList = allows("manageRelayKeys");
+  useEffect(() => {
+    if (!canList) return;
+    listPhotographerInvites().then(({ activeCameras, invites }) => {
+      setSuggestions([...new Set([
+        ...activeCameras,
+        ...invites.filter(i => i.state === "open").map(i => i.camera),
+      ])]);
+    }).catch(() => {}); // Optional hints should never block an access decision.
+  }, [canList]);
   const viewerRole = state.status === "ready" ? state.role : null;
   // The couple decide coordinator, photographer and DJ requests; couple and
   // admin stay with an admin. decideStaffAccess enforces the same line server-side.
@@ -181,6 +193,9 @@ export function StaffAccessPanel() {
         <p className="mt-3 font-sans text-[13px] text-coral-ink">{error}</p>
       ) : null}
 
+      {canList && <datalist id="camera-names">
+        {suggestions.map(name => <option value={name} key={name} />)}
+      </datalist>}
       <SectionHeading>
         Requests
         {waiting.length > 0 ? (
@@ -329,7 +344,7 @@ function RequestRow({
 
         <button
           type="button"
-          disabled={busy}
+          disabled={busy || (choice === "photographer" && !cameras.length)}
           onClick={() =>
             void onDecide(
               entry.identity,
@@ -359,15 +374,16 @@ function RequestRow({
         <label className="flex flex-col gap-1 font-sans text-[12px] text-driftwood">
           Cameras this photographer may see (comma-separated slugs)
           <input
+            list="camera-names"
             value={camerasText}
             disabled={busy}
             onChange={(event) => setCamerasText(event.target.value)}
             placeholder="photog1, photog2"
-            className="rounded-pill bg-card px-3 py-1.5 ring-1 ring-hairline/50"
+            className="min-h-11 rounded-pill bg-card px-3 py-1.5 ring-1 ring-hairline/50"
           />
           {cameras.length === 0 ? (
             <span className="text-coral-ink">
-              With no cameras they will see nothing.
+              Add at least one camera to approve this photographer.
             </span>
           ) : null}
         </label>

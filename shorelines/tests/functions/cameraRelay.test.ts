@@ -235,7 +235,8 @@ describe("relay — concurrent ownership and wanted pages", { timeout: 60_000 },
       expect(doc.proxyPath).toBe(`official-proxies/${owners[winner]}/${sha1}.jpg`);
       for (const url of [doc.proxyUrl, doc.thumbUrl]) {
         const pixels = await sharp(Buffer.from(await (await fetch(url)).arrayBuffer())).stats();
-        expect(pixels.channels[0].mean).toBeCloseTo(winner ? 255 : 0, 0);
+        // Re-encoding can move pure black by a level or two; only black vs white matters.
+        expect(Math.abs(pixels.channels[0].mean - (winner ? 255 : 0))).toBeLessThan(10);
       }
     } finally {
       await Promise.all(keys.map(({ keyId }) => adminDb().collection("relayKeys").doc(keyId).delete()));

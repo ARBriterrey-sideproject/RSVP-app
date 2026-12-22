@@ -23,10 +23,10 @@ program, and the appendix covers a Linux relay run by the organisers.
 | Free disk space | About 13 MB a shot: 5,000 shots is roughly 65 GB |
 | A small travel router | See section 2 |
 | Internet for the laptop | Venue Wi-Fi, a SIM router or a phone hotspot. It may drop out: photos queue and catch up |
-| From the organisers | The program, the **relay URL**, and your own **relay key** (starts `srk_`) |
+| From the organisers | A private camera invite link (see section 4) |
 
 Keep the relay key private. If the laptop or the key is lost, tell the
-organisers: they revoke it and give you a new one. Nobody else is affected.
+organisers and replace the key on **Connect your camera**.
 
 ## 2. Network
 
@@ -82,7 +82,13 @@ laptop receives nothing. On a Mac you can start the program with
 
 ## 4. Set up
 
-The first run asks four things:
+Open the private link on the laptop you will bring. It works once and lasts
+seven days. Sign in with a verified email or phone. On **Connect your camera**
+(`/dashboard/camera`), download the program and choose **Make my key**. Copy
+it now. **Make a new key** stops your previous self-made key immediately.
+
+Double-click the unzipped program. The first run starts setup automatically
+and asks four things:
 
 1. **Relay URL** — paste it.
 2. **Relay key** — paste it. Nothing appears as you paste; that's deliberate.
@@ -91,7 +97,7 @@ The first run asks four things:
 4. **FTP port** — press Enter to keep 2121.
 
 Each data folder belongs to one relay URL and camera name. If setup is
-offline, enter the exact name from the organiser. The laptop holds photos
+offline, enter the exact name on **Connect your camera**. The laptop holds photos
 until the server confirms it. A replacement key for the same name and URL
 drains the queue. For another camera name or project, use a fresh
 `--data-dir` and keep the old folder intact. On upgrade, check the saved
@@ -111,7 +117,7 @@ The program then prints what to type into each camera:
  b     camb    ............         .../inbox/b
 ```
 
-**Write the passwords down: they are shown once.** To see the settings again or
+**Write the passwords down: they are shown once.** Press Enter to start the relay. To see the settings again or
 reset one body's password, run the program and press `s`, or run
 `shorelines-relay setup`.
 
@@ -221,7 +227,7 @@ With each body, on the real router:
 | The camera can't connect | Is it on the same router as the laptop? Does the address on the screen match the camera's? Was the firewall prompt refused? Is the program running? |
 | The camera says the login is wrong | Reset that body's password: `s` in the menu, then `r` |
 | `OFFLINE … retrying` | The laptop has no internet. Keep shooting: it catches up by itself |
-| `KEY REFUSED` | Your key was revoked or mistyped. Ask for a new one, stop the program (Ctrl-C), start it again and press `s`, then `k`. Photos already on the laptop are sent once the new key works |
+| `KEY REFUSED` | Your key was revoked or mistyped. Make a new key on **Connect your camera**, stop the program (Ctrl-C), start it again and press `s`, then `k`. Photos already on the laptop are sent once the new key works |
 | `Can't open FTP port` | The program is already open in another window, or something else uses that port. Pick another in setup, and change it in the cameras too |
 | `Disk … LOW` or `FULL` | Free some space. Don't delete the relay's own photos unless you have copied them somewhere safe |
 | "parked …" under Errors | That file isn't a readable JPEG, is over 30 MB, or was refused by the app. It's in `originals/refused/`. Check it by hand; the card still has it |

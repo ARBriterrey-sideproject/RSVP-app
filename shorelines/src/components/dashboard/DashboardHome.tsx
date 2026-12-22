@@ -16,6 +16,7 @@ import { GalleryActivityPanel } from "./GalleryActivityPanel";
 import { PhotographerReviewPanel } from "./PhotographerReviewPanel";
 import { PollsPanel } from "./PollsPanel";
 import { PrivateEventsPanel } from "./PrivateEventsPanel";
+import { PhotographerInvitesPanel } from "./PhotographerInvitesPanel";
 import { RelayKeysPanel } from "./RelayKeysPanel";
 import { RepliesPanel } from "./RepliesPanel";
 import { SchedulePanel } from "./SchedulePanel";
@@ -179,6 +180,15 @@ const PANELS = [
     description: "Who can sign in here, and as what.",
     group: "Access",
     render: () => <StaffAccessPanel />,
+  },
+  {
+    id: "photographerInvites",
+    capability: "manageRelayKeys",
+    title: "Invite a photographer",
+    description: "Send a private link to set up a camera and review its photos.",
+    group: "Access",
+    icon: "M3 5h18v14H3zM3 5l9 7 9-7M16 15h4m-2-2v4",
+    render: () => <PhotographerInvitesPanel />,
   },
   {
     capability: "manageRelayKeys",

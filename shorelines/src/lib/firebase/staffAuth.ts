@@ -174,7 +174,10 @@ export async function syncRole(user: User): Promise<SyncedRole> {
  * will actually enforce. Read this rather than trusting the callable's return
  * value, so the UI can never offer a button the rules would reject.
  */
-export async function readRoleFromToken(user: User): Promise<StaffRole | null> {
+export async function readStaffClaims(user: User) {
   const { claims } = await getIdTokenResult(user);
-  return isStaffRole(claims.role) ? claims.role : null;
+  return {
+    role: isStaffRole(claims.role) ? claims.role : null,
+    hasCamera: Array.isArray(claims.cameras) && claims.cameras.length > 0,
+  };
 }

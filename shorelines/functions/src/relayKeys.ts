@@ -6,14 +6,14 @@
  * control. Those laptops aren't ours, so the shared `RELAY_TOKEN` must never
  * be installed on one: it would let anyone who copies it post as any
  * photographer, and rotating it would cut off every laptop at once. Instead
- * an admin mints one key per photographer on the dashboard:
+ * photographers or admins mint individual keys on the dashboard:
  *
  *   srk_<keyId>_<64 hex>      keyId = the doc id in relayKeys (20 letters and
  *                             digits); the 64 hex are 256 random bits
  *
  * `relayKeys/{keyId}` stores the photographer's name and the SHA-256 of the
  * whole key, never the key itself, plus createdAt/createdBy, revokedAt and
- * lastUsedAt. The key is returned once, by createRelayKey, and can't be shown
+ * lastUsedAt. The key is returned once at creation and cannot be shown
  * again; a lost key is revoked and replaced.
  *
  * The `relay` function (cameraRelay.ts) accepts either RELAY_TOKEN — kept as
@@ -24,11 +24,11 @@
  * one.
  *
  * Firestore rules seal `relayKeys` to every client, admin included: these
- * three admin-rank callables are the only way in, and none returns a hash.
+ * callables and the photographer setup flow never return a hash.
  */
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { FieldValue, Timestamp } from "firebase-admin/firestore";
+import { FieldValue, Timestamp, type Transaction } from "firebase-admin/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
 import { logger } from "firebase-functions/v2";
 import {
@@ -132,29 +132,52 @@ export const createRelayKey = onCall(
       CAMERA_SLUG.test(name),
       "photographer must be 1–32 of a-z, 0-9 and - (it becomes the camera name on the review screen)"
     );
-    const active = await db.collection(RELAY_KEYS).where("revokedAt", "==", null).count().get();
-    assert(
-      active.data().count < MAX_ACTIVE_RELAY_KEYS,
-      `At most ${MAX_ACTIVE_RELAY_KEYS} active relay keys. Revoke one you no longer use.`
+    const result = await db.runTransaction(tx =>
+      issueRelayKey(tx, name, request.auth!.uid, rosterIdentity(request.auth), false)
     );
-
-    const ref = db.collection(RELAY_KEYS).doc();
-    if (!KEY_ID.test(ref.id)) throw new HttpsError("internal", "Unexpected key id shape.");
-    const key = mintRelayKey(ref.id);
-    await ref.create({
-      photographer: name,
-      keyHash: hashRelayKey(key),
-      createdAt: FieldValue.serverTimestamp(),
-      createdBy: request.auth!.uid,
-      createdByIdentity: rosterIdentity(request.auth) ?? null,
-      revokedAt: null,
-      revokedBy: null,
-      lastUsedAt: null,
-    });
-    logger.info("relay key created", { keyId: ref.id, photographer: name, by: request.auth!.uid });
-    return { keyId: ref.id, photographer: name, key };
+    logger.info("relay key created", { keyId: result.keyId, photographer: name, by: request.auth!.uid });
+    return result;
   }
 );
+
+/** Both issuance paths share the active limit. Only self-service rotates keys. */
+export async function issueRelayKey(
+  tx: Transaction, name: string, uid: string, identity: string | null, self: boolean
+) {
+  const keys = db.collection(RELAY_KEYS);
+  // A query alone has no common document to lock when there are no keys.
+  // Serialize issuance, including two simultaneous first keys for one laptop.
+  const guard = db.doc("issuanceLocks/relayKeys");
+  await tx.get(guard);
+  const active = await tx.get(keys.where("revokedAt", "==", null));
+  const previous = self ? active.docs.filter(doc =>
+    doc.get("ownerUid") === uid && doc.get("ownerIdentity") === identity &&
+    doc.get("photographer") === name
+  ) : [];
+  assert(
+    active.size - previous.length < MAX_ACTIVE_RELAY_KEYS,
+    `At most ${MAX_ACTIVE_RELAY_KEYS} active relay keys. Revoke one you no longer use.`
+  );
+  tx.set(guard, { updatedAt: FieldValue.serverTimestamp() });
+  for (const doc of previous) {
+    tx.update(doc.ref, { revokedAt: FieldValue.serverTimestamp(), revokedBy: uid });
+  }
+  const ref = keys.doc();
+  if (!KEY_ID.test(ref.id)) throw new HttpsError("internal", "Unexpected key id shape.");
+  const key = mintRelayKey(ref.id);
+  tx.create(ref, {
+    photographer: name,
+    keyHash: hashRelayKey(key),
+    createdAt: FieldValue.serverTimestamp(),
+    createdBy: uid,
+    createdByIdentity: identity,
+    revokedAt: null,
+    revokedBy: null,
+    lastUsedAt: null,
+    ...(self ? { ownerUid: uid, ownerIdentity: identity } : {}),
+  });
+  return { keyId: ref.id, photographer: name, key };
+}
 
 /** Stops a key from the next request on. Idempotent; there is no un-revoke. */
 export const revokeRelayKey = onCall(

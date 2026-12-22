@@ -559,12 +559,23 @@ service cloud.firestore {
     }
 
     // Staff access requests, keyed by the same roster identity. Sealed for the
-    // same reason config/live is: `requestStaffAccess` and `decideStaffAccess`
+    // same reason config/live is: the staff and invite callables
     // are the only writers, and a client that could write here could approve
     // itself. Reads are closed too — even for admin, who gets this collection
     // through `getStaffRoster` instead. A pending requester learns their own
     // status from what `syncRole` returns, not by reading the row.
     match /staffAccess/{identity} {
+      allow read, write: if false;
+    }
+
+    // Only server transactions may serialize invite and key creation.
+    match /issuanceLocks/{name} {
+      allow read, write: if false;
+    }
+
+    // Private, single-use links grant camera access. Only the callables can
+    // check the hash or record a claim, even for administrators.
+    match /photographerInvites/{inviteId} {
       allow read, write: if false;
     }
 

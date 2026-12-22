@@ -49,7 +49,7 @@ const MODE_COPY: Record<Mode, { title: string; intro: string; action: string }> 
  * account has no access" is only ever shown *after* a successful sign-in, so
  * this form can't be used to test whether bride@… exists.
  */
-export function StaffSignIn() {
+export function StaffSignIn({ invited = false }: { invited?: boolean }) {
   const [mode, setMode] = useState<Mode>("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -133,11 +133,18 @@ export function StaffSignIn() {
       <p className="font-sans text-[11px] uppercase tracking-[0.22em] text-driftwood-faint">
         {COUPLE.partnerA} &amp; {COUPLE.partnerB}
       </p>
+      {invited && (
+        <p className="my-3 font-sans text-base text-deeptide">
+          You&apos;ve been invited to send photos from your camera.
+        </p>
+      )}
       <h1 className="mt-2 font-display text-[38px] leading-[1.1] text-deeptide">
         {copy.title}
       </h1>
       <p className="mt-2 font-sans text-sm leading-relaxed text-driftwood-soft">
-        {copy.intro}
+        {invited && (mode === "signin" || mode === "register")
+          ? "Sign in or create an account to continue."
+          : copy.intro}
       </p>
 
       <form onSubmit={onSubmit} className="mt-7 flex flex-col gap-2.5">

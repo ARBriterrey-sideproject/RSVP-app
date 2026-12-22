@@ -236,7 +236,7 @@ export const ROLE_COPY: Record<StaffRole, { label: string; description: string }
     },
     photographer: {
       label: "Photographer",
-      description: "Reviewing the official photographers' shots, and nothing else.",
+      description: "Connect your camera and review your photos.",
     },
     dj: {
       label: "DJ",
