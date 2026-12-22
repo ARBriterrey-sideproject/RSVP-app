@@ -35,10 +35,19 @@ export interface LiveConfigUpdate {
    */
   songRequestsOverride?: boolean;
   /**
+   * Events whose song queue is switched off. Replaced wholesale; `[]` turns
+   * every event's queue on. Couple rank.
+   */
+  songQueueOffEventIds?: string[];
+  /** Whether a DJ account also gets guest features. Couple rank. */
+  djGuestFeatures?: boolean;
+  /**
    * Ceremonies hidden from guests. Replaced wholesale; `[]` shows them all.
    * Couple rank, like the times.
    */
   hiddenEventIds?: string[];
+  /** Take the meals off every guest screen (`true`) or show them. Couple rank. */
+  mealsHidden?: boolean;
   /**
    * The ceremony's live stream (an 11-character YouTube video id). `null`
    * clears it. Couple rank.
@@ -46,6 +55,26 @@ export interface LiveConfigUpdate {
   stream?: { videoId: string } | null;
   /** Whether guests may post in chat. Couple rank. */
   chatOpen?: boolean;
+  /** The single gallery's switch. Couple rank. */
+  galleryOpen?: boolean;
+  /** ISO 8601 with offset; `null` puts the compiled close date back. */
+  photoUploadsCloseAt?: string | null;
+  /** An https:// link; `null` or `""` removes it. */
+  photographerGalleryUrl?: string | null;
+  /** Face search's kill switch. Couple rank. */
+  faceSearchEnabled?: boolean;
+  /** Gallery downloads' kill switch. Couple rank. */
+  downloadsEnabled?: boolean;
+  /** Full-size gallery downloads. Couple rank. */
+  originalDownloads?: boolean;
+  /** YYYY-MM-DD the gallery stays online until; `null` restores the compiled date. Admin rank. */
+  galleryKeepUntil?: string | null;
+  /** `true` stops guests posting anonymously in the group chat. Coordinator rank. */
+  chatAnonymousOff?: boolean;
+  /** `true` counts poll walk-ins only once they open polls, not at the venue QR. Admin rank. */
+  pollWalkInsAtJoinOff?: boolean;
+  /** `true` stops asking venue Google sign-ins whether they RSVP'd by phone. Admin rank. */
+  venueRsvpCheckOff?: boolean;
 }
 
 /**

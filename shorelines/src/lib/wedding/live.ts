@@ -1,6 +1,7 @@
 import "server-only";
 
 import { applyOverlay } from "@/content/overlay";
+import { isPreviewMode, withPreviewFeatures } from "./preview";
 import { getWeddingConfig } from "@/content/wedding";
 import type { WeddingConfig, WeddingOverlay } from "@/content/schema";
 
@@ -71,6 +72,13 @@ function overlayUrl(): string | null {
 export async function getWeddingOverlay(
   options: ReadOptions = {}
 ): Promise<WeddingOverlay | null> {
+  const overlay = await readStoredOverlay(options);
+  // Guest routes on a preview deployment see every feature on. The dashboard
+  // (`fresh`) always sees what is stored, so it can never save the flags back.
+  return !options.fresh && isPreviewMode() ? withPreviewFeatures(overlay) : overlay;
+}
+
+async function readStoredOverlay(options: ReadOptions): Promise<WeddingOverlay | null> {
   const url = overlayUrl();
   if (!url) return null;
 
@@ -162,9 +170,35 @@ function decodeOverlay(raw: unknown): WeddingOverlay | null {
       typeof raw.songRequestsOverride === "boolean"
         ? raw.songRequestsOverride
         : undefined,
+    songQueueOffEventIds: asKnownEventIds(raw.songQueueOffEventIds),
+    djGuestFeatures:
+      typeof raw.djGuestFeatures === "boolean" ? raw.djGuestFeatures : undefined,
     hiddenEventIds: asKnownEventIds(raw.hiddenEventIds),
+    mealsHidden: typeof raw.mealsHidden === "boolean" ? raw.mealsHidden : undefined,
     stream: asStream(raw.stream),
     chatOpen: typeof raw.chatOpen === "boolean" ? raw.chatOpen : true,
+    galleryOpen: typeof raw.galleryOpen === "boolean" ? raw.galleryOpen : undefined,
+    faceSearchEnabled:
+      typeof raw.faceSearchEnabled === "boolean" ? raw.faceSearchEnabled : undefined,
+    downloadsEnabled:
+      typeof raw.downloadsEnabled === "boolean" ? raw.downloadsEnabled : undefined,
+    originalDownloads:
+      typeof raw.originalDownloads === "boolean" ? raw.originalDownloads : undefined,
+    galleryKeepUntil:
+      typeof raw.galleryKeepUntil === "string" ? raw.galleryKeepUntil : undefined,
+    photoUploadsCloseAt:
+      typeof raw.photoUploadsCloseAt === "string" ? raw.photoUploadsCloseAt : undefined,
+    photographerGalleryUrl:
+      typeof raw.photographerGalleryUrl === "string" &&
+      raw.photographerGalleryUrl.startsWith("https://")
+        ? raw.photographerGalleryUrl
+        : undefined,
+    chatAnonymousOff:
+      typeof raw.chatAnonymousOff === "boolean" ? raw.chatAnonymousOff : undefined,
+    pollWalkInsAtJoinOff:
+      typeof raw.pollWalkInsAtJoinOff === "boolean" ? raw.pollWalkInsAtJoinOff : undefined,
+    venueRsvpCheckOff:
+      typeof raw.venueRsvpCheckOff === "boolean" ? raw.venueRsvpCheckOff : undefined,
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : undefined,
     updatedBy: typeof raw.updatedBy === "string" ? raw.updatedBy : undefined,
   };

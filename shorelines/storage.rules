@@ -3,47 +3,85 @@ rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
 
-    function isSignedIn() {
+    // An account of any kind, anonymous included.
+    function hasAccount() {
       return request.auth != null;
     }
 
-    /* Mirrors roleRank() in firestore.rules — see src/lib/auth/roles.ts. */
+    // Guest-facing sign-in. The photographer role is the venue laptop's
+    // reviewer only, so it is NOT a guest here. A DJ account uploads as a guest
+    // only while config/live.djGuestFeatures isn't false (a cross-service read,
+    // short-circuited so only DJ accounts make it; get() rather than exists():
+    // the emulator's exists() reported a present config/live as missing).
+    // Mirrors isSignedIn() in firestore.rules. roleRank() uses hasAccount().
+    function isSignedIn() {
+      return hasAccount()
+        && request.auth.token.get('role', '') != 'photographer'
+        && (request.auth.token.get('role', '') != 'dj' || djGuestOn());
+    }
+
+    function djGuestOn() {
+      let live = firestore.get(/databases/(default)/documents/config/live);
+      return live == null || live.data.get('djGuestFeatures', true) != false;
+    }
+
+    /*
+     * ── STAFF RANKS ── mirrors roleRank() in firestore.rules, RANK in
+     * functions/src/shared.ts and src/lib/auth/roles.ts; change all four
+     * together. coordinator 2, couple 3, admin 4. The photographer is a lane,
+     * not a rung, so it ranks 0 here: nothing in Storage is open to it, since
+     * previews are token URLs.
+     */
     function roleRank() {
-      return isSignedIn()
-        ? {'admin': 3, 'couple': 2, 'coordinator': 1}
+      return hasAccount()
+        ? {'admin': 4, 'couple': 3, 'coordinator': 2}
             .get(request.auth.token.get('role', ''), 0)
         : 0;
     }
 
-    function isStaff() { return roleRank() >= 1; }
+    function isStaff() { return roleRank() >= 2; }
 
-    function isCouple() { return roleRank() >= 2; }
+    function isCouple() { return roleRank() >= 3; }
 
-    // Per-event photo albums. The ownerUid segment is what stops guests
-    // overwriting each other's uploads.
+    // Official photographers' previews and review thumbnails
+    // (docs/face-search/Camera_Relay.md). Written by the `relay` function with
+    // the Admin SDK and opened only through the download-token URLs stored on
+    // `officialShots/{sha1}`, which only the couple can read. No client path,
+    // admin included — the catch-all below would refuse it too; this block
+    // exists so nobody "fixes" the review screen by opening it.
+    match /official-proxies/{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // The single wedding gallery (docs/Single_Gallery_Plan.md). Guests write
+    // untouched originals here; processGalleryPhoto reads them and writes the
+    // display/thumbnail copies under gallery-derived/, which no client reaches
+    // through these rules at all — guests see them only through the token URLs
+    // stored on galleryPhotos/{photoId}.
     //
-    // `read`/`list` are couple-rank-only, NOT isStaff(): a coordinator has no
-    // blanket photo access by default — the couple opts individual staff in
-    // via the admin-only setStaffPhotoAccess callable, which grants through
-    // Firestore's staffPhotoAccess/{identity}, not through these rules. A
-    // granted coordinator therefore does NOT get direct Storage SDK access —
-    // there is no way for these rules to check that per-individual grant
-    // without a firestore.get() call we haven't verified against the
-    // Storage+Firestore emulator pairing this repo's dev workflow depends on.
-    // Instead the dashboard's listEventPhotos callable (Admin SDK, checks the
-    // grant server-side) is the read path for a granted coordinator; couple
-    // and admin keep using listAll()/getDownloadURL() directly since this
-    // rule already covers them. Revisit `read` again when a gallery viewer
-    // ships for guests, gated by albumSettings/{eventId}.visibility.
-    match /photos/{eventId}/{ownerUid}/{fileId} {
-      allow read, list: if isCouple();
+    // `create` only, never `update`: a retry uses a fresh photoId (and the
+    // sha256 check catches a copy that had landed after all), so once a photo
+    // is processed its bytes can't be swapped for something else under the
+    // same doc. Delete goes through moderateGalleryPhoto.
+    //
+    // Reads are couple-rank only; a granted coordinator
+    // gets an original through the getGalleryOriginal callable instead.
+    match /gallery/{ownerUid}/{photoId} {
+      allow read: if isCouple();
 
-      allow write: if isSignedIn()
-                   && request.auth.uid == ownerUid
-                   && request.resource.size < 15 * 1024 * 1024
-                   && request.resource.contentType.matches('image/.*');
-
-      allow delete: if isCouple();
+      // `resource == null` is what actually makes this create-only: the
+      // Storage emulator (and, per its docs, production) treats an overwrite
+      // as `create` too, so the method name alone doesn't refuse one.
+      allow create: if isSignedIn()
+                    && resource == null
+                    && request.auth.uid == ownerUid
+                    // `official-…` is the relay's folder; processGalleryPhoto
+                    // skips the guest limits there (cameraRelay.ts), so no
+                    // client may write into one.
+                    && !ownerUid.matches('official-.*')
+                    && photoId.matches('^[A-Za-z0-9_-]{8,64}$')
+                    && request.resource.size < 25 * 1024 * 1024
+                    && request.resource.contentType.matches('image/.*');
     }
 
     // Voice-note memories: write-only for guests, mirroring the Firestore rule.

@@ -10,32 +10,100 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    function isSignedIn() {
+    // An account of any kind, anonymous included.
+    function hasAccount() {
       return request.auth != null;
     }
 
+    // Photographers use reviewer access for shown photos. Guest features
+    // such as polls, chat and memories refuse them. Mirrors rejectPhotographer
+    // in functions/src/shared.ts. roleRank() uses hasAccount(), not this.
+    //
+    // A DJ account may use guest features only while the couple/admin leave
+    // `djGuestFeatures` on in config/live (on when absent: the DJ is often a
+    // guest helping out). The get() is short-circuited, so only DJ accounts
+    // pay for the read. Mirrors rejectDjIfGuestOff() in functions/src/index.ts.
+    function isSignedIn() {
+      return hasAccount()
+        && request.auth.token.get('role', '') != 'photographer'
+        && (request.auth.token.get('role', '') != 'dj' || djGuestOn());
+    }
+
+    function djGuestOn() {
+      return !exists(/databases/$(database)/documents/config/live)
+        || get(/databases/$(database)/documents/config/live).data.get('djGuestFeatures', true) != false;
+    }
+
     /*
-     * Staff roles nest: admin > couple > coordinator. The `role` custom claim is
-     * set only by the syncRole callable, against a server-side roster, and only
-     * for accounts with a verified email — a phone-auth guest never carries one.
+     * Staff roles: a nested ladder, admin > couple > coordinator, plus the
+     * photographer lane beside it. The `role` custom claim is set only by the
+     * syncRole callable, against a server-side roster, and only for accounts
+     * with a verified email — a phone-auth guest never carries one.
      *
-     * Ranks must match RANK in src/lib/auth/roles.ts and functions/src/index.ts.
+     * ── STAFF RANKS ── the same table lives in FOUR places that change
+     * together: src/lib/auth/roles.ts, RANK in functions/src/shared.ts, this
+     * file and storage.rules.
+     *
+     *   coordinator  2   isStaff()
+     *   couple       3   isCouple()
+     *   admin        4   isAdmin()
+     *
+     *   photographer     a lane, not a rung: ranks 0 on the ladder and passes
+     *                    isPhotographer() and isReviewer().
+     *   dj               a lane too: ranks 0 on the ladder and passes only
+     *                    isDj(), i.e. the song queue (songRequests, songVotes).
+     *
      * An unknown or absent role ranks 0, so a signed-in stranger gets nothing.
+     * The DJ is a lane, not a rung — it ranks 0 too; see isDj().
      */
     function roleRank() {
-      return isSignedIn()
-        ? {'admin': 3, 'couple': 2, 'coordinator': 1}
+      return hasAccount()
+        ? {'admin': 4, 'couple': 3, 'coordinator': 2}
             .get(request.auth.token.get('role', ''), 0)
         : 0;
     }
 
-    /** Anyone behind the dashboard at all. */
-    function isStaff() { return roleRank() >= 1; }
+    function isPhotographer() {
+      return hasAccount() && request.auth.token.get('role', '') == 'photographer';
+    }
+
+    /**
+     * Anyone who may open the official photographers' review: the
+     * photographer lane, or coordinator and up. A photographer reads
+     * official shots and visible, ready gallery photos;
+     * every other staff rule below asks for isStaff() or more.
+     */
+    function isReviewer() { return isPhotographer() || isStaff(); }
+
+    /**
+     * A photographer sees only their own cameras: the `cameras` custom claim,
+     * set by syncRole from the staffAccess row an admin filled in. Coordinator
+     * and up see every camera. No claim means no cameras (fail closed).
+     */
+    function ownsCamera(camera) {
+      return isStaff() ||
+        (isPhotographer() && camera in request.auth.token.get('cameras', []));
+    }
+
+    /**
+     * The DJ lane: the dj role, or coordinator and up. Use ONLY for the song
+     * queue (songRequests, songVotes): a DJ ranks 0 on the ladder and sees
+     * nothing about guests.
+     */
+    function isDj() {
+      return isStaff() || (hasAccount() && request.auth.token.get('role', '') == 'dj');
+    }
+
+    /**
+     * Guest-facing staff: coordinator and up. Deliberately NOT the photographer
+     * role, which must never see replies, contacts, chat or private events.
+     */
+    function isStaff() { return roleRank() >= 2; }
 
     /** The couple and up. Excludes coordinators by design. */
-    function isCouple() { return roleRank() >= 2; }
+    function isCouple() { return roleRank() >= 3; }
 
-    function isAdmin() { return roleRank() >= 3; }
+    function isAdmin() { return roleRank() >= 4; }
 
     function isOwner(ownerUid) {
       return isSignedIn() && request.auth.uid == ownerUid;
@@ -124,17 +192,48 @@ service cloud.firestore {
     }
 
     // ---- Polls (v2) --------------------------------------------------------
+    // Staff (coordinator and up) write the question, options and settings.
+    // Everything that moves a poll along (status, openedAt, voteCount,
+    // eligibleCount, closedAt, closeReason) is the server's: a new poll must
+    // start "scheduled", and an edit may touch only the authored fields.
+    // See "Live polls" in functions/src/index.ts.
     match /polls/{pollId} {
       allow read: if isSignedIn();
-      allow write: if isCouple();
+      allow create: if isStaff()
+        && request.resource.data.status == 'scheduled'
+        && request.resource.data.keys().hasOnly(
+          ['question', 'options', 'eventId', 'settings', 'status', 'createdAt', 'createdBy']);
+      allow update: if isStaff()
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['question', 'options', 'settings']);
+      allow delete: if isStaff();
     }
 
-    // One vote per uid per poll is enforced by the compound doc
-    // id (`{pollId}_{ownerUid}`) plus the castVote callable's `.create()`, which
-    // throws if that id already exists — no transaction needed. Reads are open
-    // to signed-in guests so results render live.
+    // Vote counts. Hidden from guests until the poll closes — that's the
+    // reveal. Staff see them live.
+    match /pollTallies/{pollId} {
+      allow read: if isStaff()
+        || (isSignedIn()
+          && get(/databases/$(database)/documents/polls/$(pollId)).data.status == 'closed');
+      allow write: if false;
+    }
+
+    // One vote per uid per poll: the doc id is `{pollId}_{ownerUid}` and the
+    // castVote callable refuses if it exists. A guest may read only their own
+    // vote (to show "you voted"), so nobody can tally the rest early.
     match /pollVotes/{voteId} {
-      allow read: if isSignedIn();
+      allow get: if isSignedIn() && voteId.matches('.+_' + request.auth.uid);
+      allow write: if false;
+    }
+
+    // Which venue Google sign-ins answered "did you RSVP?". Server only.
+    match /venueCheckIns/{uid} {
+      allow read, write: if false;
+    }
+
+    // Walk-in counts per event, for polls whose voter pool includes them.
+    match /pollPools/{eventId}/{document=**} {
+      allow read: if isStaff();
       allow write: if false;
     }
 
@@ -152,13 +251,34 @@ service cloud.firestore {
     }
 
     // ---- Song requests (v2) ------------------------------------------------
-    // Cutoff (1 hour before the event, or open indefinitely if the couple/admin
-    // has set config/live.songRequestsOverride) is checked server-side in the
+    // Cutoff (30 minutes before the event, or open indefinitely if staff have
+    // set config/live.songRequestsOverride) is checked server-side in the
     // submitSongRequest callable, against the event's real, overlay-adjusted
     // start time — never against anything the client sends.
     match /songRequests/{requestId} {
-      // Whoever is running the music on the night — coordinator included.
-      allow read: if isStaff();
+      // Whoever is running the music on the night — the DJ and up.
+      allow read: if isDj();
+      allow write: if false;
+    }
+
+    // The public, upvotable queue. One doc per distinct song per event (doc id
+    // is derived from the title, so duplicate requests merge server-side). It
+    // carries no uid and no note — those stay in staff-only songRequests —
+    // so any signed-in guest may read it. Every write goes through
+    // submitSongRequest / setSongVote, which is where one-vote-per-song lives.
+    match /songQueue/{songId} {
+      allow read: if isSignedIn() || isDj();
+      allow write: if false;
+    }
+
+    // One doc per vote: songVotes/{songId}_{uid}. Its existence IS the vote,
+    // written and deleted only by setSongVote's transaction. A guest may read
+    // their own votes (to colour the arrows they've tapped), never anyone
+    // else's: `get` by the uid suffix on the id, `list` only when the query
+    // itself is filtered to their own ownerUid.
+    match /songVotes/{voteId} {
+      allow get: if isDj() || (isSignedIn() && voteId.matches('.*_' + request.auth.uid));
+      allow list: if isDj() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
       allow write: if false;
     }
 
@@ -228,13 +348,190 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // ---- Photo album visibility (v2) ---------------------------------------
-    // One doc per event, defaulting to "private" when absent. Guests never read
-    // this — there is no in-app gallery yet, upload-only this round — so it's
-    // staff-only end to end. Written only by setAlbumVisibility.
-    match /albumSettings/{eventId} {
+    // Who really sent each anonymous group-chat post, keyed by message id.
+    // Written only by sendChatMessage (in the same batch as the post) and
+    // deleted with it by moderateChatMessage. Staff only: a guest reading this
+    // would undo anonymous posting for everyone.
+    match /chatAnonAuthors/{messageId} {
       allow read: if isStaff();
       allow write: if false;
+    }
+
+    // ---- Official photographers: review before the gallery -----------------
+    // docs/face-search/Camera_Relay.md. The on-site relay sends a preview of
+    // every camera shot; `relay` (functions/src/cameraRelay.ts) writes one
+    // `officialShots/{sha1}` doc per shot, and only the couple's review decides
+    // whether its original is ever uploaded. Kept apart from galleryPhotos on
+    // purpose: guests can read an approved gallery doc, and a rejected frame's
+    // scores and preview link are the reviewers' business only.
+    //
+    // Reviewer rank (`reviewOfficialShots`): the photographer role at the
+    // venue laptop and everyone above it. Reads only: the review screen lists
+    // and counts these directly. Every write goes through the relay endpoint,
+    // `decideOfficialShots` or the scheduled auto-approve, so a client can
+    // never mark its own shot approved.
+    match /officialShots/{sha1} {
+      allow get, list: if isReviewer() && ownsCamera(resource.data.photographer);
+      allow write: if false;
+    }
+
+    // One doc per photographer slug: serialises their ingests, lists who is
+    // shooting for the review screen's filter, and carries the `displayName`
+    // the gallery credits ("by …"). Named by `updateOfficialPhotographer`.
+    match /officialPhotographers/{photographer} {
+      allow get, list: if isReviewer() && ownsCamera(photographer);
+      allow write: if false;
+    }
+
+    // The night-time auto-approve settings. Its own doc, not config/live: no
+    // guest page reads it. Readable by reviewers so the screen can say what
+    // the night will do; written only by `updateRelaySettings` (couple).
+    match /config/relay {
+      allow get: if isReviewer();
+      allow list, write: if false;
+    }
+
+    // Photo count / size limits. Same shape as config/relay: written only by
+    // `updatePhotoLimits` (couple); staff read it to show the current values.
+    match /config/photoLimits {
+      allow get: if isReviewer();
+      allow list, write: if false;
+    }
+
+    // ---- The single wedding gallery (docs/Single_Gallery_Plan.md) ----------
+    // One doc per uploaded photo, written only by processGalleryPhoto and
+    // moderateGalleryPhoto. It carries token URLs for the display and thumbnail
+    // copies (metadata-stripped), never the original's, so whoever may read a
+    // doc may see that photo and nothing more.
+    //
+    // Readers, each matched by a query the client actually makes:
+    //  - the uploader, for their own photos in any state ("My uploads");
+    //  - the couple and up, everything;
+    //  - a coordinator holding a staffPhotoAccess grant, everything;
+    //  - reviewers, all shown photos for hiding and the slideshow;
+    //  - any signed-in guest, visible processed photos, once the couple have
+    //    switched the gallery open in config/live.
+    match /galleryPhotos/{photoId} {
+      // isSignedIn() excludes photographers. Reviewers need shown photos
+      // even when the guest gallery is closed.
+      allow get, list: if (isReviewer()
+            && resource.data.visible == true
+            && resource.data.status == 'ready')
+        || (isSignedIn() && (
+          resource.data.ownerUid == request.auth.uid
+          || isCouple()
+          || (isStaff() && hasPhotoGrant())
+          || (resource.data.visible == true
+              && resource.data.status == 'ready'
+              && galleryOpen())
+        ));
+      allow write: if false;
+    }
+
+    // ---- Gallery extras: activity log and favourites -----------------------
+    // docs/face-search/Gallery_Extras.md. Both are direct client writes, the
+    // one exception to the "callables only" rule above, because nothing in
+    // them is sensitive and a callable round trip per heart or per photo
+    // viewed would cost the guest more than the data is worth. What a rule
+    // can't check, the analytics never trust: counts are of distinct guests,
+    // and original-size downloads are logged by getGalleryDownload instead.
+
+    // Append-only. Nobody reads this from a client, admin included:
+    // getGalleryAnalytics reads it with the Admin SDK and hands back counts.
+    // No IP address, user agent, selfie or face data ever goes in — the key
+    // list below is the whole schema.
+    match /galleryEvents/{eventId} {
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasOnly(['uid', 'kind', 'photoId', 'meta', 'createdAt'])
+        && request.resource.data.keys().hasAll(['uid', 'kind', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.kind in
+             ['qr_open', 'gallery_open', 'view', 'favourite', 'unfavourite', 'download', 'upload']
+        && request.resource.data.createdAt == request.time
+        && galleryEventPhotoOk(request.resource.data.get('photoId', null))
+        && galleryEventMetaOk(request.resource.data.get('meta', null));
+      allow read, update, delete: if false;
+    }
+
+    // Same shape as GALLERY_PHOTO_ID in functions/src/shared.ts.
+    function galleryEventPhotoOk(photoId) {
+      return photoId == null
+        || (photoId is string && photoId.matches('^[A-Za-z0-9_-]{8,64}$'));
+    }
+
+    // Two known keys and nothing else, so a guest can't park a blob here.
+    // `size` is 'web' only: an original-size download is logged server-side,
+    // so a client claiming one would only be counting it twice.
+    function galleryEventMetaOk(meta) {
+      return meta == null
+        || (meta is map
+            && meta.keys().hasOnly(['src', 'size'])
+            && (!('src' in meta) || (meta.src is string && meta.src.size() <= 24))
+            && (!('size' in meta) || meta.size == 'web'));
+    }
+
+    // One doc per heart, id `{uid}_{photoId}`, so a second heart on the same
+    // photo is the same doc and favouriting can't inflate a count. Private to
+    // the guest. A heart can only go on a photo guests can actually see;
+    // one already given stays when the photo is later hidden (the client
+    // filters it out against the live feed) and is deleted with the photo by
+    // the onGalleryPhotoDeleted trigger.
+    match /galleryFavourites/{favId} {
+      allow get, list: if isSignedIn() && resource.data.uid == request.auth.uid;
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasOnly(['uid', 'photoId', 'createdAt'])
+        && request.resource.data.keys().hasAll(['uid', 'photoId', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.photoId is string
+        && request.resource.data.photoId.matches('^[A-Za-z0-9_-]{8,64}$')
+        && favId == request.auth.uid + '_' + request.resource.data.photoId
+        && request.resource.data.createdAt == request.time
+        && favouritablePhoto(request.resource.data.photoId);
+      allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
+      allow update: if false;
+    }
+
+    function favouritablePhoto(photoId) {
+      let path = /databases/$(database)/documents/galleryPhotos/$(photoId);
+      return exists(path)
+        && get(path).data.get('visible', false) == true
+        && get(path).data.get('status', '') == 'ready';
+    }
+    // ---- End gallery extras --------------------------------------------------
+
+    // Open to guests: the couple's switch is on and the keep date hasn't passed.
+    // The date is a YYYY-MM-DD string whose day ends at 23:59:59 IST, i.e.
+    // 18:30 UTC (66600 s). The default mirrors DEFAULT_GALLERY_KEEP_UNTIL in
+    // functions/src/shared.ts; change them together.
+    function galleryOpen() {
+      return exists(/databases/$(database)/documents/config/live)
+        && galleryOpenIn(get(/databases/$(database)/documents/config/live).data);
+    }
+
+    function galleryOpenIn(live) {
+      let day = live.get('galleryKeepUntil', '2027-03-30').split('-');
+      return live.get('galleryOpen', false) == true
+        && request.time < timestamp.date(int(day[0]), int(day[1]), int(day[2]))
+             + duration.value(66600, 's');
+    }
+
+    // The caller's staffPhotoAccess grant, keyed the way rosterIdentity() in
+    // functions/src/index.ts keys it: email first, else phone. Keep the two in
+    // step.
+    function photoGrantId() {
+      let email = request.auth.token.get('email', '');
+      let phone = request.auth.token.get('phone_number', '');
+      return email != ''
+        ? 'email:' + email.lower()
+        : (phone != '' ? 'phone:' + phone : '');
+    }
+
+    function hasPhotoGrant() {
+      let id = photoGrantId();
+      return id != ''
+        && exists(/databases/$(database)/documents/staffPhotoAccess/$(id))
+        && get(/databases/$(database)/documents/staffPhotoAccess/$(id))
+             .data.get('allowed', false) == true;
     }
 
     // ---- Staff-only aggregates --------------------------------------------
@@ -256,12 +553,99 @@ service cloud.firestore {
     }
 
     // Staff access requests, keyed by the same roster identity. Sealed for the
-    // same reason config/live is: `requestStaffAccess` and `decideStaffAccess`
+    // same reason config/live is: the staff and invite callables
     // are the only writers, and a client that could write here could approve
     // itself. Reads are closed too — even for admin, who gets this collection
     // through `getStaffRoster` instead. A pending requester learns their own
     // status from what `syncRole` returns, not by reading the row.
     match /staffAccess/{identity} {
+      allow read, write: if false;
+    }
+
+    // Only server transactions may serialize invite and key creation.
+    match /issuanceLocks/{name} {
+      allow read, write: if false;
+    }
+
+    // Private, single-use links grant camera access. Only the callables can
+    // check the hash or record a claim, even for administrators.
+    match /photographerInvites/{inviteId} {
+      allow read, write: if false;
+    }
+
+    // Per-photographer relay keys (functions/src/relayKeys.ts): a name and
+    // the SHA-256 of a key a photographer's laptop sends to the `relay`
+    // function. Sealed for every client, admin included: a readable row would
+    // hand out hashes to grind, and a writable one would let a client un-revoke
+    // a key or mint its own. Admins manage them through createRelayKey,
+    // revokeRelayKey and listRelayKeys (manageRelayKeys, admin rank), which
+    // never return a hash.
+    match /relayKeys/{keyId} {
+      allow read, write: if false;
+    }
+
+    // ---- Photo credits ("by Andhan" under each photo) ----------------------
+    // functions/src/galleryCredits.ts is the only writer (it also rewrites the
+    // credit on the guest's photos). A guest may read their own, to prefill
+    // the name box; nobody lists them.
+    match /galleryCredits/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow list, write: if false;
+    }
+
+    // ---- Face search (docs/Face_Search_Build.md) ---------------------------
+    // All sealed: functions/src/faceSearch.ts is the only reader and writer.
+    // `galleryFaces` maps a photo to its Rekognition face ids (biometric
+    // pointers, never shown to anyone); `faceSearchConsents` and
+    // `faceSearchQuota` are per guest, and a client that could write either
+    // could skip the consent screen or its own rate limit; `faceSearchLog`
+    // holds counts only and is read through `getGalleryAnalytics`.
+    // `faceDeletionQueue` holds face ids a failed Rekognition delete left
+    // behind (ids and a timestamp, nothing else); the functions drain it, and
+    // no client — staff included — has any business reading or editing it.
+    // `_fakeFaceIndex`, `_fakeFaceAges` and `_fakeFaceFaults` are the
+    // emulator's stand-ins and never exist in production. Spelled out, though the catch-all below would
+    // deny them anyway, so nobody "opens" one by accident later.
+    match /galleryFaces/{photoId} {
+      allow read, write: if false;
+    }
+    match /faceSearchConsents/{uid} {
+      allow read, write: if false;
+    }
+    match /faceSearchQuota/{uid} {
+      allow read, write: if false;
+    }
+    match /faceSearchLog/{entry} {
+      allow read, write: if false;
+    }
+    match /faceDeletionQueue/{photoId} {
+      allow read, write: if false;
+    }
+    match /_fakeFaceIndex/{face} {
+      allow read, write: if false;
+    }
+    match /_fakeFaceAges/{photoId} {
+      allow read, write: if false;
+    }
+    match /_fakeFaceFaults/{photoId} {
+      allow read, write: if false;
+    }
+
+    // ---- Push notifications (functions/src/notifications.ts) ----------------
+    // `pushSubscriptions/{uid}` holds a guest's FCM tokens, their choices and
+    // their language; whoever holds a token can push to that phone, so no
+    // client reads it — not even its own guest, who keeps their choices on the
+    // device. `savePushSubscription` / `removePushSubscription` are the only
+    // writers. `notificationLog` is the send-once ledger, and
+    // `_fakePushOutbox` is the emulator's stand-in for FCM (never in
+    // production). Spelled out for the same reason as the face collections.
+    match /pushSubscriptions/{uid} {
+      allow read, write: if false;
+    }
+    match /notificationLog/{key} {
+      allow read, write: if false;
+    }
+    match /_fakePushOutbox/{entry} {
       allow read, write: if false;
     }
 

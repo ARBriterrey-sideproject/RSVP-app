@@ -160,6 +160,14 @@ describe("submitRsvp", () => {
     const invite = await adminDb().collection("invites").doc(shareCode).get();
     const data = invite.data()!;
     expect(data.party).toEqual([{ name: "Asha", ageGroup: "adult" }]);
+    // The family page needs the tier to render inside the guest tab bar.
+    expect(data.tier).toBe("full");
+    // The whole mirror, by key — a new field here is world-readable via the QR.
+    expect(Object.keys(data).sort()).toEqual(
+      ["ownerUid", "party", "partySize", "perEventAttendance", "tier", "updatedAt"].sort()
+    );
+    expect(data).not.toHaveProperty("verifiedPhone");
+    expect(data).not.toHaveProperty("recoveryCode");
     expect(data).not.toHaveProperty("submittedByPhone");
     expect(data).not.toHaveProperty("notes");
     expect(data).not.toHaveProperty("travel");
@@ -672,9 +680,21 @@ describe("syncRole", () => {
 });
 
 describe("getStaffRoster", () => {
-  it("refuses anyone below admin", async () => {
+  it("refuses anyone below couple", async () => {
+    for (const role of ["coordinator", "photographer", "dj"]) {
+      const res = await callFunction("getStaffRoster", {}, forgedToken(freshUid("staff"), { role }));
+      expect(res.status).toBe(403);
+    }
+  });
+
+  it("lets the couple read it, since they decide requests below their rank", async () => {
     const res = await callFunction("getStaffRoster", {}, forgedToken(freshUid("staff"), { role: "couple" }));
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(200);
+  });
+
+  it("lets the couple read it", async () => {
+    const res = await callFunction("getStaffRoster", {}, forgedToken(freshUid("staff"), { role: "couple" }));
+    expect(res.status).toBe(200);
   });
 
   it("returns both rosters for an admin", async () => {
@@ -746,19 +766,63 @@ describe("requestStaffAccess / decideStaffAccess", () => {
     expect((await adminAuth().getUser(user.uid)).customClaims?.role ?? null).toBeNull();
   });
 
-  it("refuses a decision from anyone below admin", async () => {
+  it("refuses a decision from anyone below couple", async () => {
     const user = await seedRequester();
     await callFunction("requestStaffAccess", {}, forgedToken(user.uid, { email: REQUESTER, email_verified: true }));
 
-    const res = await callFunction(
-      "decideStaffAccess",
-      { identity: IDENTITY, role: "admin" },
-      forgedToken(freshUid("staff"), { role: "couple" })
-    );
-    expect(res.status).toBe(403);
+    for (const role of ["coordinator", "photographer", "dj"]) {
+      const res = await callFunction(
+        "decideStaffAccess",
+        { identity: IDENTITY, role: "coordinator" },
+        forgedToken(freshUid("staff"), { role })
+      );
+      expect(res.status).toBe(403);
+    }
 
     const doc = await adminDb().collection("staffAccess").doc(IDENTITY).get();
     expect(doc.get("status")).toBe("pending");
+  });
+
+  it("lets the couple grant coordinator, photographer and DJ, but never couple or admin", async () => {
+    const user = await seedRequester();
+    await callFunction("requestStaffAccess", {}, forgedToken(user.uid, { email: REQUESTER, email_verified: true }));
+    const couple = forgedToken(freshUid("couple"), { role: "couple", email: "bride@example.com" });
+
+    for (const role of ["couple", "admin"]) {
+      const res = await callFunction("decideStaffAccess", { identity: IDENTITY, role }, couple);
+      expect(res.status).toBe(403);
+    }
+    expect((await adminDb().collection("staffAccess").doc(IDENTITY).get()).get("status")).toBe("pending");
+
+    const ok = await callFunction("decideStaffAccess", { identity: IDENTITY, role: "coordinator" }, couple);
+    expect(ok.status).toBe(200);
+    expect((await adminAuth().getUser(user.uid)).customClaims?.role).toBe("coordinator");
+
+    const photog = await callFunction(
+      "decideStaffAccess",
+      { identity: IDENTITY, role: "photographer", cameras: ["photog1"] },
+      couple
+    );
+    expect(photog.status).toBe(200);
+    expect((await adminAuth().getUser(user.uid)).customClaims?.role).toBe("photographer");
+
+    const dj = await callFunction("decideStaffAccess", { identity: IDENTITY, role: "dj" }, couple);
+    expect(dj.status).toBe(200);
+    expect((await adminAuth().getUser(user.uid)).customClaims?.role).toBe("dj");
+  });
+
+  it("refuses the couple demoting or revoking a row approved at couple or admin", async () => {
+    const user = await seedRequester();
+    await callFunction("requestStaffAccess", {}, forgedToken(user.uid, { email: REQUESTER, email_verified: true }));
+    const admin = forgedToken(freshUid("admin"), { role: "admin", email: "someone-else@example.com" });
+    expect((await callFunction("decideStaffAccess", { identity: IDENTITY, role: "admin" }, admin)).status).toBe(200);
+
+    const couple = forgedToken(freshUid("couple"), { role: "couple", email: "bride@example.com" });
+    for (const role of [null, "coordinator"]) {
+      const res = await callFunction("decideStaffAccess", { identity: IDENTITY, role }, couple);
+      expect(res.status).toBe(403);
+    }
+    expect((await adminAuth().getUser(user.uid)).customClaims?.role).toBe("admin");
   });
 
   it("grants the approved role on the requester's next sync, and revokes it again", async () => {
@@ -913,6 +977,24 @@ describe("updateWeddingLive", () => {
     expect(times.status).toBe(403);
   });
 
+  it("lets the couple lift the song-request cutoff, and refuses a coordinator", async () => {
+    const coordinator = await callFunction(
+      "updateWeddingLive",
+      { songRequestsOverride: true },
+      forgedToken(freshUid("staff"), { role: "coordinator" })
+    );
+    expect(coordinator.status).toBe(403);
+
+    const couple = await callFunction(
+      "updateWeddingLive",
+      { songRequestsOverride: true },
+      forgedToken(freshUid("staff"), { role: "couple" })
+    );
+    expect(couple.status).toBe(200);
+    const live = await adminDb().collection("config").doc("live").get();
+    expect(live.get("songRequestsOverride")).toBe(true);
+  });
+
   it("lets the couple change times but rejects an end before the start", async () => {
     const coupleToken = forgedToken(freshUid("staff"), { role: "couple" });
 
@@ -948,6 +1030,46 @@ describe("updateWeddingLive", () => {
     const doc = await adminDb().collection("config").doc("live").get();
     expect(doc.get("events.wedding.startsAt")).toBe("2026-12-29T11:28:00+05:30");
     expect(doc.get("events.haldi.startsAt")).toBe("2026-12-28T10:00:00+05:30");
+  });
+});
+
+describe("updateWeddingLive mealsHidden", () => {
+  const liveDoc = () => adminDb().collection("config").doc("live");
+
+  afterEach(async () => {
+    await liveDoc().delete().catch(() => {});
+  });
+
+  it("lets the couple hide and show the meals, and getWeddingLive returns it", async () => {
+    const couple = forgedToken(freshUid("staff"), { role: "couple" });
+    const hide = await callFunction("updateWeddingLive", { mealsHidden: true }, couple);
+    expect(hide.status).toBe(200);
+    expect((await liveDoc().get()).get("mealsHidden")).toBe(true);
+
+    const res = await fetch(`http://127.0.0.1:5001/demo-shorelines/asia-south1/getWeddingLive`);
+    expect((await res.json()).mealsHidden).toBe(true);
+
+    const show = await callFunction("updateWeddingLive", { mealsHidden: false }, couple);
+    expect(show.status).toBe(200);
+    expect((await liveDoc().get()).get("mealsHidden")).toBe(false);
+  });
+
+  it("refuses a coordinator, a DJ and a guest, and a non-boolean", async () => {
+    for (const claims of [{ role: "coordinator" }, { role: "dj" }, {}]) {
+      const res = await callFunction(
+        "updateWeddingLive",
+        { mealsHidden: true },
+        forgedToken(freshUid("staff"), claims)
+      );
+      expect(res.status).toBe(403);
+    }
+    const bad = await callFunction(
+      "updateWeddingLive",
+      { mealsHidden: "yes" },
+      forgedToken(freshUid("staff"), { role: "couple" })
+    );
+    expect(bad.status).toBe(400);
+    expect((await liveDoc().get()).exists).toBe(false);
   });
 });
 
@@ -1101,6 +1223,55 @@ describe("sendChatMessage / moderateChatMessage — filter, verify, hide, kill s
     expect(res.error?.status).toBe("INVALID_ARGUMENT");
     expect(res.error?.message).toBe("profanity");
   });
+
+  // The dashboard used to send the account's email when it had no display
+  // name, and every guest read it beside the message.
+  it.each([
+    "coordinator@example.com",
+    "Priya <coordinator@example.com>",
+    "+91 98000 00002",
+    "9800000002",
+    `${"long".repeat(30)}@example.com`,
+  ])("never stores contact details as a staff name: %s", async (name) => {
+    const res = await callFunction<{ id: string }>(
+      "sendChatMessage",
+      { roomId: "group", text: "Buses leave at four", name },
+      forgedToken(freshUid("staff"), {
+        role: "coordinator",
+        email: "coordinator@example.com",
+      })
+    );
+    expect(res.status).toBe(200);
+    const doc = await groupMessages().doc(res.result!.id).get();
+    expect(doc.get("name")).toBe("Wedding team");
+    expect(doc.get("authorRole")).toBe("staff");
+  });
+
+  it("keeps a real staff display name", async () => {
+    const res = await callFunction<{ id: string }>(
+      "sendChatMessage",
+      { roomId: "group", text: "Buses leave at four", name: "Priya" },
+      forgedToken(freshUid("staff"), { role: "coordinator" })
+    );
+    expect(res.status).toBe(200);
+    const doc = await groupMessages().doc(res.result!.id).get();
+    expect(doc.get("name")).toBe("Priya");
+  });
+
+  // A coordinator with no display name and no RSVP has no name to send.
+  it.each([undefined, null, "", "   "])(
+    "posts a staff message with no name (%j) as Wedding team",
+    async (name) => {
+      const res = await callFunction<{ id: string }>(
+        "sendChatMessage",
+        { roomId: "group", text: "Buses leave at four", name },
+        forgedToken(freshUid("staff"), { role: "coordinator" })
+      );
+      expect(res.status).toBe(200);
+      const doc = await groupMessages().doc(res.result!.id).get();
+      expect(doc.get("name")).toBe("Wedding team");
+    }
+  );
 
   it("falls back to Guest when the display name trips the filter", async () => {
     const res = await callFunction<{ id: string }>(
@@ -1333,5 +1504,892 @@ describe("reportChatMessage — guest reports hide a message at two", () => {
     );
     expect(res.status).toBe(404);
     expect(res.error?.status).toBe("NOT_FOUND");
+  });
+});
+
+describe("song queue: submitSongRequest + setSongVote", () => {
+  async function seedGuest(attending: Record<string, boolean> = { sangeet: true }) {
+    const uid = freshUid("guest");
+    await adminDb().collection("rsvps").doc(uid).set({ perEventAttendance: attending });
+    return { uid, token: forgedToken(uid) };
+  }
+
+  async function request(token: string, title: string, artist?: string) {
+    const res = await callFunction<{ queueId: string; merged: boolean }>(
+      "submitSongRequest",
+      { eventId: "sangeet", title, artist },
+      token
+    );
+    expect(res.status).toBe(200);
+    return res.result!;
+  }
+
+  afterEach(async () => {
+    for (const name of ["songQueue", "songRequests", "songVotes", "rsvps"]) {
+      const docs = await adminDb().collection(name).get();
+      await Promise.all(docs.docs.map((d) => d.ref.delete().catch(() => {})));
+    }
+  });
+
+  it("merges requests by title, ignoring case, spacing, punctuation and artist", async () => {
+    const a = await seedGuest();
+    const b = await seedGuest();
+
+    const first = await request(a.token, "Mr. Brightside");
+    const second = await request(b.token, "  mr brightside ", "The Killers");
+    expect(first.merged).toBe(false);
+    expect(second.merged).toBe(true);
+    expect(second.queueId).toBe(first.queueId);
+
+    const song = await adminDb().collection("songQueue").doc(first.queueId).get();
+    expect(song.get("requestCount")).toBe(2);
+    expect(song.get("artist")).toBe("The Killers"); // first named artist fills in
+    expect(song.get("votes")).toBe(0); // requesting is not voting
+    expect(song.get("ownerUid")).toBeUndefined(); // public doc carries no uid
+
+    const log = await adminDb().collection("songRequests").get();
+    expect(log.size).toBe(2); // every request is still logged for staff
+  });
+
+  it("lets any real sign-in request and vote with no RSVP, but never an anonymous session", async () => {
+    const walkIn = freshUid("guest"); // no rsvps doc at all
+    const token = forgedToken(walkIn);
+    const { queueId } = await request(token, "walk in");
+    expect((await callFunction("setSongVote", { songId: queueId, voted: true }, token)).status).toBe(200);
+
+    const anon = forgedToken(freshUid("guest"), {
+      firebase: { sign_in_provider: "anonymous", identities: {} },
+    });
+    const res = await callFunction("submitSongRequest", { eventId: "sangeet", title: "x" }, anon);
+    expect(res.status).toBe(401);
+    const vote = await callFunction("setSongVote", { songId: queueId, voted: true }, anon);
+    expect(vote.status).toBe(401);
+  });
+
+  async function requestTrack(
+    token: string,
+    title: string,
+    artist: string,
+    trackId: number,
+    extra: Record<string, unknown> = {}
+  ) {
+    const res = await callFunction<{ queueId: string; merged: boolean }>(
+      "submitSongRequest",
+      { eventId: "sangeet", title, artist, trackId, ...extra },
+      token
+    );
+    expect(res.status).toBe(200);
+    return res.result!;
+  }
+
+  it("upgrades a typed request when someone picks the real track, and merges both ways", async () => {
+    const a = await seedGuest();
+    const b = await seedGuest();
+    const c = await seedGuest();
+
+    const typed = await request(a.token, "kesariya");
+    const matched = await requestTrack(b.token, 'Kesariya (From "Brahmastra")', "Arijit Singh, Pritam", 1, {
+      album: "Brahmastra",
+      artworkUrl: "https://is1-ssl.mzstatic.com/image/thumb/x/200x200bb.jpg",
+    });
+    expect(matched.queueId).toBe(typed.queueId);
+    expect(matched.merged).toBe(true);
+
+    const song = await adminDb().collection("songQueue").doc(typed.queueId).get();
+    expect(song.get("trackId")).toBe(1);
+    expect(song.get("artist")).toBe("Arijit Singh, Pritam");
+    expect(song.get("artworkUrl")).toContain("mzstatic.com");
+    expect(song.get("requestCount")).toBe(2);
+
+    // A later typed request for the same title still lands on it.
+    const typedAgain = await request(c.token, "Kesariya!");
+    expect(typedAgain.queueId).toBe(typed.queueId);
+  });
+
+  it("keeps two different songs with the same name apart once both are matched", async () => {
+    const a = await seedGuest();
+    const b = await seedGuest();
+    const c = await seedGuest();
+
+    const first = await requestTrack(a.token, "Tum Hi Ho", "Arijit Singh", 10);
+    const other = await requestTrack(b.token, "Tum Hi Ho", "Someone Else", 20);
+    expect(other.queueId).not.toBe(first.queueId);
+    expect(other.merged).toBe(false);
+
+    // Another listing of the second recording finds its own entry.
+    const sameAsOther = await requestTrack(c.token, "Tum Hi Ho (Reprise Edit)", "Someone Else & Friend", 21);
+    expect(sameAsOther.queueId).toBe(other.queueId);
+  });
+
+  it("counts a guest's repeat request again, without adding a vote, and drops artwork that isn't Apple's", async () => {
+    const g = await seedGuest();
+    const first = await requestTrack(g.token, "Once", "Band", 5, {
+      artworkUrl: "https://evil.example.com/x.jpg",
+    });
+    const again = await request(g.token, "once");
+    expect(again.queueId).toBe(first.queueId);
+    expect(again.merged).toBe(true);
+
+    const song = await adminDb().collection("songQueue").doc(first.queueId).get();
+    expect(song.get("requestCount")).toBe(2);
+    expect(song.get("votes")).toBe(0);
+    const log = await adminDb().collection("songRequests").where("ownerUid", "==", g.uid).get();
+    expect(log.size).toBe(2);
+    expect(song.get("artworkUrl")).toBeNull();
+  });
+
+  it("puts no limit on how many different songs one guest adds", async () => {
+    const g = await seedGuest();
+    for (let i = 0; i < 12; i++) await request(g.token, `many song ${i}`);
+    expect((await adminDb().collection("songRequests").where("ownerUid", "==", g.uid).get()).size).toBe(12);
+  });
+
+  it("allows one vote per song, with no cap across songs, and toggles back off", async () => {
+    const g = await seedGuest();
+    const ids: string[] = [];
+    for (const title of ["one", "two", "three", "four", "five"]) {
+      ids.push((await request(g.token, title)).queueId);
+    }
+
+    // No 3-vote cap any more: a guest can upvote every song.
+    for (const id of ids) {
+      const res = await callFunction("setSongVote", { songId: id, voted: true }, g.token);
+      expect(res.status).toBe(200);
+    }
+
+    // Button-mash the same song: idempotent, still one vote.
+    const again = await callFunction("setSongVote", { songId: ids[0], voted: true }, g.token);
+    expect(again.status).toBe(200);
+    expect((await adminDb().collection("songQueue").doc(ids[0]).get()).get("votes")).toBe(1);
+
+    const back = await callFunction("setSongVote", { songId: ids[0], voted: false }, g.token);
+    expect(back.status).toBe(200);
+    expect((await adminDb().collection("songQueue").doc(ids[0]).get()).get("votes")).toBe(0);
+    expect((await adminDb().collection("songVotes").doc(`${ids[0]}_${g.uid}`).get()).exists).toBe(false);
+  });
+
+  it("counts one vote per guest per song under concurrent taps", async () => {
+    const a = await seedGuest();
+    const b = await seedGuest();
+    const { queueId } = await request(a.token, "race");
+
+    await Promise.all([
+      ...Array.from({ length: 5 }, () => callFunction("setSongVote", { songId: queueId, voted: true }, a.token)),
+      ...Array.from({ length: 5 }, () => callFunction("setSongVote", { songId: queueId, voted: true }, b.token)),
+    ]);
+
+    expect((await adminDb().collection("songQueue").doc(queueId).get()).get("votes")).toBe(2);
+  });
+
+  it("closes requests and votes 30 minutes before the event unless staff lift the cutoff", async () => {
+    const g = await seedGuest();
+    const { queueId } = await request(g.token, "before cutoff");
+
+    // Pull the Sangeet's start to 20 minutes from now: inside the cutoff.
+    const soon = new Date(Date.now() + 20 * 60 * 1000).toISOString();
+    await adminDb().collection("config").doc("live").set({ events: { sangeet: { startsAt: soon } } });
+
+    const closedRequest = await callFunction("submitSongRequest", { eventId: "sangeet", title: "late" }, g.token);
+    expect(closedRequest.status).toBe(400);
+    const closedVote = await callFunction("setSongVote", { songId: queueId, voted: true }, g.token);
+    expect(closedVote.status).toBe(400);
+
+    await adminDb().collection("config").doc("live").set({ songRequestsOverride: true }, { merge: true });
+    expect((await callFunction("setSongVote", { songId: queueId, voted: true }, g.token)).status).toBe(200);
+    expect((await callFunction("submitSongRequest", { eventId: "sangeet", title: "late" }, g.token)).status).toBe(200);
+
+    await adminDb().collection("config").doc("live").delete();
+  });
+
+  it("refuses a vote on, or a re-request of, a song that's been played", async () => {
+    const g = await seedGuest();
+    const { queueId } = await request(g.token, "played one");
+    await adminDb().collection("songQueue").doc(queueId).update({ status: "played" });
+
+    const vote = await callFunction("setSongVote", { songId: queueId, voted: true }, g.token);
+    expect(vote.status).toBe(400);
+    expect(vote.error?.status).toBe("FAILED_PRECONDITION");
+
+    const again = await callFunction("submitSongRequest", { eventId: "sangeet", title: "Played One" }, g.token);
+    expect(again.status).toBe(400);
+    expect(again.error?.status).toBe("FAILED_PRECONDITION");
+  });
+
+  it("lets the DJ and anyone above run the DJ controls, but never a guest", async () => {
+    const g = await seedGuest();
+    const { queueId } = await request(g.token, "dj only");
+
+    const guest = await callFunction("setSongStatus", { songId: queueId, status: "playing" }, g.token);
+    expect(guest.status).toBe(403);
+
+    const dj = await callFunction(
+      "setSongStatus",
+      { songId: queueId, status: "playing" },
+      forgedToken(freshUid("staff"), { role: "dj" })
+    );
+    expect(dj.status).toBe(200);
+    expect((await adminDb().collection("songQueue").doc(queueId).get()).get("status")).toBe("playing");
+
+    // Roles nest, so a coordinator inherits the DJ's controls.
+    const coordinator = await callFunction(
+      "setSongStatus",
+      { songId: queueId, status: "played" },
+      forgedToken(freshUid("staff"), { role: "coordinator" })
+    );
+    expect(coordinator.status).toBe(200);
+  });
+
+  it("keeps one song playing per event: starting a new one marks the old one played", async () => {
+    const g = await seedGuest();
+    const adminToken = forgedToken(freshUid("staff"), { role: "admin" });
+    const first = (await request(g.token, "first dance")).queueId;
+    const second = (await request(g.token, "second dance")).queueId;
+
+    await callFunction("setSongStatus", { songId: first, status: "playing" }, adminToken);
+    await callFunction("setSongStatus", { songId: second, status: "playing" }, adminToken);
+
+    const [a, b] = await Promise.all([
+      adminDb().collection("songQueue").doc(first).get(),
+      adminDb().collection("songQueue").doc(second).get(),
+    ]);
+    expect(a.get("status")).toBe("played");
+    expect(a.get("playedAt")).toBeDefined();
+    expect(b.get("status")).toBe("playing");
+
+    // Removing and restoring round-trips back into the queue.
+    await callFunction("setSongStatus", { songId: second, status: "removed" }, adminToken);
+    const restore = await callFunction("setSongStatus", { songId: second, status: "queued" }, adminToken);
+    expect(restore.status).toBe(200);
+    expect((await adminDb().collection("songQueue").doc(second).get()).get("status")).toBe("queued");
+
+    const bad = await callFunction("setSongStatus", { songId: second, status: "skipped" }, adminToken);
+    expect(bad.status).toBe(400);
+  });
+
+  it("refuses requests and votes for an event whose queue the couple switched off", async () => {
+    const g = await seedGuest({ reception: true, sangeet: true });
+    const { queueId } = await request(g.token, "switched off");
+    const adminToken = forgedToken(freshUid("staff"), { role: "couple" });
+
+    const coordinator = await callFunction(
+      "updateWeddingLive",
+      { songQueueOffEventIds: ["sangeet"] },
+      forgedToken(freshUid("staff"), { role: "coordinator" })
+    );
+    expect(coordinator.status).toBe(403);
+
+    const off = await callFunction("updateWeddingLive", { songQueueOffEventIds: ["sangeet"] }, adminToken);
+    expect(off.status).toBe(200);
+
+    const req = await callFunction("submitSongRequest", { eventId: "sangeet", title: "nope" }, g.token);
+    expect(req.status).toBe(400);
+    expect(req.error?.status).toBe("FAILED_PRECONDITION");
+    const vote = await callFunction("setSongVote", { songId: queueId, voted: true }, g.token);
+    expect(vote.status).toBe(400);
+
+    // No other event ever takes requests: the Sangeet is the only DJ night.
+    const reception = await callFunction("submitSongRequest", { eventId: "reception", title: "still off" }, g.token);
+    expect(reception.status).toBe(400);
+    expect(reception.error?.status).toBe("INVALID_ARGUMENT");
+
+    // And switching it back on restores the Sangeet queue.
+    await callFunction("updateWeddingLive", { songQueueOffEventIds: [] }, adminToken);
+    expect((await callFunction("setSongVote", { songId: queueId, voted: true }, g.token)).status).toBe(200);
+
+    const bogus = await callFunction("updateWeddingLive", { songQueueOffEventIds: ["afterparty"] }, adminToken);
+    expect(bogus.status).toBe(400);
+
+    await adminDb().collection("config").doc("live").delete();
+  });
+});
+
+/*
+ * The DJ is a lane at rank 0, below every staff rung. Every staff callable
+ * checks RANK.coordinator or higher, so a DJ token must bounce off all of
+ * them. The cases are deliberately the ones that would leak guests' data or
+ * change what guests see if a check ever compared against a literal `>= 0`.
+ */
+describe("the dj role — song controls only", () => {
+  const djToken = () => forgedToken(freshUid("dj"), { role: "dj" });
+
+  afterEach(async () => {
+    await adminDb().collection("config").doc("live").delete().catch(() => {});
+  });
+
+  it.each([
+    ["savePrivateEvent", { name: "Family dinner" }],
+    ["setPrivateEventInvite", { eventId: "x", ownerUid: "y", invited: true }],
+    ["deletePrivateEvent", { id: "x" }],
+    ["flagResponse", { ownerUid: "x", flagged: true }],
+    ["deleteResponse", { ownerUid: "x" }],
+    ["getStaffRoster", {}],
+    ["decideStaffAccess", { identity: "email:x@example.com", role: "admin" }],
+    ["setStaffPhotoAccess", { kind: "email", value: "x@example.com", allowed: true }],
+    ["moderateChatMessage", { roomId: "group", messageId: "m1", action: "delete" }],
+  ])("is refused %s", async (name, data) => {
+    const res = await callFunction(name, data, djToken());
+    expect(res.status).toBe(403);
+  });
+
+  it("is refused every updateWeddingLive field — contacts, times, the cutoff and the queue switch", async () => {
+    for (const data of [
+      { emergencyContacts: [] },
+      { events: { wedding: { startsAt: "2026-12-29T11:28:00+05:30", endsAt: "2026-12-29T13:00:00+05:30" } } },
+      { songRequestsOverride: true },
+      { songQueueOffEventIds: ["reception"] },
+      { djGuestFeatures: false },
+    ]) {
+      const res = await callFunction("updateWeddingLive", data, djToken());
+      expect(res.status).toBe(403);
+    }
+    expect((await adminDb().collection("config").doc("live").get()).exists).toBe(false);
+  });
+
+  it("keeps guest features until the couple switch djGuestFeatures off", async () => {
+    const uid = freshUid("dj");
+    const token = forgedToken(uid, { role: "dj" });
+    await adminDb().collection("rsvps").doc(uid).set({ ownerUid: uid, perEventAttendance: { reception: true } });
+
+    // Absent means on.
+    expect((await callFunction("getMyPrivateEvents", {}, token)).status).toBe(200);
+
+    const coordinator = await callFunction(
+      "updateWeddingLive",
+      { djGuestFeatures: false },
+      forgedToken(freshUid("staff"), { role: "coordinator" })
+    );
+    expect(coordinator.status).toBe(403);
+
+    const off = await callFunction(
+      "updateWeddingLive",
+      { djGuestFeatures: false },
+      forgedToken(freshUid("staff"), { role: "couple" })
+    );
+    expect(off.status).toBe(200);
+
+    for (const [name, data] of [
+      ["getMyPrivateEvents", {}],
+      ["submitSongRequest", { eventId: "reception", title: "staff only now" }],
+      ["castVote", { pollId: "p1", optionId: "a" }],
+    ] as const) {
+      const res = await callFunction(name, data, token);
+      expect(res.status).toBe(403);
+    }
+
+    // The DJ's own lane is untouched by the switch.
+    const lane = await callFunction("setSongStatus", { songId: "missing", status: "playing" }, token);
+    expect(lane.status).not.toBe(403);
+
+    const on = await callFunction(
+      "updateWeddingLive",
+      { djGuestFeatures: true },
+      forgedToken(freshUid("staff"), { role: "admin" })
+    );
+    expect(on.status).toBe(200);
+    expect((await callFunction("getMyPrivateEvents", {}, token)).status).toBe(200);
+
+    await adminDb().collection("rsvps").doc(uid).delete();
+  });
+
+  it("rejects a non-boolean djGuestFeatures", async () => {
+    const res = await callFunction(
+      "updateWeddingLive",
+      { djGuestFeatures: "no" },
+      forgedToken(freshUid("staff"), { role: "admin" })
+    );
+    expect(res.status).toBe(400);
+  });
+});
+
+describe("sendChatMessage — anonymous posts", () => {
+  // Group-room posting needs a verified number, anonymous or not, so the
+  // token carries the same phone_number claim a phone-auth ID token does.
+  const PHONE_GUEST = (uid: string) =>
+    forgedToken(uid, {
+      phone_number: "+919800000002",
+      firebase: { sign_in_provider: "phone", identities: {} },
+    });
+  const db = () => adminDb();
+
+  afterEach(async () => {
+    await db().collection("config").doc("live").delete().catch(() => {});
+    for (const name of ["chatAnonAuthors"]) {
+      const docs = await db().collection(name).get();
+      await Promise.all(docs.docs.map((d) => d.ref.delete()));
+    }
+    const msgs = await db().collection("chats").doc("group").collection("messages").get();
+    await Promise.all(msgs.docs.map((d) => d.ref.delete()));
+  });
+
+  it("hides the sender from the post and records them for staff", async () => {
+    const uid = freshUid("anon");
+    const res = await callFunction<{ id: string }>(
+      "sendChatMessage",
+      { roomId: "group", text: "congrats!", name: "Asha", anonymous: true },
+      PHONE_GUEST(uid)
+    );
+    expect(res.status).toBe(200);
+    const id = res.result!.id;
+
+    const post = await db().collection("chats").doc("group").collection("messages").doc(id).get();
+    expect(post.get("ownerUid")).toBeNull();
+    expect(post.get("name")).toBe("Anonymous");
+    expect(post.get("anonymous")).toBe(true);
+    // Born visible and unreported, so guests' hidden==false query sees it and
+    // the report/hide flow covers it like any other guest post.
+    expect(post.get("hidden")).toBe(false);
+    expect(post.get("reportCount")).toBe(0);
+    expect(JSON.stringify(post.data())).not.toContain(uid);
+    expect(JSON.stringify(post.data())).not.toContain("Asha");
+
+    const author = await db().collection("chatAnonAuthors").doc(id).get();
+    expect(author.get("ownerUid")).toBe(uid);
+    expect(author.get("name")).toBe("Asha");
+    expect(author.get("roomId")).toBe("group");
+  });
+
+  it("uses the message id the client picked, and never overwrites one", async () => {
+    const messageId = "AbCdEfGhIjKlMnOpQrSt";
+    const first = await callFunction<{ id: string }>(
+      "sendChatMessage",
+      { roomId: "group", text: "one", anonymous: true, messageId },
+      PHONE_GUEST(freshUid("anon"))
+    );
+    expect(first.result?.id).toBe(messageId);
+
+    const second = await callFunction(
+      "sendChatMessage",
+      { roomId: "group", text: "two", messageId },
+      PHONE_GUEST(freshUid("anon"))
+    );
+    expect(second.error?.status).toBe("ALREADY_EXISTS");
+    const post = await db().collection("chats").doc("group").collection("messages").doc(messageId).get();
+    expect(post.get("text")).toBe("one");
+
+    const badId = await callFunction(
+      "sendChatMessage",
+      { roomId: "group", text: "x", messageId: "../../config/live" },
+      PHONE_GUEST(freshUid("anon"))
+    );
+    expect(badId.status).toBe(400);
+  });
+
+  it("refuses anonymous posts in a concierge thread, from staff, or from a throwaway session", async () => {
+    const uid = `anonDm${Date.now()}`;
+    const dm = await callFunction(
+      "sendChatMessage",
+      { roomId: `dm_${uid}`, text: "hi", anonymous: true },
+      PHONE_GUEST(uid)
+    );
+    expect(dm.status).toBe(400);
+    expect(dm.error?.message).toMatch(/group room only/);
+
+    const staff = await callFunction(
+      "sendChatMessage",
+      { roomId: "group", text: "hi", name: "Coordinator", anonymous: true },
+      forgedToken(freshUid("staff"), { role: "coordinator" })
+    );
+    expect(staff.status).toBe(400);
+
+    const throwaway = await callFunction(
+      "sendChatMessage",
+      { roomId: "group", text: "hi", anonymous: true },
+      forgedToken(freshUid("anon"), { firebase: { sign_in_provider: "anonymous", identities: {} } })
+    );
+    // A throwaway session can't post in the group room at all, by name or not.
+    expect(throwaway.status).toBe(403);
+    expect(throwaway.error?.message).toBe("verify_required");
+  });
+
+  it("refuses anonymous posts once a coordinator switches them off, but still takes named ones", async () => {
+    const off = await callFunction(
+      "updateWeddingLive",
+      { chatAnonymousOff: true },
+      forgedToken(freshUid("staff"), { role: "coordinator" })
+    );
+    expect(off.status).toBe(200);
+
+    const anon = await callFunction(
+      "sendChatMessage",
+      { roomId: "group", text: "hi", anonymous: true },
+      PHONE_GUEST(freshUid("anon"))
+    );
+    expect(anon.status).toBe(400);
+    expect(anon.error?.status).toBe("FAILED_PRECONDITION");
+    expect(anon.error?.message).toBe("anonymous_off");
+
+    const named = await callFunction(
+      "sendChatMessage",
+      { roomId: "group", text: "hi", name: "Asha" },
+      PHONE_GUEST(freshUid("anon"))
+    );
+    expect(named.status).toBe(200);
+  });
+
+  it("lets only coordinators and up flip the switch, and only to true or false", async () => {
+    const dj = await callFunction(
+      "updateWeddingLive",
+      { chatAnonymousOff: true },
+      forgedToken(freshUid("staff"), { role: "dj" })
+    );
+    expect(dj.status).toBe(403);
+
+    const junk = await callFunction(
+      "updateWeddingLive",
+      { chatAnonymousOff: "yes" },
+      forgedToken(freshUid("staff"), { role: "admin" })
+    );
+    expect(junk.status).toBe(400);
+  });
+
+  it("deletes the author record along with the post", async () => {
+    const res = await callFunction<{ id: string }>(
+      "sendChatMessage",
+      { roomId: "group", text: "oops", anonymous: true },
+      PHONE_GUEST(freshUid("anon"))
+    );
+    const id = res.result!.id;
+    const del = await callFunction(
+      "moderateChatMessage",
+      { roomId: "group", messageId: id, action: "delete" },
+      forgedToken(freshUid("staff"), { role: "coordinator" })
+    );
+    expect(del.status).toBe(200);
+    expect((await db().collection("chatAnonAuthors").doc(id).get()).exists).toBe(false);
+  });
+});
+
+describe("live polls: castVote, joinPollPool, setPollState", () => {
+  const PHONE = (uid: string) =>
+    forgedToken(uid, { firebase: { sign_in_provider: "phone", identities: {} } });
+  const ANON = (uid: string) =>
+    forgedToken(uid, { firebase: { sign_in_provider: "anonymous", identities: {} } });
+  const COORDINATOR = (uid: string) => forgedToken(uid, { role: "coordinator" });
+  const db = () => adminDb();
+  const OPTIONS = [
+    { id: "a", label: "Bride" },
+    { id: "b", label: "Groom" },
+    { id: "c", label: "Both" },
+  ];
+
+  afterEach(async () => {
+    for (const name of ["polls", "pollTallies", "pollVotes", "rsvps"]) {
+      const docs = await db().collection(name).get();
+      await Promise.all(docs.docs.map((d) => d.ref.delete()));
+    }
+    await db().recursiveDelete(db().collection("pollPools"));
+  });
+
+  /** Households who replied yes to the sangeet. */
+  async function seedRsvps(n: number): Promise<string[]> {
+    const uids = Array.from({ length: n }, () => freshUid("poll-guest"));
+    await Promise.all(
+      uids.map((uid) =>
+        db().collection("rsvps").doc(uid).set({ perEventAttendance: { sangeet: true } })
+      )
+    );
+    return uids;
+  }
+
+  async function seedOpenPoll(settings: Record<string, unknown>, rsvpYes: number) {
+    const ref = db().collection("polls").doc();
+    await ref.set({
+      question: "Who said it first?",
+      options: OPTIONS,
+      eventId: "sangeet",
+      settings,
+      status: "scheduled",
+      createdBy: "staff",
+    });
+    const coordinator = freshUid("coordinator");
+    const opened = await callFunction("setPollState", { pollId: ref.id, action: "open" }, COORDINATOR(coordinator));
+    expect(opened.status).toBe(200);
+    const poll = await ref.get();
+    expect(poll.get("status")).toBe("open");
+    expect(poll.get("eligibleCount")).toBe(rsvpYes);
+    return ref;
+  }
+
+  it("counts an RSVP'd guest's vote once, without revealing it on the poll", async () => {
+    const [guest] = await seedRsvps(5);
+    const poll = await seedOpenPoll({ lockMode: "off" }, 5);
+
+    expect((await callFunction("castVote", { pollId: poll.id, optionId: "a" }, PHONE(guest))).status).toBe(200);
+    const again = await callFunction("castVote", { pollId: poll.id, optionId: "b" }, PHONE(guest));
+    expect(again.error?.status).toBe("ALREADY_EXISTS");
+
+    const doc = await poll.get();
+    expect(doc.get("voteCount")).toBe(1);
+    expect(doc.get("status")).toBe("open");
+    expect(JSON.stringify(doc.data())).not.toContain('"a":');
+    const tally = await db().collection("pollTallies").doc(poll.id).get();
+    expect(tally.get("counts")).toEqual({ a: 1 });
+  });
+
+  it("refuses an anonymous session, and a walk-in when the pool is RSVP-only", async () => {
+    await seedRsvps(3);
+    const poll = await seedOpenPoll({ voterPool: "rsvp" }, 3);
+
+    const anon = await callFunction("castVote", { pollId: poll.id, optionId: "a" }, ANON(freshUid("anon")));
+    expect(anon.status).toBe(401);
+    const walkIn = await callFunction("castVote", { pollId: poll.id, optionId: "a" }, PHONE(freshUid("walk-in")));
+    expect(walkIn.error?.status).toBe("PERMISSION_DENIED");
+  });
+
+  it("grows the pool with walk-ins when it includes them", async () => {
+    await seedRsvps(4);
+    const poll = await seedOpenPoll({ voterPool: "everyone", lockMode: "off" }, 4);
+
+    const walkIn = freshUid("walk-in");
+    expect((await callFunction("joinPollPool", { eventId: "sangeet" }, PHONE(walkIn))).status).toBe(200);
+    // Counted once, however often they open the page.
+    await callFunction("joinPollPool", { eventId: "sangeet" }, PHONE(walkIn));
+    expect((await poll.get()).get("eligibleCount")).toBe(5);
+
+    expect((await callFunction("castVote", { pollId: poll.id, optionId: "b" }, PHONE(walkIn))).status).toBe(200);
+    const second = freshUid("walk-in");
+    expect((await callFunction("castVote", { pollId: poll.id, optionId: "b" }, PHONE(second))).status).toBe(200);
+    const doc = await poll.get();
+    expect(doc.get("eligibleCount")).toBe(6);
+    expect(doc.get("voteCount")).toBe(2);
+  });
+
+  it("closes itself the moment the ranking is settled, and refuses later votes", async () => {
+    const guests = await seedRsvps(6);
+    const poll = await seedOpenPoll({ lockMode: "ranking" }, 6);
+    // a a a b: 2 left; gaps 2 (a/b) and 1 (b/c), not settled.
+    for (const [uid, option] of [
+      [guests[0], "a"],
+      [guests[1], "a"],
+      [guests[2], "a"],
+      [guests[3], "b"],
+    ]) {
+      await callFunction("castVote", { pollId: poll.id, optionId: option }, PHONE(uid));
+    }
+    expect((await poll.get()).get("status")).toBe("open");
+
+    // a a a a b: 1 left; gaps 3 and 1, b/c could still tie.
+    await callFunction("castVote", { pollId: poll.id, optionId: "a" }, PHONE(guests[4]));
+    expect((await poll.get()).get("status")).toBe("open");
+
+    // Last vote in: everyone has voted.
+    await callFunction("castVote", { pollId: poll.id, optionId: "a" }, PHONE(guests[5]));
+    const closed = await poll.get();
+    expect(closed.get("status")).toBe("closed");
+    expect(closed.get("closeReason")).toBe("everyone");
+  });
+
+  it("closes on the winner rule as soon as first place can't be caught", async () => {
+    const guests = await seedRsvps(5);
+    const poll = await seedOpenPoll({ lockMode: "winner" }, 5);
+    // a a a: 2 left, lead of 3 over b.
+    for (const uid of guests.slice(0, 3)) {
+      await callFunction("castVote", { pollId: poll.id, optionId: "a" }, PHONE(uid));
+    }
+    const closed = await poll.get();
+    expect(closed.get("status")).toBe("closed");
+    expect(closed.get("closeReason")).toBe("locked");
+    const late = await callFunction("castVote", { pollId: poll.id, optionId: "b" }, PHONE(guests[3]));
+    expect(late.error?.status).toBe("FAILED_PRECONDITION");
+  });
+
+  it("closes at the turnout percentage", async () => {
+    const guests = await seedRsvps(10);
+    const poll = await seedOpenPoll({ lockMode: "off", closeAtPercent: 30 }, 10);
+    await callFunction("castVote", { pollId: poll.id, optionId: "a" }, PHONE(guests[0]));
+    await callFunction("castVote", { pollId: poll.id, optionId: "b" }, PHONE(guests[1]));
+    expect((await poll.get()).get("status")).toBe("open");
+    await callFunction("castVote", { pollId: poll.id, optionId: "c" }, PHONE(guests[2]));
+    expect((await poll.get()).get("closeReason")).toBe("percent");
+  });
+
+  it("lets only staff open or close a poll", async () => {
+    await seedRsvps(2);
+    const poll = await seedOpenPoll({}, 2);
+    const guest = await callFunction("setPollState", { pollId: poll.id, action: "close" }, PHONE(freshUid("guest")));
+    expect(guest.error?.status).toBe("PERMISSION_DENIED");
+    const dj = await callFunction(
+      "setPollState",
+      { pollId: poll.id, action: "close" },
+      forgedToken(freshUid("dj"), { role: "dj" })
+    );
+    expect(dj.error?.status).toBe("PERMISSION_DENIED");
+
+    expect(
+      (await callFunction("setPollState", { pollId: poll.id, action: "close" }, COORDINATOR(freshUid("c")))).status
+    ).toBe(200);
+    const closed = await poll.get();
+    expect(closed.get("status")).toBe("closed");
+    expect(closed.get("closeReason")).toBe("staff");
+  });
+});
+
+describe("venue check-in: walk-ins counted at the QR, and the RSVP question", () => {
+  const GOOGLE = (uid: string) =>
+    forgedToken(uid, { firebase: { sign_in_provider: "google.com", identities: {} } });
+  const PHONE = (uid: string) =>
+    forgedToken(uid, {
+      phone_number: "+919800000000",
+      firebase: { sign_in_provider: "phone", identities: {} },
+    });
+  const db = () => adminDb();
+
+  /** Make the sangeet "on now" at the venue, plus any live settings. */
+  async function sangeetNow(extra: Record<string, unknown> = {}) {
+    const now = Date.now();
+    await db()
+      .collection("config")
+      .doc("live")
+      .set({
+        events: {
+          sangeet: {
+            startsAt: new Date(now - 30 * 60_000).toISOString(),
+            endsAt: new Date(now + 2 * 60 * 60_000).toISOString(),
+          },
+        },
+        ...extra,
+      });
+  }
+
+  async function walkIns(eventId: string): Promise<number> {
+    return ((await db().collection("pollPools").doc(eventId).get()).get("walkIns") as number) ?? 0;
+  }
+
+  afterEach(async () => {
+    await db().collection("config").doc("live").delete().catch(() => {});
+    for (const name of ["polls", "pollTallies", "pollVotes", "rsvps", "venueCheckIns"]) {
+      const docs = await db().collection(name).get();
+      await Promise.all(docs.docs.map((d) => d.ref.delete()));
+    }
+    await db().recursiveDelete(db().collection("pollPools"));
+  });
+
+  it("counts a phone walk-in for the event on now, once", async () => {
+    await sangeetNow();
+    const uid = freshUid("walk-in");
+    const first = await callFunction<{ askRsvp: boolean; counted: string[] }>("venueCheckIn", {}, PHONE(uid));
+    expect(first.result).toEqual({ askRsvp: false, counted: ["sangeet"] });
+    await callFunction("venueCheckIn", {}, PHONE(uid));
+    expect(await walkIns("sangeet")).toBe(1);
+  });
+
+  it("doesn't count at the QR when an admin set walk-ins to count at polls", async () => {
+    await sangeetNow({ pollWalkInsAtJoinOff: true });
+    const res = await callFunction<{ counted: string[] }>("venueCheckIn", {}, PHONE(freshUid("walk-in")));
+    expect(res.result?.counted).toEqual([]);
+    expect(await walkIns("sangeet")).toBe(0);
+  });
+
+  it("asks a Google sign-in about its RSVP before counting it or letting it vote", async () => {
+    await sangeetNow();
+    const uid = freshUid("google");
+    const asked = await callFunction<{ askRsvp: boolean }>("venueCheckIn", {}, GOOGLE(uid));
+    expect(asked.result?.askRsvp).toBe(true);
+    expect(await walkIns("sangeet")).toBe(0);
+
+    const poll = db().collection("polls").doc();
+    await poll.set({
+      question: "?",
+      options: [{ id: "a", label: "A" }, { id: "b", label: "B" }],
+      eventId: "sangeet",
+      settings: { voterPool: "everyone" },
+      status: "open",
+    });
+    const blocked = await callFunction("castVote", { pollId: poll.id, optionId: "a" }, GOOGLE(uid));
+    expect(blocked.error?.status).toBe("FAILED_PRECONDITION");
+
+    const declined = await callFunction<{ askRsvp: boolean; counted: string[] }>(
+      "venueCheckIn",
+      { declinedRsvp: true },
+      GOOGLE(uid)
+    );
+    expect(declined.result).toEqual({ askRsvp: false, counted: ["sangeet"] });
+    expect((await callFunction("castVote", { pollId: poll.id, optionId: "a" }, GOOGLE(uid))).status).toBe(200);
+  });
+
+  it("doesn't ask when an admin switched the RSVP question off", async () => {
+    await sangeetNow({ venueRsvpCheckOff: true });
+    const res = await callFunction<{ askRsvp: boolean }>("venueCheckIn", {}, GOOGLE(freshUid("google")));
+    expect(res.result?.askRsvp).toBe(false);
+    expect(await walkIns("sangeet")).toBe(1);
+  });
+
+  it("releaseWalkIn takes an account back out of the counts", async () => {
+    await sangeetNow();
+    const uid = freshUid("walk-in");
+    await callFunction("venueCheckIn", {}, PHONE(uid));
+    expect(await walkIns("sangeet")).toBe(1);
+    const res = await callFunction<{ released: string[] }>("releaseWalkIn", {}, PHONE(uid));
+    expect(res.result?.released).toEqual(["sangeet"]);
+    expect(await walkIns("sangeet")).toBe(0);
+  });
+
+  it("lets only an admin change the two voter settings", async () => {
+    const couple = await callFunction(
+      "updateWeddingLive",
+      { venueRsvpCheckOff: true },
+      forgedToken(freshUid("couple"), { role: "couple" })
+    );
+    expect(couple.error?.status).toBe("PERMISSION_DENIED");
+    const admin = await callFunction(
+      "updateWeddingLive",
+      { pollWalkInsAtJoinOff: true, venueRsvpCheckOff: true },
+      forgedToken(freshUid("admin"), { role: "admin" })
+    );
+    expect(admin.status).toBe(200);
+    const live = await db().collection("config").doc("live").get();
+    expect(live.get("pollWalkInsAtJoinOff")).toBe(true);
+    expect(live.get("venueRsvpCheckOff")).toBe(true);
+    const bad = await callFunction(
+      "updateWeddingLive",
+      { venueRsvpCheckOff: "yes" },
+      forgedToken(freshUid("admin"), { role: "admin" })
+    );
+    expect(bad.status).toBe(400);
+  });
+});
+
+describe("submitSongRequest — Sangeet only", () => {
+  const seed = async (uid: string) => {
+    await adminDb()
+      .collection("rsvps")
+      .doc(uid)
+      .set({ ownerUid: uid, perEventAttendance: { sangeet: true, wedding: true } });
+    await adminDb().collection("config").doc("live").set({ songRequestsOverride: true }, { merge: true });
+  };
+  const clean = async (uid: string) => {
+    await cleanupUid(uid);
+    await adminDb().collection("config").doc("live").update({ songRequestsOverride: null }).catch(() => {});
+    // The accepted request lands in the queue and the staff log; leave neither
+    // behind for the queue tests' exact counts on a re-run.
+    for (const name of ["songQueue", "songRequests"]) {
+      const docs = await adminDb().collection(name).get();
+      await Promise.all(docs.docs.map((d) => d.ref.delete().catch(() => {})));
+    }
+  };
+
+  it("refuses a request for any other event, even one the guest attends", async () => {
+    const uid = freshUid("song");
+    await seed(uid);
+    const res = await callFunction(
+      "submitSongRequest",
+      { eventId: "wedding", title: "Kala Chashma" },
+      forgedToken(uid)
+    );
+    await clean(uid);
+    expect(res.status).toBe(400);
+    expect(res.error?.status).toBe("INVALID_ARGUMENT");
+  });
+
+  it("accepts a request for the Sangeet", async () => {
+    const uid = freshUid("song");
+    await seed(uid);
+    const res = await callFunction(
+      "submitSongRequest",
+      { eventId: "sangeet", title: "Kala Chashma" },
+      forgedToken(uid)
+    );
+    await clean(uid);
+    expect(res.status).toBe(200);
   });
 });

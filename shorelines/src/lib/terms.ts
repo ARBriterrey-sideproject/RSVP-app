@@ -19,17 +19,15 @@ export function termsStorageKey(version: number = TERMS_VERSION): string {
   return `terms:v${version}`;
 }
 
-/**
- * PLACEHOLDERS FOR COUNSEL — neither value below has been confirmed by the
- * couple or reviewed by a lawyer. They live here, in one place, so the real
- * answers are a one-line edit each and a grep for `PLACEHOLDER` finds them.
- *
- * - `TERMS_RETENTION_DATE`: the day the shared gallery is taken down and
- *   uploads and face-search data are deleted unless the couple say otherwise.
- *   29 January 2027 is a stand-in. ISO date, rendered per locale on /terms.
- * - `TERMS_CONTACT`: how a guest asks for a photo to be removed. For now that
- *   is the in-app concierge thread with the coordinators (`/chat`); swap in
- *   an e-mail address or phone number once the couple name one.
- */
-export const TERMS_RETENTION_DATE = "2027-01-29"; // PLACEHOLDER — confirm with counsel.
-export const TERMS_CONTACT = { kind: "chat", href: "/chat" } as const; // PLACEHOLDER — confirm with counsel.
+// Dates and contact live in wedding.config.ts (photos.keepUntil, photos.faceSearch).
+// Confirmed 23 Dec 2026, not legally reviewed.
+export const TERMS_FROM = ["photos", "rsvp", "chat", "join"] as const;
+export type TermsFrom = (typeof TERMS_FROM)[number];
+
+export function termsHref(tierCode: string, from: TermsFrom = "photos"): string {
+  return `/terms?tier=${tierCode}&from=${from}`;
+}
+
+export function resolveTermsFrom(value: unknown): TermsFrom {
+  return TERMS_FROM.find((from) => from === value) ?? "photos";
+}

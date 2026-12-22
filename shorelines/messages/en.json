@@ -35,13 +35,19 @@
     "body": "This opens once the wedding weekend begins.",
     "cta": "Back to the invite"
   },
+  "guestAuth": {
+    "signedInAs": "Signed in as {who}",
+    "notYou": "Not you?",
+    "signOut": "Sign out",
+    "signingOut": "Signing out…"
+  },
   "chat": {
     "title": "Chat",
     "tabEveryone": "Everyone",
     "tabConcierge": "Message the coordinators",
     "emptyGroup": "No messages yet — say hello.",
     "emptyConcierge": "Message the coordinators directly — only they can see this.",
-    "staffBadge": "coordinator",
+    "staffBadge": "Wedding team",
     "placeholderGroup": "Message everyone",
     "placeholderConcierge": "Message the coordinators",
     "send": "Send",
@@ -51,6 +57,8 @@
     "pausedBody": "The couple have paused the room for now. The coordinators are still a message away.",
     "verifyToJoin": "Verify your number to join",
     "verifyBody": "Anyone can read along. To post, confirm your mobile number first.",
+    "joinVenue": "Sign in to join the chat",
+    "joinVenueBody": "Anyone can read along. Sign in with Google or your phone number to post — this isn’t an RSVP.",
     "report": "Report",
     "reported": "Reported — thank you",
     "errors": {
@@ -62,8 +70,17 @@
       "notFound": "That message is no longer here.",
       "invalid": "That message couldn’t be sent. Check it and try again.",
       "sendFailed": "That didn’t send. Try again.",
-      "reportFailed": "That report didn’t go through. Try again."
-    }
+      "reportFailed": "That report didn’t go through. Try again.",
+      "anonymousOff": "Anonymous posting is switched off right now — your message will show your name."
+    },
+    "signInTitle": "Sign in to join the chat",
+    "signInBody": "Signing in lets you talk with everyone and message the coordinators.",
+    "signInCta": "Sign in",
+    "anonymousToggle": "Post anonymously",
+    "anonymousHint": "others see “Anonymous”. The coordinators can still see it’s you.",
+    "anonymousName": "Anonymous",
+    "youAnonymously": "You, anonymously",
+    "placeholderAnonymous": "Message everyone anonymously"
   },
   "memories": {
     "back": "Back",
@@ -82,27 +99,163 @@
     "closed": "Closed",
     "closedSection": "Closed polls",
     "voteCount": "{count, plural, =0 {No votes yet} =1 {1 vote} other {# votes}}",
-    "voteFailed": "That didn’t send. Try again."
+    "voteFailed": "That didn’t send. Try again.",
+    "turnout": "{count} of {total} have voted",
+    "opensAtStart": "Opens when {event} starts",
+    "voted": "You voted for {choice}. Results show when the poll closes.",
+    "signInToVote": "Sign in to vote.",
+    "upcomingSection": "Coming up",
+    "rsvpCheck": "Before you vote, tell us whether you RSVP'd.",
+    "rsvpCheckLink": "Answer now"
   },
   "photos": {
     "title": "Photos",
-    "intro": "Add a photo to the event's album — the couple will see it.",
-    "noEvents": "No events open for uploads yet.",
-    "uploadFor": "Upload to {event}",
-    "choosePhoto": "Choose a photo",
-    "sent": "Added — thank you!",
-    "sendFailed": "That didn’t upload. Try again.",
-    "sharedCount": "{count, plural, =1 {1 photo shared so far} other {# photos shared so far}}",
-    "termsLabel": "I accept the terms for this event",
-    "termsLink": "Read the terms",
-    "termsSaving": "Saving…",
-    "termsFailed": "We couldn’t save that. Check your connection and try again.",
-    "termsNeeded": "Accept the terms above to add photos."
+    "intro": "One gallery for the whole wedding. Add yours, then heart the ones you love.",
+    "introUploadsOnly": "Add the moments you catch. The couple open the gallery to everyone soon.",
+    "introClosed": "Photos from the whole weekend.",
+    "keepUntil": "Photos stay here until {date}. Save your favourites before then.",
+    "tabPhotos": "Photos",
+    "tabFind": "Find me",
+    "share": {
+      "upload": "Upload photos",
+      "hint": "Pick as many as you like. They’re sorted by when they were taken.",
+      "offline": "You're offline. Sending carries on when you're back.",
+      "progress": "{done} of {total} sent",
+      "keepOpen": "Keep this page open while your photos send.",
+      "retryFailed": "Retry failed",
+      "clear": "Clear list",
+      "refusedLarge": "Too large (25 MB at most)",
+      "refusedType": "Not a photo",
+      "status": {
+        "queued": "Waiting",
+        "uploading": "Sending",
+        "waiting": "Trying again shortly",
+        "done": "Sent",
+        "failed": "Didn't send"
+      },
+      "closed": "Sharing has closed. Thank you for every photo.",
+      "galleryLater": "The gallery opens when the couple share it."
+    },
+    "mine": {
+      "title": "Your photos",
+      "preparing": "Preparing…",
+      "noPreview": "Saved, no preview",
+      "duplicate": "Already shared",
+      "awaiting": "Waiting for the couple",
+      "notShown": "Not in the gallery",
+      "rejected": {
+        "closed": "Sharing had closed",
+        "limit": "Upload limit reached",
+        "too-large": "Too large"
+      }
+    },
+    "gallery": {
+      "title": "Everyone’s photos",
+      "heartHint": "Tap the heart on any photo you love.",
+      "filterAll": "Everyone's",
+      "count": "{count, plural, =1 {1 photo} other {# photos}}",
+      "loading": "Loading photos…",
+      "empty": "No photos yet.",
+      "loadFailed": "Couldn't load the gallery. Check your connection."
+    },
+    "photographer": {
+      "title": "The photographer's gallery",
+      "body": "The professional photos, all in one place.",
+      "cta": "Open"
+    },
+    "credit": {
+      "by": "Shared by",
+      "label": "Add your name to your photos (optional)",
+      "placeholder": "Your name",
+      "save": "Save",
+      "saving": "Saving…",
+      "useSuggested": "Use “{name}”",
+      "hint": "Shown as “by …” under each photo. Leave it blank to share without a name.",
+      "change": "Edit",
+      "cancel": "Cancel",
+      "error": "That didn’t save. Please try again."
+    },
+    "lightbox": {
+      "label": "Photo",
+      "position": "{index} of {total}",
+      "close": "Close",
+      "previous": "Previous",
+      "next": "Next",
+      "openFull": "Open full size",
+      "credit": "by {name}"
+    },
+    "find": {
+      "loading": "Loading…",
+      "phoneTitle": "Find your photos",
+      "phoneIntro": "Verify your mobile number first — the same one you replied with. It keeps your searches yours.",
+      "consentTitle": "Find my photos with a selfie",
+      "contactFallback": "the couple",
+      "agree": "Agree and continue",
+      "consent": {
+        "steps": {
+          "take": "Take one selfie to find the photos you’re in",
+          "once": "Your selfie is compared once, then thrown away — never stored",
+          "adults": "We use age estimates to leave out children’s faces, though they aren’t perfect",
+          "control": "You can hide any photo of you, or ask for your face data to be deleted",
+          "retain": "Face data is deleted by {retainUntil}"
+        },
+        "contact": "To ask for deletion, email {contact}.",
+        "adult": "I’m 18 or over",
+        "notNow": "Not now"
+      },
+      "selfieTitle": "Take a selfie",
+      "tipLight": "Face the light.",
+      "tipAlone": "Only you in the frame.",
+      "tipGlasses": "Sunglasses and masks off.",
+      "takeSelfie": "Take a selfie",
+      "notSaved": "Used once for this search, never saved.",
+      "searching": "Looking through the gallery…",
+      "foundTitle": "{count, plural, one {# photo of you} other {# photos of you}}",
+      "possibleTitle": "Might be you",
+      "possibleIntro": "Less certain matches. Have a look.",
+      "none": "We couldn’t find you yet. Try again later or use a clearer selfie.",
+      "again": "Try another selfie",
+      "hide": "Hide this photo of me",
+      "hideConfirm": "Take this photo out of the gallery for everyone?",
+      "hideYes": "Hide it",
+      "hideNo": "Cancel",
+      "hiddenNote": "{count, plural, one {# photo hidden} other {# photos hidden}}. The couple can see that you asked.",
+      "withdraw": "Withdraw my consent",
+      "errors": {
+        "verify_phone": "Verify your mobile number to search.",
+        "consent_required": "Please go through the steps and confirm you're 18 or over first.",
+        "adult_required": "Please confirm you’re 18 or over.",
+        "paused": "Photo search is paused right now. Try again later.",
+        "no_face": "We couldn’t see a face. Retake the selfie with only your face in frame, in good light.",
+        "unreadable": "We couldn’t read that picture. Try taking the selfie again.",
+        "rate_limited": "Too many tries. Please wait a little and try again.",
+        "generic": "Something went wrong. Please try again."
+      },
+      "withdrawNote": "This stops searches with your selfie. To have your face data removed from gallery photos, email {contact}.",
+      "termsLink": "How we handle your photos"
+    },
+    "onboarding": {
+      "eyebrow": "How the gallery works",
+      "close": "Close",
+      "steps": {
+        "share": "Share photos for the couple",
+        "view": "See photos in the gallery",
+        "heart": "Heart the photos that you like",
+        "likes": "Try to get the most likes"
+      },
+      "termsTitle": "One last thing",
+      "termsBody": "Only share photos you took or have the right to share, and are happy for every guest to see. They may appear in the gallery straight away, and the couple can hide any photo.",
+      "termsAgree": "I accept the terms and conditions.",
+      "termsLink": "Read the terms",
+      "next": "Next",
+      "back": "Back",
+      "confirm": "Agree and choose photos"
+    }
   },
   "terms": {
     "title": "Terms for this event",
     "back": "Back",
-    "intro": "These are the ground rules for sharing photos and taking part in {couple}’s celebration. By ticking “I accept the terms” on the Photos page, you agree to them.",
+    "intro": "These are the ground rules for sharing photos and taking part in {couple}’s celebration, and how we handle your details. By ticking “I accept the terms and conditions.” on the Photos page, you agree to them.",
     "uploading": {
       "title": "Uploading photos",
       "b1": "Upload only photos you took yourself, or that you have the right to share.",
@@ -113,30 +266,38 @@
     },
     "gallery": {
       "title": "Gallery and face search",
-      "b1": "Photos you share may appear in the event gallery, which is open to guests of this event.",
-      "b2": "If face search is offered, it is optional and has its own separate consent. Accepting these terms does not switch it on.",
-      "b3": "The gallery and any face-search data are kept until {date}, after which they are deleted unless the couple tell you otherwise."
+      "b1": "Photos you share may appear in the event gallery, which anyone with the event link can open.",
+      "b2": "Searching for your photos with a selfie is optional and has its own separate consent. Accepting these terms does not give it.",
+      "b3": "Faces in gallery photos are processed so guests can find their own photos. You can ask us to remove yours.",
+      "b4": "Face matching runs on a trusted cloud service (Amazon Web Services) and is only used to help guests find their photos.",
+      "b5": "The gallery is kept until {galleryDate}, and face data is deleted by {faceDate}, unless the couple tell you otherwise."
     },
     "children": {
       "title": "Photos of children",
       "b1": "Take extra care with photos of children. Share a child’s photo only if you are their parent or guardian, or you have a parent’s or guardian’s say-so.",
       "b2": "A parent or guardian can ask for any photo of their child to be removed, at any time."
     },
+    "reply": {
+      "title": "Your reply",
+      "b1": "Your reply holds the names and age groups in your party (children included), what you eat, your travel plans and your phone number. It is used to plan the celebration.",
+      "b2": "The couple and their coordinators can see it.",
+      "b3": "The family link and QR code show the names, age groups and events in your reply to anyone who has them. They never show your phone number, travel plans or notes."
+    },
     "phone": {
       "title": "Your phone number",
-      "b1": "If you verify a phone number in this app, it is used to recognise your reply and nothing else.",
-      "b2": "It is never shown to other guests or put on the photos you share."
+      "b1": "We use your phone number to recognise you and contact you about your reply. If you’re coming, or asked to be kept posted, we may also send wedding updates and photos. The couple and their coordinators can see it; other guests can’t.",
+      "b2": "It is never put on the photos you share."
     },
     "conduct": {
       "title": "Chat and messages",
       "b1": "Be kind in chat and in your messages to the couple. No harassment, spam or anything that would spoil the day for someone else.",
-      "b2": "The coordinators can hide messages that break this, and may remove a guest from chat."
+      "b2": "The coordinators can hide or delete messages that break this."
     },
     "contact": {
       "title": "Contact",
-      "body": "To ask for a photo to be removed, or with any question about these terms, message the coordinators in Chat.",
-      "link": "Open Chat"
-    }
+      "body": "To have a photo or your face data removed, or with any question about these terms, email us."
+    },
+    "linkLabel": "Terms and privacy"
   },
   "schedule": {
     "title": "The schedule",
@@ -175,7 +336,8 @@
       },
       "feelsLike": "Feels like",
       "sunset": "Sunset",
-      "seaBreeze": "Sea breeze"
+      "seaBreeze": "Sea breeze",
+      "forecastHigh": "Day's high"
     },
     "dressCode": {
       "title": "Today's dress code",
@@ -198,16 +360,44 @@
     },
     "songRequests": {
       "title": "Song requests",
-      "body": "Tell the DJ what to play at {event}.",
-      "cta": "Request a song",
+      "body": "Add a song or upvote what's queued for {event}. Most votes play first.",
+      "cta": "See the queue",
       "overrideNote": "Normally closed by now — open a little longer tonight.",
-      "titleLabel": "Song title",
+      "signIn": "Sign in to request a song",
+      "searchLabel": "Search a song or artist",
+      "searching": "Searching…",
+      "noResults": "No matches found. You can still send it as typed.",
+      "searchFailed": "Search isn’t available right now. You can still send it as typed.",
+      "asTyped": "Request “{query}” as typed",
+      "change": "Change",
       "artistLabel": "Artist (optional)",
       "noteLabel": "Note for the DJ (optional)",
       "submit": "Send request",
       "submitting": "Sending…",
       "sendFailed": "That didn’t send. Try again.",
-      "sent": "Sent — thanks!"
+      "sent": "Sent — thanks!",
+      "close": "Close",
+      "queueHeading": "Up next",
+      "loading": "Loading the queue…",
+      "queueError": "Couldn’t load the song queue. Close and reopen it to try again.",
+      "queueEmpty": "No songs yet. Be the first.",
+      "upvote": "Upvote {song}",
+      "removeVote": "Remove your vote for {song}",
+      "voteFailed": "That vote didn't go through. Try again.",
+      "addHeading": "Add a song",
+      "merged": "Already in the queue, so your request was added to it.",
+      "nowPlaying": "Now playing",
+      "artworkCredit": "Artwork: Apple Music",
+      "rsvpFirst": "Confirm your RSVP first, then you can request a song.",
+      "rsvpCta": "Go to RSVP"
+    },
+    "actions": {
+      "polls": "Polls",
+      "songRequests": "Song requests"
+    },
+    "sections": {
+      "conditions": "Weather & dress",
+      "joinIn": "Join in"
     }
   },
   "upcoming": {
@@ -221,7 +411,12 @@
       "done": "You're all set — {party, plural, =1 {one guest} other {# guests}}, {going} of {total} events.",
       "pending": "We haven't heard from you yet.",
       "cta": "Reply now",
-      "changeCta": "Change my reply"
+      "changeCta": "Change my reply",
+      "family": {
+        "heading": "You're on your family's reply",
+        "body": "Someone in your family has already replied for the whole party, so there's nothing more to send. Everything they chose is on your family's page.",
+        "cta": "See your family's reply"
+      }
     },
     "attending": {
       "title": "You're coming to",
@@ -406,7 +601,46 @@
       "dismiss": "Dismiss"
     }
   },
+  "join": {
+    "title": "Join the celebration",
+    "intro": "Sign in to chat, share photos, vote in polls and request songs during the wedding.",
+    "checking": "One moment…",
+    "google": "Continue with Google",
+    "signingIn": "Signing in…",
+    "or": "or",
+    "usePhone": "Use my phone number instead",
+    "numberLabel": "Mobile number",
+    "numberHint": "We’ll text you a code. Indian numbers need no country code.",
+    "codeIntro": "Enter the 6-digit code we sent to {phone}.",
+    "codeLabel": "6-digit code",
+    "send": "Send code",
+    "sending": "Sending…",
+    "verify": "Verify",
+    "verifying": "Verifying…",
+    "resend": "Resend code",
+    "changeNumber": "Change number",
+    "footnote": "This isn’t an RSVP — it just lets you into the live features.",
+    "signedInTitle": "You’re in",
+    "signedInBody": "Taking you to the celebration…",
+    "continue": "Continue",
+    "rsvpCheckTitle": "Did you RSVP?",
+    "rsvpCheckBody": "If you replied to the invitation with your phone number, sign in with that number so your votes are only counted once.",
+    "rsvpCheckYes": "Yes, use my RSVP number",
+    "rsvpCheckNo": "No, I didn't RSVP",
+    "rsvpCheckNumberHint": "The number you RSVP'd with. We'll text you a code.",
+    "rsvpCheckBack": "Back",
+    "switching": "Finding your RSVP…",
+    "errors": {
+      "generic": "Something went wrong. Please try again.",
+      "badNumber": "Please enter a valid mobile number.",
+      "badCode": "That code isn’t right. Check it and try again.",
+      "expired": "That code has expired. Ask for a new one.",
+      "tooMany": "Too many attempts. Please wait a little and try again.",
+      "network": "Can’t connect. Check your internet and try again."
+    }
+  },
   "shared": {
+    "title": "Your invitation",
     "loading": "Opening the invitation…",
     "missingTitle": "We can’t find that",
     "missingBody": "This code doesn’t match an invitation. Ask whoever shared it to send it again — or open your own invite and reply there.",
@@ -418,15 +652,28 @@
     "replyingFor": "Replying for {names}{extra, plural, =0 {} other { and # more}}.",
     "theDays": "The days",
     "yourDays": "Your days",
-    "going": "Going",
-    "notGoing": "Not going",
+    "notOnReply": "Not on this reply",
     "meals": "Meals",
     "gettingThere": "Getting there",
     "trainTo": "Train to {station}",
     "flyInto": "Fly into {code} ({city})",
     "openInMaps": "Open in Google Maps",
     "askHost": "Travelling separately, or need your own seat counted? Ask {name} to add you to the reply.",
-    "askWhoeverShared": "Travelling separately, or need your own seat counted? Ask whoever shared this to add you to the reply."
+    "askWhoeverShared": "Travelling separately, or need your own seat counted? Ask whoever shared this to add you to the reply.",
+    "onboarding": {
+      "eyebrow": "Your family’s invitation",
+      "skip": "Skip",
+      "next": "Next",
+      "back": "Back",
+      "seeInvitation": "See the invitation",
+      "steps": {
+        "replied": "{name} has already replied for your family",
+        "repliedAnonymous": "Your family’s reply is already in",
+        "nothing": "Nothing to fill in — here are your days, times and what to wear",
+        "qr": "At the venue, scan the QR code to sign in for photos, polls and song requests",
+        "home": "Add this page to your home screen to find it again"
+      }
+    }
   },
   "live": {
     "eyebrow": "Live",
@@ -446,6 +693,42 @@
       "title": "Watch the ceremony",
       "body": "Follow the wedding live from wherever you are.",
       "cta": "Watch"
+    }
+  },
+  "galleryExtras": {
+    "filterFavourites": "Favourites",
+    "filterMine": "Mine",
+    "emptyFavourites": "Tap the heart on any photo to keep it here.",
+    "favourite": "Add to favourites",
+    "unfavourite": "Remove from favourites",
+    "download": "Download",
+    "downloadFull": "Full size",
+    "downloading": "Saving…",
+    "downloadsPaused": "Downloads are paused by the hosts.",
+    "fullSizeUnavailable": "The full-size photo isn't available, so we saved the standard size.",
+    "openInstead": "Open the photo to save it"
+  },
+  "push": {
+    "card": {
+      "title": "Get a ping for poll results and song requests",
+      "turnOn": "Turn on",
+      "turningOn": "Turning on…",
+      "notNow": "Not now",
+      "iosBody": "On iPhone, add this app to your Home Screen first: tap the Share icon in Safari, then \"Add to Home Screen\", and open it from there.",
+      "deniedTitle": "Notifications are blocked",
+      "deniedBody": "To allow them, open this site's settings in your browser (the icon beside the address) and turn notifications on.",
+      "deniedBodyIos": "To allow them, open Settings › Notifications, find this app and turn notifications on.",
+      "ok": "OK",
+      "failed": "Couldn't turn them on just now. Try again in a moment.",
+      "done": "You're set. We'll ping you."
+    },
+    "bell": {
+      "open": "Notification settings",
+      "title": "Notifications",
+      "intro": "Get a ping for:",
+      "polls": "Poll results",
+      "songs": "Song requests opening",
+      "failed": "Couldn't save that. Try again in a moment."
     }
   }
 }

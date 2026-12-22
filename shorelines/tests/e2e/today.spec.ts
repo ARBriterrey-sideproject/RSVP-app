@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { freshPhone, verifyPhone } from "./helpers";
 
 /**
@@ -166,11 +166,147 @@ test.describe("/today after the Track A cleanup", () => {
   test("inside the wedding window: no events list", async ({ page }) => {
     await page.goto("/today?tier=f&asOf=2026-12-29T11:00:00%2B05:30");
 
-    await expect(
-      page.getByRole("link", { name: /Get directions/ }).first()
-    ).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("Up next")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId("upcoming-event")).toHaveCount(0);
     await expect(page.getByText("Your days with us")).not.toBeAttached();
+  });
+
+  // The Up next card's actions are Polls and Song requests now; directions
+  // and the schedule link are gone from it.
+  test("the Up next card offers Polls and Song requests", async ({ page }) => {
+    // 11:00 on the 29th: the Sangeet is tonight, so song requests are open.
+    await page.goto("/today?tier=f&asOf=2026-12-29T11:00:00%2B05:30");
+
+    const polls = page.getByRole("link", { name: "Polls", exact: true });
+    await expect(polls).toBeVisible({ timeout: 15_000 });
+    await expect(polls).toHaveAttribute("href", "/polls?tier=f");
+    await expect(page.getByRole("link", { name: /Get directions/ })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /View schedule/ })).toHaveCount(0);
+
+    // Opens the existing song UI: for a signed-out guest that is the venue
+    // sign-in prompt, scrolled into view.
+    await page.getByRole("button", { name: "Song requests", exact: true }).click();
+    await expect(
+      page.getByRole("link", { name: "Sign in to request a song" })
+    ).toBeInViewport();
+  });
+
+  test("Song requests is not offered once the Sangeet's requests have closed", async ({
+    page,
+  }) => {
+    // The 30th: the Sangeet is over, so the song UI (and its button) is gone.
+    await page.goto("/today?tier=f&asOf=2026-12-30T08:00:00%2B05:30");
+    await expect(page.getByRole("link", { name: "Polls", exact: true })).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(
+      page.getByRole("button", { name: "Song requests", exact: true })
+    ).toHaveCount(0);
+  });
+});
+
+// Any real sign-in may use the queue — no RSVP needed, so walk-ins who sign in
+// through the venue QR (/join) can request (assertCanUseSongQueue). Signed-out
+// and anonymous guests are pointed at /join instead of the form.
+test.describe("song requests inside the wedding window", () => {
+  const LIVE = "/today?tier=f&asOf=2026-12-29T11:00:00%2B05:30";
+  const SIGN_IN = "Sign in to request a song";
+
+  /** From "Which days?" through to a stored reply. */
+  async function sendReply(page: Page) {
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await page.getByLabel("Your full name").fill(GUEST_NAME);
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await page.getByRole("button", { name: "Send RSVP" }).click();
+    await expect(page.getByRole("heading", { name: /See you in/ })).toBeVisible({
+      timeout: 15_000,
+    });
+  }
+
+  test("offers neither the form nor the prompt while the reply is being read", async ({
+    page,
+  }) => {
+    await page.goto("/rsvp?tier=f");
+    await verifyPhone(page, freshPhone());
+    await expect(page.getByRole("heading", { name: "Which days?" })).toBeVisible({
+      timeout: 15_000,
+    });
+    await sendReply(page);
+
+    // Hold the browser's Firestore traffic, so the lookup cannot settle until
+    // released.
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let started!: () => void;
+    const readStarted = new Promise<void>((resolve) => (started = resolve));
+    await page.route("**/google.firestore.v1.Firestore/**", async (route) => {
+      started();
+      await released;
+      await route.continue();
+    });
+
+    await page.goto(LIVE);
+    await readStarted;
+    await expect(page.getByRole("link", { name: SIGN_IN })).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: /See the queue/ })
+    ).toHaveCount(0);
+    // Still loading, so the three above were not read off a settled screen.
+    await expect(page.locator('[aria-busy="true"]')).toBeVisible();
+
+    release();
+    await expect(
+      page.getByRole("button", { name: /See the queue/ })
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole("link", { name: SIGN_IN })).toHaveCount(0);
+  });
+
+  test("asks a signed-out guest to sign in, and takes a request with no reply", async ({
+    page,
+  }) => {
+    // Signed out: the venue sign-in, which comes back to Today afterwards.
+    await page.goto(LIVE);
+    const signIn = page.getByRole("link", { name: SIGN_IN });
+    await expect(signIn).toBeVisible({ timeout: 15_000 });
+    await expect(
+      page.getByRole("button", { name: /See the queue/ })
+    ).not.toBeAttached();
+    await expect(signIn).toHaveAttribute(
+      "href",
+      `/join?next=${encodeURIComponent("/today?tier=f")}`
+    );
+
+    // Verified, but no reply sent: a walk-in. The queue is theirs to use.
+    await page.goto("/rsvp?tier=f");
+    await verifyPhone(page, freshPhone());
+    await expect(page.getByRole("heading", { name: "Which days?" })).toBeVisible({
+      timeout: 15_000,
+    });
+
+    await page.goto(LIVE);
+    // The Up next card's button opens the queue already expanded.
+    await page.getByRole("button", { name: "Song requests", exact: true }).click({
+      timeout: 15_000,
+    });
+    await expect(page.getByRole("button", { name: /See the queue|Close/ })).toHaveAttribute(
+      "aria-expanded",
+      "true"
+    );
+    await expect(page.getByRole("link", { name: SIGN_IN })).not.toBeAttached();
+    // No real iTunes lookup from the test: a failed search still lets the
+    // guest send the title as typed.
+    await page.route("**/itunes.apple.com/**", (route) => route.abort());
+    // A title of its own: both projects share one emulator, and a repeat
+    // title merges into the queued song instead of reading "Sent".
+    await page
+      .getByLabel("Search a song or artist")
+      .fill(`Tide Song ${test.info().project.name} ${Date.now().toString(36)}`);
+    await page.getByRole("button", { name: /as typed/ }).click();
+    await page.getByRole("button", { name: "Send request" }).click();
+    await expect(page.getByText("Sent — thanks!")).toBeVisible({
+      timeout: 15_000,
+    });
   });
 });
 
@@ -187,5 +323,53 @@ test.describe("memories before the wedding", () => {
     await expect(page).toHaveURL(/\/memories\?tier=f/);
     // The gate that used to stand here rendered EventModeLocked instead.
     await expect(page.getByRole("textbox")).toBeVisible({ timeout: 15_000 });
+  });
+});
+
+// The weather card asks about the venue on the day being viewed. With ?asOf=
+// on an event day that is that day's forecast, not the weather outside now.
+test.describe("weather on an event day", () => {
+  const DAY = "/today?tier=f&asOf=2026-12-29T11:00:00%2B05:30";
+
+  test("asks Open-Meteo for the venue's forecast for that date", async ({ page }) => {
+    const requests: URL[] = [];
+    await page.route("**/api.open-meteo.com/**", async (route) => {
+      requests.push(new URL(route.request().url()));
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          daily: {
+            time: ["2026-12-29"],
+            weather_code: [1],
+            temperature_2m_max: [27.6],
+            apparent_temperature_max: [30.2],
+            wind_speed_10m_max: [14.4],
+            wind_direction_10m_dominant: [135],
+            sunset: ["2026-12-29T17:12"],
+          },
+        }),
+      });
+    });
+    await page.goto(DAY);
+
+    await expect(page.getByText("Day's high")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("28°")).toBeVisible();
+    const url = requests.at(-1)!;
+    expect(url.searchParams.get("start_date")).toBe("2026-12-29");
+    expect(url.searchParams.get("end_date")).toBe("2026-12-29");
+    // The venue (OTDC Panthanivas), not the town centre.
+    expect(url.searchParams.get("latitude")).toBe("19.2590");
+    expect(url.searchParams.get("longitude")).toBe("84.9070");
+    // "Current" conditions only if the 29th is really today.
+    const realToday = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+    expect(url.searchParams.has("current")).toBe(realToday === "2026-12-29");
+  });
+
+  test("hides the card when the forecast can't be had", async ({ page }) => {
+    await page.route("**/api.open-meteo.com/**", (route) => route.abort());
+    await page.goto(DAY);
+    await expect(page.getByText("Up next")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("Feels like")).toHaveCount(0);
   });
 });

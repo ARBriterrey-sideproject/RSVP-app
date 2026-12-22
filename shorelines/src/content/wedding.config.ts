@@ -32,6 +32,14 @@ import type { WeddingConfig } from "./schema";
 const OTDC_PANTHANIVAS =
   "OTDC Panthanivas, Gopalpur, Gopalpur, Boxipalli, Odisha 761002, India";
 const OTDC_PANTHANIVAS_CID = "2910290587342671172";
+/*
+ * The venue's position for the weather card: the Panthanivas sits on the
+ * Gopalpur beachfront, in the old cantonment. APPROXIMATE (no geocoder could be
+ * reached when this was added) — replace it with the pin from the
+ * `OTDC_PANTHANIVAS_CID` listing. Open-Meteo's grid is coarser than the error,
+ * so the forecast it gives is the same either way.
+ */
+const OTDC_PANTHANIVAS_COORDINATES = { lat: 19.259, lng: 84.907 };
 
 export const weddingConfig: WeddingConfig = {
   configVersion: 1,
@@ -55,6 +63,27 @@ export const weddingConfig: WeddingConfig = {
     firstDay: "2026-12-28",
     lastDay: "2026-12-30",
     timeZone: "Asia/Kolkata",
+  },
+
+  /**
+   * Guests post most of their photos in the days after, so uploads stay open
+   * for a fortnight past the Reception. Movable from the dashboard. Mirrored
+   * as DEFAULT_PHOTO_UPLOADS_CLOSE_AT in functions/src/index.ts.
+   */
+  photos: {
+    uploadsCloseAt: "2027-01-15T23:59:59+05:30",
+    // The gallery stays online for a 3-month base after the wedding, then is
+    // extended for a fee (the user's call, 9 Dec 2026). Admins move it from
+    // the dashboard. Mirrored as DEFAULT_GALLERY_KEEP_UNTIL in
+    // functions/src/shared.ts.
+    keepUntil: "2027-03-30",
+    // Confirmed 23 Dec 2026. The face-search retention date and contact
+    // also appear on /terms alongside the gallery date.
+    faceSearch: {
+      consentVersion: "v2",
+      retainUntil: "2027-01-29",
+      contact: "vedha@arbriterrey.com",
+    },
   },
 
   /** CONFIRMED by the couple. Gopalpur-on-Sea, in Ganjam district. */
@@ -159,6 +188,7 @@ export const weddingConfig: WeddingConfig = {
       venueShort: "OTDC Panthanivas",
       mapsQuery: OTDC_PANTHANIVAS,
       mapsCid: OTDC_PANTHANIVAS_CID,
+      coordinates: OTDC_PANTHANIVAS_COORDINATES,
       // PLACEHOLDER, like every other dress code here.
       dressCode: "Champagne & bronze",
       dressPalette: [
@@ -192,6 +222,7 @@ export const weddingConfig: WeddingConfig = {
       venueShort: "OTDC Panthanivas",
       mapsQuery: OTDC_PANTHANIVAS,
       mapsCid: OTDC_PANTHANIVAS_CID,
+      coordinates: OTDC_PANTHANIVAS_COORDINATES,
       dressCode: "Wear yellow · barefoot",
       dressPalette: [
         { hex: "#f2b632", name: "Marigold" },
@@ -222,6 +253,7 @@ export const weddingConfig: WeddingConfig = {
       venueShort: "OTDC Panthanivas",
       mapsQuery: OTDC_PANTHANIVAS,
       mapsCid: OTDC_PANTHANIVAS_CID,
+      coordinates: OTDC_PANTHANIVAS_COORDINATES,
       dressCode: "Linen & green",
       dressPalette: [
         { hex: "#f1eadb", name: "Linen" },
@@ -254,6 +286,7 @@ export const weddingConfig: WeddingConfig = {
       venueShort: "OTDC Panthanivas",
       mapsQuery: OTDC_PANTHANIVAS,
       mapsCid: OTDC_PANTHANIVAS_CID,
+      coordinates: OTDC_PANTHANIVAS_COORDINATES,
       dressCode: "Wine, blues & blush",
       dressPalette: [
         { hex: "#7b2335", name: "Wine" },
@@ -285,6 +318,7 @@ export const weddingConfig: WeddingConfig = {
       venueShort: "OTDC Panthanivas",
       mapsQuery: OTDC_PANTHANIVAS,
       mapsCid: OTDC_PANTHANIVAS_CID,
+      coordinates: OTDC_PANTHANIVAS_COORDINATES,
       dressCode: "Soft pastels",
       dressPalette: [
         { hex: "#f2c4b0", name: "Peach" },
@@ -355,6 +389,7 @@ export const weddingConfig: WeddingConfig = {
       venueShort: "OTDC Panthanivas",
       mapsQuery: OTDC_PANTHANIVAS,
       mapsCid: OTDC_PANTHANIVAS_CID,
+      coordinates: OTDC_PANTHANIVAS_COORDINATES,
       dressCode: "Jewel tones",
       dressPalette: [
         { hex: "#1f5e46", name: "Emerald" },

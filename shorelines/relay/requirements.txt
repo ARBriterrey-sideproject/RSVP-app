@@ -1,0 +1,14 @@
+# The relay: shorelines_relay.py (the desktop program, with its FTP server),
+# relay_agent.py (the culling/upload engine, also the Linux agent) and the
+# dry-run camera (fake_camera.py).
+# No OpenCV: the sharpness score is a numpy Laplacian (9 Dec revision).
+requests>=2.31
+pillow>=10.0
+imagehash>=4.3
+numpy>=1.26
+# Desktop program: the built-in FTP/FTPS server, its self-signed certificate,
+# and the per-user app-data folder.
+pyftpdlib>=2.0
+pyopenssl>=24.0
+cryptography>=42.0
+platformdirs>=4.0

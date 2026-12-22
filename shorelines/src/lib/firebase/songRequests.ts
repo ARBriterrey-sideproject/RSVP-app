@@ -3,6 +3,8 @@ import {
   getDocs,
   orderBy,
   query,
+  where,
+  type Firestore,
   type QueryDocumentSnapshot,
   type Timestamp,
 } from "firebase/firestore";
@@ -18,6 +20,10 @@ export interface SongRequest {
   title: string;
   artist: string | null;
   note: string | null;
+  /** The `songQueue` entry this request merged into; null for pre-queue requests. */
+  queueId: string | null;
+  /** iTunes trackId when the guest picked a search result; null when typed. */
+  trackId: number | null;
   createdAt: Timestamp | null;
 }
 
@@ -30,8 +36,15 @@ export function songRequestFromDoc(docSnap: QueryDocumentSnapshot): SongRequest 
     title: data.title,
     artist: data.artist ?? null,
     note: data.note ?? null,
+    queueId: data.queueId ?? null,
+    trackId: typeof data.trackId === "number" ? data.trackId : null,
     createdAt: data.createdAt ?? null,
   };
+}
+
+/** Live version of listSongRequests, for the DJ panel. Staff-only by rules. */
+export function songRequestsQuery(db: Firestore) {
+  return query(collection(db, "songRequests"), orderBy("createdAt", "desc"));
 }
 
 /**
@@ -47,27 +60,159 @@ export async function listSongRequests(): Promise<SongRequest[]> {
   return snap.docs.map((doc) => songRequestFromDoc(doc));
 }
 
+export interface SongRequestInput {
+  title: string;
+  artist?: string;
+  note?: string;
+  /** Set only when the guest picked an iTunes search result (see lib/music/itunes.ts). */
+  trackId?: number;
+  album?: string;
+  artworkUrl?: string;
+}
+
 interface SubmitSongRequestResult {
   ok: boolean;
+  /** The private `songRequests` log entry. */
   id: string;
+  /** The public `songQueue` entry this request landed on. */
+  queueId: string;
+  /** True when someone had already requested this song, so it merged. */
+  merged: boolean;
 }
 
 /**
- * The only write path — `songRequests` denies every direct client write. The
- * server re-checks attendance and the 1-hour cutoff itself; this is a
+ * The only write path — `songRequests` and `songQueue` deny every direct
+ * client write. The server re-checks sign-in, whether the queue is open
+ * (until 30 minutes before the event, unless staff lifted the cutoff), the
+ * and works out which queue entry the song belongs to; this is a
  * convenience wrapper, not the enforcement.
  */
 export async function submitSongRequest(
   eventId: EventId,
-  title: string,
-  artist?: string,
-  note?: string
+  input: SongRequestInput
 ): Promise<SubmitSongRequestResult> {
   const { functions } = getFirebase();
   const call = httpsCallable<
-    { eventId: EventId; title: string; artist?: string; note?: string },
+    SongRequestInput & { eventId: EventId },
     SubmitSongRequestResult
   >(functions, "submitSongRequest");
-  const result = await call({ eventId, title, artist, note });
+  const result = await call({ ...input, eventId });
   return result.data;
+}
+
+/** Mirrors a `songQueue/{songId}` doc — the public, upvotable entry. */
+export type SongStatus = "queued" | "playing" | "played" | "removed";
+
+export interface QueuedSong {
+  id: string;
+  eventId: EventId;
+  status: SongStatus;
+  title: string;
+  artist: string | null;
+  /** Hot-linked Apple artwork, only when the entry is matched to a real track. */
+  artworkUrl: string | null;
+  trackId: number | null;
+  votes: number;
+  requestCount: number;
+  createdAt: Timestamp | null;
+  /**
+   * When the DJ last changed its status (set by setSongStatus). For a
+   * "playing" song, that's when it started — used to hide a stale Now playing.
+   */
+  statusUpdatedAt: Timestamp | null;
+}
+
+/**
+ * The live queue for one event, most votes first, ties to whoever asked
+ * first. Matches the composite index in firestore.indexes.json — change one,
+ * change the other.
+ */
+export function songQueueQuery(db: Firestore, eventId: EventId) {
+  return query(
+    collection(db, "songQueue"),
+    where("eventId", "==", eventId),
+    where("status", "==", "queued"),
+    orderBy("votes", "desc"),
+    orderBy("createdAt", "asc")
+  );
+}
+
+export function queuedSongFromDoc(docSnap: QueryDocumentSnapshot): QueuedSong {
+  const data = docSnap.data();
+  return {
+    id: docSnap.id,
+    eventId: data.eventId,
+    status: data.status ?? "queued",
+    title: data.title,
+    artist: data.artist ?? null,
+    artworkUrl: typeof data.artworkUrl === "string" ? data.artworkUrl : null,
+    trackId: typeof data.trackId === "number" ? data.trackId : null,
+    votes: typeof data.votes === "number" ? data.votes : 0,
+    requestCount: typeof data.requestCount === "number" ? data.requestCount : 1,
+    createdAt: data.createdAt ?? null,
+    statusUpdatedAt: data.statusUpdatedAt ?? null,
+  };
+}
+
+/**
+ * The caller's own votes in one event. The `ownerUid` filter isn't optional:
+ * the rules only allow a guest to list songVotes when the query itself is
+ * restricted to their uid.
+ */
+export function myVotesQuery(db: Firestore, uid: string, eventId: EventId) {
+  return query(
+    collection(db, "songVotes"),
+    where("ownerUid", "==", uid),
+    where("eventId", "==", eventId)
+  );
+}
+
+interface SetSongVoteResult {
+  ok: boolean;
+  voted: boolean;
+}
+
+/**
+ * Upvote (`voted: true`) or take the upvote back. One vote per song per
+ * guest, enforced in the `setSongVote` callable's transaction; idempotent, so
+ * a double-tap is harmless.
+ */
+export async function setSongVote(
+  songId: string,
+  voted: boolean
+): Promise<SetSongVoteResult> {
+  const { functions } = getFirebase();
+  const call = httpsCallable<{ songId: string; voted: boolean }, SetSongVoteResult>(
+    functions,
+    "setSongVote"
+  );
+  const result = await call({ songId, voted });
+  return result.data;
+}
+
+/** The song currently playing at one event, if any (at most one, see setSongStatus). */
+export function nowPlayingQuery(db: Firestore, eventId: EventId) {
+  return query(
+    collection(db, "songQueue"),
+    where("eventId", "==", eventId),
+    where("status", "==", "playing")
+  );
+}
+
+/**
+ * Every song for one event in any status, for the DJ panel. Sorted on the
+ * client (by status, then votes), so this needs no composite index.
+ */
+export function staffSongQueueQuery(db: Firestore, eventId: EventId) {
+  return query(collection(db, "songQueue"), where("eventId", "==", eventId));
+}
+
+/** DJ controls (`runSongQueue`, DJ and up), enforced in the callable. */
+export async function setSongStatus(songId: string, status: SongStatus): Promise<void> {
+  const { functions } = getFirebase();
+  const call = httpsCallable<{ songId: string; status: SongStatus }, { ok: boolean }>(
+    functions,
+    "setSongStatus"
+  );
+  await call({ songId, status });
 }

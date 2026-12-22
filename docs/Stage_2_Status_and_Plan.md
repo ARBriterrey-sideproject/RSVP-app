@@ -15,7 +15,7 @@
 | **State** | Shipped. | In progress; see below. |
 
 > **Not part of Stage 2:** RSVP Studio, the multi-tenant platform described in
-> `docs/RSVP_Studio_Architecture_v2.md` (local only; not yet committed). It is a separate product that starts after this wedding.
+> [`RSVP_Studio_Architecture_v2.md`](RSVP_Studio_Architecture_v2.md). It is a separate product that starts after this wedding.
 
 ### How code reaches guests
 
@@ -104,11 +104,13 @@ Branch `feat/tracks-ab-merge` (14 commits, based on the 1 December production) c
 
 ## 6. On-day features (wedding weekend)
 
+**Printed venue QR** — Keep [the permanent /join address, artwork and release checks](venue-qr/README.md) together. Both sides of every table tent use the same address.
+
 | Feature | Scope | Status | Owner |
 |---|---|---|---|
 | **Photo library** | QR entry, guest uploads to shared albums handed to the couple, a per-event gallery, all images for guests, and facial recognition so a guest can find photos of themselves. | 🟡 Built, not shipped; see 6.2 | Built by Andhan (Vedha was assigned); face search on Amazon Rekognition |
-| **Music recommender for the DJ** | Guests suggest songs; an API recognises and ranks them; the ranked list is shown to the DJ. | 🟡 Built (track matching, live queue, DJ page), not shipped; see 6.1 | Malla |
-| **Live chat** | Anonymous and named modes. Interactive touches, like animated keywords in Instagram. Group room and concierge threads exist today. | ✅ Chat for remote guests is live. 🟡 Anonymous posts and animated keywords are built, not shipped; see 6.1 | Malla |
+| **Music recommender for the DJ** | Guests suggest songs; an API recognises and ranks them; the ranked list is shown to the DJ. | 🟡 Built (track matching, live queue, DJ page), not shipped; see 6.1 | Mallayya |
+| **Live chat** | Anonymous and named modes. Interactive touches, like animated keywords in Instagram. Group room and concierge threads exist today. | ✅ Chat for remote guests is live. 🟡 Anonymous posts and animated keywords are built, not shipped; see 6.1 | Mallayya |
 | **Live polls** | Predefined and event-defined polls. Review how polls display in the app. Notification pings to alert guests when a poll opens. | ✅ Polls page and dashboard panel are on production. 🟡 Small display edits sit on `feat/chat-anon-keywords`. ⬜ Notification pings not started | Malla (unverified) |
 | **Live stream** | A landing button below RSVP: "If you aren't able to make it, we have a surprise". It opens a screen with the live stream, and the recording afterwards. Couple photos may follow, depending on how the photo gallery goes. | ✅ Live with remote guests: the `/live` page, a dashboard Livestream panel and a stream-day guide. The embed is still to be tested on a real Android and iPhone | us |
 
@@ -156,17 +158,23 @@ All of it is required for the wedding. It is five branches, each building on pro
 
 ## 7. Risks and loose ends
 
-1. **9 days to go.** Protect the live-day path (chat, photos, polls, song requests, live stream) over nice-to-haves. Each needs a real-device test before the weekend.
-2. **Owners.** Per Andhan (19 Dec): Andhan did the photos work; Malla owns DJ and chat; Polls were added to Malla's scope and are unverified.
-3. **Local-only work.** Commit `25d60a6` is now backed up on origin (see 6.1). `feat/tracks-ab-merge` is still on the local machine only.
-4. **Production Firestore and Storage locations are unverified.** We need them before the Storage and Firestore triggers (the server code that reacts to a new photo) can deploy, because a trigger must sit in a region compatible with where the data lives.
-5. **Bucket CORS step not yet run.** CORS is the setting that lets the website fetch photos from the Storage bucket. Gallery downloads need it.
-6. **DPDP Act legal review.** India's Digital Personal Data Protection Act is strict about children's data, and face search handles children's faces. Get a legal review **before** face search is switched on.
-7. **Secrets go in Secret Manager only.** `RELAY_TOKEN` (the venue laptop's key) and the Rekognition keys are set with `firebase functions:secrets:set`. Never in code, in a committed file or in chat.
-8. **Untracked `shorelines/images/`.** It holds personal photos. Never commit it.
-9. **`shorelines/firebase.json`.** The emulator port change (8080 → 8090) in the main checkout is local-only. Never commit or ship it.
+**22 December 2026 · Git snapshot.** This section supersedes the branch status above. The refs below are local observations without a fetch. Each row includes the preceding row's history. Uncommitted edits are excluded.
 
-**Closed on 19 December (confirmed by the user, not re-tested by us):** Odia dates on real devices; the Wedding's ritual list against Odia custom.
+| Ref | Tip | What Git shows |
+|---|---|---|
+| `origin/production` | `f7951ac` | PR #19 includes the remote guest work (`a65d404`), including chat and livestream support. The preview additions below are absent. |
+| `origin/preview` | `411cf13` | Adds clearer OTP errors (`711a4d3`), Tracks A and B for location and event information (`7752c6f`), and the terms page, acceptance callable and rules (`411cf13`). The first acceptance waits for the server. |
+| `origin/integration/all-features` | `fc56c1a` | Adds the gallery and face search (`bc2667e`), chat and polls (`6407f76`), DJ queue and Sangeet restriction (`53e2bdc`, `20c7982`), guest session and chat fixes (`c21e3e4`), face consent (`477aa16`), family onboarding (`5f5833f`) and push notifications (`fc56c1a`). |
+| Local `integration/all-features` | `87bca69` | Seven commits ahead of the recorded remote integration tip, including documentation, desktop camera relay and revocable photographer keys (`c92f0ec`). |
+
+**Differences to check before release**
+
+- The verified-session and chat composer fixes (`5faaba8`, `e2e7b26`) are absent from both preview and production.
+- Integration's photo onboarding (`a50fb7b`) opens the picker in the acceptance click. If the server write fails, a local tick can still unlock uploads and a later visit can retry the write.
+- Integration tests expect repeat votes to succeed without increasing the count and non-Sangeet requests to return `INVALID_ARGUMENT`. The gallery analytics callable and tests allow couple rank and above. These differ from the 19 December plans.
+- Integration's preview mode (`260a203`) enables guest features on screen independently of Firebase settings. A visible control alone cannot confirm server readiness.
+
+**Unverified outside Git.** Current remote tips, deployed client and backend versions, rules and index readiness, resource locations, bucket CORS, secret configuration, venue and real-device testing, ownership, legal review and release approval remain unverified.
 
 ---
 

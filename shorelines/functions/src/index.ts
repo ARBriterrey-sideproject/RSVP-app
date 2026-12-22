@@ -1,49 +1,58 @@
-import { randomBytes, randomUUID } from "node:crypto";
-import { initializeApp } from "firebase-admin/app";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { RELAY_KEYS } from "./relayKeys";
+import { envRosterRole, normaliseCameras, staffRoster, staffPhoneRoster, verifiedStaffIdentity } from "./staffIdentity";
 import { getAuth } from "firebase-admin/auth";
-import { FieldValue, Timestamp, getFirestore } from "firebase-admin/firestore";
+import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
+import { onObjectFinalized } from "firebase-functions/v2/storage";
 import { logger } from "firebase-functions/v2";
+import { parse as parseExif } from "exifr";
+import sharp from "sharp";
 import { isProfane } from "./profanity";
-
-initializeApp();
-const db = getFirestore();
-
-// asia-south1 (Mumbai) — guests and the couple are in India; this is the
-// nearest region and it must match getFunctions(app, region) on the client.
-const REGION = "asia-south1";
-
-// Set by the Functions emulator itself (firebase-tools), not something this
-// repo configures. App Check is enforced everywhere except under the
-// emulator, since there is no App Check emulator wired up (see
-// firebase.json) and the client skips initializeAppCheck for the same
-// reason — see the USE_EMULATOR branch in src/lib/firebase/client.ts.
-const ENFORCE_APP_CHECK = process.env.FUNCTIONS_EMULATOR !== "true";
-
-const TIERS = ["full", "wedding_only", "reception_only"] as const;
-type Tier = (typeof TIERS)[number];
-
-const EVENT_IDS = [
-  "engagement",
-  "mehendi",
-  "haldi",
-  "sangeet",
-  "wedding",
-  "reception",
-] as const;
-
-/**
- * Events hidden from guests until a `hiddenEventIds` saved to `config/live`
- * replaces this list. Mirrors `hiddenEventIds` in src/content/wedding.config.ts
- * — functions don't import the config, so change both together.
- */
-const DEFAULT_HIDDEN_EVENT_IDS: readonly string[] = ["mehendi"];
-
-/** The overlay's saved list when there is one, else the compiled default. */
-function effectiveHiddenIds(saved: unknown): readonly unknown[] {
-  return Array.isArray(saved) ? saved : DEFAULT_HIDDEN_EVENT_IDS;
-}
+import { officialUploadFor, readPhotoLimits } from "./cameraRelay";
+import { creditFor } from "./galleryCredits";
+import { CAPTURE_TAGS, captureFromExif } from "./galleryExif";
+import { eventAt, liveWindows } from "./gallerySort";
+import {
+  ENFORCE_APP_CHECK,
+  EVENT_IDS,
+  EVENT_START_TIMES,
+  GALLERY_PHOTO_ID,
+  RANK,
+  REGION,
+  SONG_REQUEST_CUTOFF_MS,
+  SONG_REQUEST_EVENT_ID,
+  STAFF_ROLES,
+  type StaffRole,
+  assert,
+  db,
+  CAMERA_SLUG,
+  MAX_CAMERAS_PER_ACCOUNT,
+  camerasOf,
+  claimsFor,
+  effectiveHiddenIds,
+  hasPhotoAccess,
+  parseHttpsUrl,
+  parseInstant,
+  isDj,
+  isPhotographer,
+  rankOf,
+  rejectDjIfGuestOff,
+  rejectPhotographer,
+  rosterIdentity,
+  rotateDownloadToken,
+  saveDerivedCopy,
+  storageTokenUrl,
+} from "./shared";
+import { onSchedule } from "firebase-functions/v2/scheduler";
+import {
+  closeReason,
+  parsePollSettings,
+  type CloseReason,
+  type PollSettings,
+} from "./pollRules";
+import { TIERS, type Tier } from "./tiers";
 
 const DIETARY = ["vegetarian", "non_vegetarian"] as const;
 
@@ -53,152 +62,11 @@ type TransportMode = (typeof TRANSPORT_MODES)[number];
 const LOCALES = ["en", "hi", "kn", "or"] as const;
 
 /**
- * Staff roles. Nested, not overlapping — see src/lib/auth/roles.ts, which holds
- * the same table for the client, and roleRank() in firestore.rules.
- */
-const STAFF_ROLES = ["coordinator", "couple", "admin"] as const;
-type StaffRole = (typeof STAFF_ROLES)[number];
-
-const RANK: Record<StaffRole, number> = {
-  coordinator: 1,
-  couple: 2,
-  admin: 3,
-};
-
-function rankOf(role: unknown): number {
-  return (STAFF_ROLES as readonly string[]).includes(role as string)
-    ? RANK[role as StaffRole]
-    : 0;
-}
-
-/**
- * Who gets which role, keyed by email address.
- *
- * A roster rather than a database collection, and a roster rather than a
- * one-off seeding script, because both alternatives have a bootstrap problem:
- * granting the *first* admin needs an admin. An env var has no such hole, it is
- * six lines for a six-person wedding, and it can't be edited by anything that
- * compromises the app — only by someone who can already deploy.
- *
- * Set STAFF_ROSTER as JSON: {"bride@example.com":"couple","dj@example.com":"coordinator"}
- * Locally that lives in functions/.env.local (emulator-only, never deployed).
- */
-function staffRoster(): Record<string, StaffRole> {
-  const raw = process.env.STAFF_ROSTER;
-  if (!raw) return {};
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    // Never throw here: a malformed roster must fail closed (nobody gets a
-    // role) rather than take down every callable in the app.
-    logger.error("STAFF_ROSTER is not valid JSON — no roles will be granted.");
-    return {};
-  }
-
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    logger.error("STAFF_ROSTER must be a JSON object of email -> role.");
-    return {};
-  }
-
-  const out: Record<string, StaffRole> = {};
-  for (const [email, role] of Object.entries(parsed as Record<string, unknown>)) {
-    if ((STAFF_ROLES as readonly string[]).includes(role as string)) {
-      out[email.trim().toLowerCase()] = role as StaffRole;
-    } else {
-      logger.error(`STAFF_ROSTER: "${role}" is not a role; skipping ${email}.`);
-    }
-  }
-  return out;
-}
-
-/**
- * The same roster, keyed by E.164 phone number instead of email — a second
- * way in for staff who'd rather not keep a password, added alongside the
- * email/Google path rather than instead of it (see `syncRole`).
- *
- * A phone number is its own verification: signing in still goes through a
- * real OTP, so there is no `phone_number_verified` gate to add here the way
- * there is for `email_verified` below. What a phone roster entry does *not*
- * get you is email's other property — the address can't be silently handed
- * to a new owner the way a mobile number can (a couple of months unused, in
- * India's telecom system, and it's reissued). Pull an entry the day that
- * number stops being that person's, not just whenever convenient — a stale
- * entry is a standing grant to whoever the carrier gives the number to next.
- *
- * Set STAFF_PHONE_ROSTER as JSON: {"+919876543210":"couple"}
- */
-function staffPhoneRoster(): Record<string, StaffRole> {
-  const raw = process.env.STAFF_PHONE_ROSTER;
-  if (!raw) return {};
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    logger.error("STAFF_PHONE_ROSTER is not valid JSON — no roles will be granted.");
-    return {};
-  }
-
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    logger.error("STAFF_PHONE_ROSTER must be a JSON object of phone -> role.");
-    return {};
-  }
-
-  const out: Record<string, StaffRole> = {};
-  for (const [phone, role] of Object.entries(parsed as Record<string, unknown>)) {
-    if (!(STAFF_ROLES as readonly string[]).includes(role as string)) {
-      logger.error(`STAFF_PHONE_ROSTER: "${role}" is not a role; skipping ${phone}.`);
-      continue;
-    }
-    const trimmed = phone.trim();
-    if (!/^\+[1-9]\d{7,14}$/.test(trimmed)) {
-      logger.error(`STAFF_PHONE_ROSTER: "${phone}" is not E.164; skipping.`);
-      continue;
-    }
-    out[trimmed] = role as StaffRole;
-  }
-  return out;
-}
-
-/**
- * One identity string per person, whichever way they sign in:
- * `email:<lowercased>` or `phone:<e164>`. Both rosters above, the approval
- * collection below, and `staffPhotoAccess` all key off this same space, so a
- * coordinator who switches from a password to Google keeps everything.
- *
- * Email is preferred over phone when a token carries both, matching the branch
- * order in `syncRole`.
- */
-function rosterIdentity(
-  auth: { token: { email?: unknown; phone_number?: unknown } } | undefined
-): string | null {
-  const email = String(auth?.token.email ?? "").trim().toLowerCase();
-  if (email) return `email:${email}`;
-  const phone = String(auth?.token.phone_number ?? "").trim();
-  if (phone) return `phone:${phone}`;
-  return null;
-}
-
-/**
- * A coordinator has no photo access by default (see the tightened `photos/`
- * rule in storage.rules) — the couple opts specific people in, one at a time,
- * via `setStaffPhotoAccess`. Couple and admin never need an entry: they pass
- * by rank.
- */
-async function hasPhotoAccess(identity: string | null): Promise<boolean> {
-  if (!identity) return false;
-  const snap = await db.collection("staffPhotoAccess").doc(identity).get();
-  return snap.get("allowed") === true;
-}
-
-/**
  * ── The approval roster ──────────────────────────────────────────────────
  *
  * `staffAccess/{identity}` is the day-to-day way someone gets a role: they
  * sign in, ask for access, and an admin approves them with a role. The env
- * rosters above did not go away and are **not** redundant — they are the root
+ * rosters in staffIdentity.ts did not go away and are **not** redundant — they are the root
  * of trust:
  *
  *  - **Bootstrap.** Approving the first admin needs an admin. `STAFF_ROSTER`
@@ -213,7 +81,7 @@ async function hasPhotoAccess(identity: string | null): Promise<boolean> {
  *    so a compromised admin account cannot lock the real admin out.
  *
  * Nothing here is client-writable: the rules deny `staffAccess` outright and
- * these two callables are the only path in, same as `config/live`.
+ * only the staff and photographer invite callables can change it.
  */
 const STAFF_ACCESS_STATUSES = ["pending", "approved", "denied"] as const;
 type StaffAccessStatus = (typeof STAFF_ACCESS_STATUSES)[number];
@@ -230,6 +98,8 @@ const MAX_PENDING_STAFF_REQUESTS = 50;
 interface StaffAccessRecord {
   status: StaffAccessStatus;
   role: StaffRole | null;
+  /** A photographer's cameras; empty for everyone else. */
+  cameras: string[];
 }
 
 /**
@@ -250,18 +120,13 @@ async function readStaffAccess(
     role: (STAFF_ROLES as readonly string[]).includes(role as string)
       ? (role as StaffRole)
       : null,
+    cameras: normaliseCameras(snap.get("cameras")),
   };
 }
 
-/** Whether this identity is pinned by a deploy-time roster entry. */
-function envRosterRole(identity: string): StaffRole | null {
-  if (identity.startsWith("email:")) {
-    return staffRoster()[identity.slice("email:".length)] ?? null;
-  }
-  if (identity.startsWith("phone:")) {
-    return staffPhoneRoster()[identity.slice("phone:".length)] ?? null;
-  }
-  return null;
+/** Same cameras, order-insensitive. */
+function sameCameras(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && [...a].sort().join(",") === [...b].sort().join(",");
 }
 
 /**
@@ -304,10 +169,6 @@ interface SubmitRsvpPayload {
   travel?: unknown;
   phone?: unknown;
   wantsUpdates?: unknown;
-}
-
-function assert(condition: boolean, message: string): asserts condition {
-  if (!condition) throw new HttpsError("invalid-argument", message);
 }
 
 /**
@@ -567,6 +428,8 @@ export const submitRsvp = onCall(
         "Sign in before submitting an RSVP."
       );
     }
+    rejectPhotographer(request.auth);
+    await rejectDjIfGuestOff(request.auth);
 
     const payload = (request.data ?? {}) as SubmitRsvpPayload;
 
@@ -974,6 +837,8 @@ export const getMyPrivateEvents = onCall(
     if (!uid) {
       throw new HttpsError("unauthenticated", "Sign in first.");
     }
+    rejectPhotographer(request.auth);
+    await rejectDjIfGuestOff(request.auth);
 
     const guest = await db.collection("rsvps").doc(uid).get();
     const ids = guest.get("invitedPrivateEventIds");
@@ -1136,11 +1001,15 @@ export const syncRole = onCall(
       const assigned = pinned ?? (record?.status === "approved" ? record.role : null);
       const access: StaffAccessStatus | null = pinned ? "approved" : record?.status ?? null;
       const photoAccess = assigned
-        ? rankOf(assigned) >= RANK.couple || (await hasPhotoAccess(identity))
+        ? rankOf(assigned) >= RANK.couple ||
+          (rankOf(assigned) >= RANK.coordinator && (await hasPhotoAccess(identity)))
         : false;
-      if (assigned === current) return { role: assigned, changed: false, photoAccess, access };
+      const cameras = assigned === "photographer" ? record?.cameras ?? [] : [];
+      if (assigned === current && sameCameras(cameras, camerasOf(auth.token as Record<string, unknown>))) {
+        return { role: assigned, changed: false, photoAccess, access };
+      }
 
-      await getAuth().setCustomUserClaims(auth.uid, assigned ? { role: assigned } : {});
+      await getAuth().setCustomUserClaims(auth.uid, claimsFor(assigned, cameras));
 
       logger.info("staff role updated (phone)", {
         uid: auth.uid,
@@ -1173,14 +1042,18 @@ export const syncRole = onCall(
     // — the client can't read `staffAccess` itself, the rules deny it.
     const access: StaffAccessStatus | null = pinned ? "approved" : record?.status ?? null;
     const photoAccess = assigned
-      ? rankOf(assigned) >= RANK.couple || (await hasPhotoAccess(identity))
+      ? rankOf(assigned) >= RANK.couple ||
+          (rankOf(assigned) >= RANK.coordinator && (await hasPhotoAccess(identity)))
       : false;
 
-    if (assigned === current) return { role: assigned, changed: false, photoAccess, access };
+    const cameras = assigned === "photographer" ? record?.cameras ?? [] : [];
+    if (assigned === current && sameCameras(cameras, camerasOf(auth.token as Record<string, unknown>))) {
+      return { role: assigned, changed: false, photoAccess, access };
+    }
 
     // Replacing the whole claim object, not merging: dropping off the roster
     // has to actually remove the role, not leave a stale one behind.
-    await getAuth().setCustomUserClaims(auth.uid, assigned ? { role: assigned } : {});
+    await getAuth().setCustomUserClaims(auth.uid, claimsFor(assigned, cameras));
 
     logger.info("staff role updated", {
       uid: auth.uid,
@@ -1208,10 +1081,12 @@ export const syncRole = onCall(
 export const getStaffRoster = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK, secrets: ["STAFF_ROSTER", "STAFF_PHONE_ROSTER"] },
   async (request) => {
-    if (rankOf(request.auth?.token.role) < RANK.admin) {
+    // manageStaff = couple (3): the couple see the panel to decide requests
+    // for the roles below them. Keep in sync with src/lib/auth/roles.ts.
+    if (rankOf(request.auth?.token.role) < RANK.couple) {
       throw new HttpsError(
         "permission-denied",
-        "Only an admin can view the staff roster."
+        "Only the couple or an admin can view the staff roster."
       );
     }
 
@@ -1240,6 +1115,7 @@ export const getStaffRoster = onCall(
         role: (STAFF_ROLES as readonly string[]).includes(doc.get("role"))
           ? (doc.get("role") as StaffRole)
           : null,
+        cameras: normaliseCameras(doc.get("cameras")),
         displayName: doc.get("displayName") ?? null,
         requestedAt: isoOrNull(doc.get("requestedAt")),
         decidedAt: isoOrNull(doc.get("decidedAt")),
@@ -1271,31 +1147,7 @@ export const getStaffRoster = onCall(
 export const requestStaffAccess = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK, secrets: ["STAFF_ROSTER", "STAFF_PHONE_ROSTER"] },
   async (request) => {
-    const auth = request.auth;
-    if (!auth) {
-      throw new HttpsError("unauthenticated", "Sign in first.");
-    }
-
-    const email = String(auth.token.email ?? "").trim().toLowerCase();
-    const phone = String(auth.token.phone_number ?? "").trim();
-
-    // Same gate as `syncRole`, for the same reason: an unverified address is
-    // not evidence of anything, so it can't be allowed to open a request an
-    // admin might approve on the strength of the address alone.
-    if (email && auth.token.email_verified !== true) {
-      throw new HttpsError(
-        "failed-precondition",
-        "Confirm your email address first — check your inbox for the link."
-      );
-    }
-
-    const identity = rosterIdentity(auth);
-    if (!identity) {
-      throw new HttpsError(
-        "failed-precondition",
-        "Sign in with an email address or a phone number first."
-      );
-    }
+    const { auth, email, phone, identity } = verifiedStaffIdentity(request.auth);
 
     // Already pinned by the env roster: a row here would never be read.
     if (envRosterRole(identity)) {
@@ -1367,16 +1219,21 @@ export const requestStaffAccess = onCall(
 export const decideStaffAccess = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK, secrets: ["STAFF_ROSTER", "STAFF_PHONE_ROSTER"] },
   async (request) => {
-    if (rankOf(request.auth?.token.role) < RANK.admin) {
+    // Couple rank may decide, but only below itself: an admin decides couple
+    // and admin requests. Keep in sync with grantableRoles() in
+    // src/lib/auth/roles.ts.
+    const callerRank = rankOf(request.auth?.token.role);
+    if (callerRank < RANK.couple) {
       throw new HttpsError(
         "permission-denied",
-        "Only an admin can decide staff access."
+        "Only the couple or an admin can decide staff access."
       );
     }
 
-    const { identity, role } = (request.data ?? {}) as {
+    const { identity, role, cameras: rawCameras } = (request.data ?? {}) as {
       identity?: unknown;
       role?: unknown;
+      cameras?: unknown;
     };
     assert(
       typeof identity === "string" && /^(email|phone):.+$/.test(identity),
@@ -1388,6 +1245,15 @@ export const decideStaffAccess = onCall(
       "role must be a staff role or null"
     );
     const decided = (role as StaffRole | null) ?? null;
+    // Cameras only mean something for a photographer; anyone else stores none.
+    assert(
+      rawCameras === undefined ||
+        (Array.isArray(rawCameras) &&
+          rawCameras.length <= MAX_CAMERAS_PER_ACCOUNT &&
+          rawCameras.every((c) => typeof c === "string" && CAMERA_SLUG.test(c))),
+      "cameras must be a short list of camera folder names"
+    );
+    const cameras = decided === "photographer" ? normaliseCameras(rawCameras) : [];
 
     const callerIdentity = rosterIdentity(request.auth);
     if (identity === callerIdentity) {
@@ -1404,17 +1270,41 @@ export const decideStaffAccess = onCall(
     }
 
     const ref = db.collection("staffAccess").doc(identity);
-    const snap = await ref.get();
-    if (!snap.exists) {
-      throw new HttpsError("not-found", "No such access request.");
-    }
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) {
+        throw new HttpsError("not-found", "No such access request.");
+      }
 
-    await ref.update({
-      status: decided ? "approved" : "denied",
-      role: decided,
-      decidedAt: FieldValue.serverTimestamp(),
-      decidedBy: request.auth?.uid ?? null,
-      decidedByIdentity: callerIdentity,
+      // Below admin, both the role being given and the role being taken away
+      // must sit under the caller's rank — so the couple can't grant couple or
+      // admin, nor deny or demote someone an admin has already made one.
+      if (callerRank < RANK.admin) {
+        const current = snap.get("status") === "approved" ? snap.get("role") : null;
+        if (rankOf(decided) >= callerRank || rankOf(current) >= callerRank) {
+          throw new HttpsError(
+            "permission-denied",
+            "Only an admin can grant or change couple or admin access."
+          );
+        }
+      }
+
+      if (snap.get("role") === "photographer") {
+        const owned = await tx.get(db.collection(RELAY_KEYS).where("ownerIdentity", "==", identity));
+        for (const key of owned.docs) {
+          if (key.get("revokedAt") == null && !cameras.includes(key.get("photographer"))) {
+            tx.update(key.ref, { revokedAt: FieldValue.serverTimestamp(), revokedBy: request.auth!.uid });
+          }
+        }
+      }
+      tx.update(ref, {
+        status: decided ? "approved" : "denied",
+        role: decided,
+        cameras,
+        decidedAt: FieldValue.serverTimestamp(),
+        decidedBy: request.auth?.uid ?? null,
+        decidedByIdentity: callerIdentity,
+      });
     });
 
     // Apply (or clear) the claim now. Best-effort: the row is the authority
@@ -1429,7 +1319,7 @@ export const decideStaffAccess = onCall(
           : await getAuth().getUserByPhoneNumber(value);
       const verified = identity.startsWith("phone:") || user.emailVerified;
       if (verified || !decided) {
-        await getAuth().setCustomUserClaims(user.uid, decided ? { role: decided } : {});
+        await getAuth().setCustomUserClaims(user.uid, claimsFor(decided, cameras));
         applied = true;
       }
     } catch (error) {
@@ -1445,15 +1335,15 @@ export const decideStaffAccess = onCall(
       applied,
     });
 
-    return { ok: true, identity, role: decided, applied };
+    return { ok: true, identity, role: decided, cameras, applied };
   }
 );
 
 /**
  * Grants or revokes one specific coordinator's photo-view access. Admin-only,
- * same as `setAlbumVisibility` — this shapes who gets access rather than just
- * using it. Couple and admin identities never need an entry here since they
- * pass the rank check in `listEventPhotos` regardless; writing or deleting a
+ * because this shapes who gets access rather than just using it. Couple and
+ * admin identities never need an entry here since they pass the rank checks
+ * in the firestore rules and `getGalleryOriginal` regardless; writing or deleting a
  * grant for one of them would be accepted but is simply never read.
  */
 export const setStaffPhotoAccess = onCall(
@@ -1500,83 +1390,6 @@ export const setStaffPhotoAccess = onCall(
 );
 
 /**
- * Server-side photo listing so a granted coordinator can browse an event's
- * uploads without direct Storage SDK access — storage.rules' `photos/` read
- * is couple-rank-only, so this callable (Admin SDK, bypasses those rules) is
- * the only way a granted coordinator sees them. Couple/admin call this too,
- * for one consistent code path on the client, even though the rules would
- * also let them read directly.
- */
-export const listEventPhotos = onCall(
-  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
-  async (request) => {
-    const rank = rankOf(request.auth?.token.role);
-    if (rank < RANK.coordinator) {
-      throw new HttpsError(
-        "permission-denied",
-        "You need a staff account to view photos."
-      );
-    }
-    if (rank < RANK.couple) {
-      const identity = rosterIdentity(request.auth);
-      if (!(await hasPhotoAccess(identity))) {
-        throw new HttpsError(
-          "permission-denied",
-          "You don't have access to this event's photos."
-        );
-      }
-    }
-
-    const { eventId } = (request.data ?? {}) as { eventId?: unknown };
-    assert(
-      typeof eventId === "string" &&
-        Object.prototype.hasOwnProperty.call(EVENT_START_TIMES, eventId),
-      "eventId is not a recognised event"
-    );
-
-    const bucket = getStorage().bucket();
-    const [files] = await bucket.getFiles({ prefix: `photos/${eventId}/` });
-
-    // Firebase download-token URLs, not getSignedUrl(): signing needs a
-    // service-account private key or IAM signBlob permission on the
-    // function's own runtime service account, neither of which exists
-    // against the Storage emulator and neither of which Cloud Functions
-    // Gen2 grants by default — getSignedUrl() throws SigningError in both
-    // places. A download token is plain Storage object metadata, served by
-    // the same /v0/b/.../o/... REST endpoint the client SDK's
-    // getDownloadURL() uses, so it needs no signing and works identically
-    // against the emulator and in production.
-    const emulatorHost = process.env.STORAGE_EMULATOR_HOST;
-    const base = emulatorHost
-      ? `${emulatorHost.replace(/\/$/, "")}/v0`
-      : "https://firebasestorage.googleapis.com/v0";
-
-    const photos = await Promise.all(
-      files.map(async (file) => {
-        const [metadata] = await file.getMetadata();
-        let token = metadata.metadata?.firebaseStorageDownloadTokens
-          ?.toString()
-          .split(",")[0];
-        if (!token) {
-          token = randomUUID();
-          await file.setMetadata({
-            metadata: { firebaseStorageDownloadTokens: token },
-          });
-        }
-        const url = `${base}/b/${encodeURIComponent(bucket.name)}/o/${encodeURIComponent(file.name)}?alt=media&token=${token}`;
-        return {
-          fullPath: file.name,
-          name: file.name.split("/").pop() ?? file.name,
-          url,
-        };
-      })
-    );
-
-    return { photos };
-  }
-);
-
-/**
  * The QR/share code. 10 chars from an unambiguous alphabet (no O/0, I/1) —
  * ~50 bits, which is far past guessable, and still readable if someone has to
  * type it off a printed card.
@@ -1606,30 +1419,10 @@ function newRecoveryCode(): string {
  * v2 guest features: chat, memories, polls, song requests, photo albums.
  * ---------------------------------------------------------------------- */
 
-/**
- * Fallback event windows, duplicated from wedding.config.ts because Functions
- * is a separate npm package with no import path into src/content — same
- * precedent as RANK/STAFF_ROLES above, which duplicate src/lib/auth/roles.ts
- * for the same reason. Overridden by config/live's events.{eventId} when the
- * couple has moved a time, same overlay-first-then-literal order the client
- * reads through. A schedule change in wedding.config.ts needs a matching edit
- * here or the song-request cutoff silently desyncs from what guests see.
- */
-const EVENT_START_TIMES: Record<string, { startsAt: string; endsAt: string }> = {
-  engagement: { startsAt: "2026-12-28T17:00:00+05:30", endsAt: "2026-12-28T18:30:00+05:30" },
-  mehendi: { startsAt: "2026-12-29T13:00:00+05:30", endsAt: "2026-12-29T15:00:00+05:30" },
-  haldi: { startsAt: "2026-12-29T08:00:00+05:30", endsAt: "2026-12-29T10:00:00+05:30" },
-  sangeet: { startsAt: "2026-12-29T18:30:00+05:30", endsAt: "2026-12-29T21:30:00+05:30" },
-  wedding: { startsAt: "2026-12-30T10:00:00+05:30", endsAt: "2026-12-30T14:00:00+05:30" },
-  reception: { startsAt: "2026-12-30T18:30:00+05:30", endsAt: "2026-12-30T21:00:00+05:30" },
-};
-
 const CHAT_COOLDOWN_MS = 3_000;
 const MAX_CHAT_LEN = 500;
 const MAX_SONG_LEN = 120;
 const MAX_ARTIST_LEN = 120;
-const SONG_REQUEST_CUTOFF_MS = 60 * 60 * 1000;
-const ALBUM_VISIBILITIES = ["shared", "private"] as const;
 
 /**
  * Whether the caller proved a phone number — what the RSVP gate requires and
@@ -1650,6 +1443,16 @@ function isValidRoomId(roomId: string): boolean {
   return roomId === "group" || /^dm_[A-Za-z0-9]+$/.test(roomId);
 }
 
+const STAFF_CHAT_NAME = "Wedding team";
+
+/** An email address anywhere in it, or enough digits to be a phone number. */
+function looksLikeContact(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    (/\S@\S/.test(value) || value.replace(/\D/g, "").length >= 7)
+  );
+}
+
 /**
  * Spam is the one new risk a guest write surface introduces: chat is the first
  * genuinely high-frequency write path in the app — everything else is one RSVP,
@@ -1666,14 +1469,18 @@ export const sendChatMessage = onCall(
     if (!uid) {
       throw new HttpsError("unauthenticated", "Sign in before sending a message.");
     }
+    rejectPhotographer(request.auth);
+    await rejectDjIfGuestOff(request.auth);
 
     const rank = rankOf(request.auth?.token.role);
     const isStaffCaller = rank >= RANK.coordinator;
 
-    const { roomId, text, name } = (request.data ?? {}) as {
+    const { roomId, text, name, anonymous, messageId } = (request.data ?? {}) as {
       roomId?: unknown;
       text?: unknown;
       name?: unknown;
+      anonymous?: unknown;
+      messageId?: unknown;
     };
     assert(
       typeof roomId === "string" && isValidRoomId(roomId),
@@ -1709,6 +1516,43 @@ export const sendChatMessage = onCall(
       throw new HttpsError("permission-denied", "verify_required");
     }
 
+    // `null` counts as absent: the callable SDK sends an `undefined` field as null.
+    assert(
+      anonymous == null || typeof anonymous === "boolean",
+      "anonymous must be true or false"
+    );
+    const isAnonymous = anonymous === true;
+    // The client may pick the message id (a Firestore auto-id it generated) so
+    // it knows which post is its own before the snapshot arrives — needed for
+    // anonymous posts, which carry no uid to recognise them by. `create`
+    // below refuses an id that is already taken, so it can't overwrite.
+    assert(
+      messageId == null ||
+        (typeof messageId === "string" && /^[A-Za-z0-9]{20}$/.test(messageId)),
+      "messageId is not recognised"
+    );
+    if (isAnonymous) {
+      // Staff speak for the wedding and must stay identifiable, and a
+      // concierge thread is already private to the guest and the coordinators,
+      // so there is nobody to be anonymous from.
+      assert(!isStaffCaller, "Staff can't post anonymously.");
+      assert(roomId === "group", "Anonymous posts are for the group room only.");
+      // Anonymous to other guests, never to staff: a guest who only holds a
+      // throwaway anonymous session has no phone or Google account behind it,
+      // so staff would have nobody to find. They can still post by name.
+      if (request.auth?.token.firebase?.sign_in_provider === "anonymous") {
+        throw new HttpsError(
+          "failed-precondition",
+          "Sign in with your phone or Google to post anonymously."
+        );
+      }
+      const live = await db.collection("config").doc("live").get();
+      if (live.get("chatAnonymousOff") === true) {
+        // A code, not a sentence: the chat screen maps it to a translated line.
+        throw new HttpsError("failed-precondition", "anonymous_off");
+      }
+    }
+
     // Length first: the profanity regexes must never run over unbounded text.
     const cleanText = cleanString(text, MAX_CHAT_LEN, "text");
     if (isGroupRoom && !isStaffCaller && isProfane(cleanText)) {
@@ -1717,8 +1561,12 @@ export const sendChatMessage = onCall(
     // The display name is shown beside every message, but it came from the
     // guest's own RSVP, long before chat existed — a surname that trips the
     // filter must not lock them out. Fall back to "Guest" instead of refusing.
+    // A staff name is whatever the dashboard sent, and every guest reads it:
+    // an address or a phone number is never used as one.
     let displayName = isStaffCaller
-      ? cleanString(name, MAX_NAME_LEN, "name")
+      ? looksLikeContact(name)
+        ? STAFF_CHAT_NAME
+        : optionalString(name, MAX_NAME_LEN, "name") ?? STAFF_CHAT_NAME
       : optionalString(name, MAX_NAME_LEN, "name") ?? "Guest";
     if (isGroupRoom && !isStaffCaller && isProfane(displayName)) {
       displayName = "Guest";
@@ -1739,27 +1587,72 @@ export const sendChatMessage = onCall(
       await cooldownRef.set({ lastSentAt: FieldValue.serverTimestamp() });
     }
 
-    const ref = await db
-      .collection("chats")
-      .doc(roomId)
-      .collection("messages")
-      .add({
-        ownerUid: uid,
-        authorRole: isStaffCaller ? "staff" : "guest",
-        name: displayName,
-        text: cleanText,
-        createdAt: FieldValue.serverTimestamp(),
-        flagged: false,
-        // Guests read the group room through `where("hidden", "==", false)`,
-        // and the rules refuse them any message without it — so every message
-        // is born with the field, never left to default.
-        hidden: false,
-        reportCount: 0,
-      });
+    const messages = db.collection("chats").doc(roomId).collection("messages");
+    const ref = typeof messageId === "string" ? messages.doc(messageId) : messages.doc();
+
+    if (!isAnonymous) {
+      await refuseTakenId(
+        ref.create({
+          ownerUid: uid,
+          authorRole: isStaffCaller ? "staff" : "guest",
+          name: displayName,
+          text: cleanText,
+          createdAt: FieldValue.serverTimestamp(),
+          flagged: false,
+          // Guests read the group room through `where("hidden", "==", false)`,
+          // and the rules refuse them any message without it.
+          hidden: false,
+          reportCount: 0,
+        })
+      );
+      return { ok: true, id: ref.id };
+    }
+
+    /*
+     * Anonymous: the message every guest can read carries no uid and no name —
+     * a uid there would undo the whole thing, because the same guest's named
+     * messages carry it too. Who really sent it goes in chatAnonAuthors, which
+     * the rules let staff read and nobody write, so a coordinator can still
+     * see who is behind a post and moderate it. One batch, so there is never
+     * an anonymous message whose author staff can't find.
+     */
+    const batch = db.batch();
+    batch.create(ref, {
+      ownerUid: null,
+      authorRole: "guest",
+      name: "Anonymous",
+      anonymous: true,
+      text: cleanText,
+      createdAt: FieldValue.serverTimestamp(),
+      flagged: false,
+      // Guests read the group room through `where("hidden", "==", false)`,
+      // and the rules refuse them any message without it.
+      hidden: false,
+      reportCount: 0,
+    });
+    batch.set(db.collection("chatAnonAuthors").doc(ref.id), {
+      roomId,
+      ownerUid: uid,
+      name: displayName,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    await refuseTakenId(batch.commit());
 
     return { ok: true, id: ref.id };
   }
 );
+
+/** A client-picked message id that's already in use is a clean 409, not a 500. */
+async function refuseTakenId(write: Promise<unknown>): Promise<void> {
+  try {
+    await write;
+  } catch (error) {
+    if ((error as { code?: unknown }).code === 6) {
+      throw new HttpsError("already-exists", "That message id is already taken.");
+    }
+    throw error;
+  }
+}
 
 /**
  * Flag, unflag or delete a chat message. Coordinator and up — the same rank
@@ -1804,7 +1697,11 @@ export const moderateChatMessage = onCall(
     assert(snap.exists, "That message doesn't exist.");
 
     if (action === "delete") {
-      await ref.delete();
+      // An anonymous post's author record goes with it; a no-op otherwise.
+      const batch = db.batch();
+      batch.delete(ref);
+      batch.delete(db.collection("chatAnonAuthors").doc(messageId));
+      await batch.commit();
     } else if (action === "hide" || action === "unhide") {
       // Hidden, not deleted: the message stays for staff (the rules let them
       // read it) and can be put back, while guests stop seeing it at once.
@@ -1816,6 +1713,87 @@ export const moderateChatMessage = onCall(
     return { ok: true, roomId, messageId, action };
   }
 );
+
+/*
+ * ---- Live polls --------------------------------------------------------------
+ *
+ * A poll belongs to one event. Staff write the question, options and settings
+ * straight to `polls/{pollId}` (status "scheduled"); everything after that is
+ * the server's:
+ *
+ *   scheduled → open    when the event's real start time passes (sweepPolls),
+ *                       or staff press "Open now" (setPollState)
+ *   open      → closed  when a close rule in pollRules.ts trips (checked on
+ *                       every vote and every minute), or staff close it
+ *
+ * Answers stay hidden until close. Votes sit in `pollVotes` (a guest can read
+ * only their own) and counts in `pollTallies/{pollId}`, which guests can read
+ * only once the poll is closed. The poll doc carries just `voteCount` and
+ * `eligibleCount` so guests can see "23 of 50 have voted" without seeing how.
+ *
+ * The voter pool (pollRules.ts VoterPool) is either the households that RSVP'd
+ * yes to the event, or those plus walk-ins: any other signed-in, non-anonymous
+ * account that opens the polls page or votes. Walk-ins are counted once per
+ * event in `pollPools/{eventId}` (`walkIns`, plus a `members/{uid}` doc each),
+ * so the pool, and with it every percentage, grows as they turn up. By
+ * default they're counted as soon as they sign in at the venue QR
+ * (venueCheckIn); an admin can switch that to "only once they open the polls
+ * page". A Google sign-in is first asked whether it already RSVP'd by phone,
+ * so one household isn't counted twice (needsRsvpCheck).
+ */
+
+type PollStatus = "scheduled" | "open" | "closed";
+
+function eventStartMs(
+  overlaySnap: FirebaseFirestore.DocumentSnapshot,
+  eventId: string
+): number {
+  return Date.parse(
+    (overlaySnap.get(`events.${eventId}.startsAt`) as string | undefined) ??
+      EVENT_START_TIMES[eventId].startsAt
+  );
+}
+
+function isKnownEvent(eventId: unknown): eventId is string {
+  return (
+    typeof eventId === "string" &&
+    Object.prototype.hasOwnProperty.call(EVENT_START_TIMES, eventId)
+  );
+}
+
+/** Households that replied yes to this event. A count query: no docs are read. */
+async function rsvpYesCount(eventId: string): Promise<number> {
+  const snap = await db
+    .collection("rsvps")
+    .where(`perEventAttendance.${eventId}`, "==", true)
+    .count()
+    .get();
+  return snap.data().count;
+}
+
+function poolSize(
+  settings: PollSettings,
+  rsvpYes: number,
+  walkIns: number
+): number {
+  return settings.voterPool === "everyone" ? rsvpYes + walkIns : rsvpYes;
+}
+
+function tallyCounts(
+  tally: FirebaseFirestore.DocumentSnapshot,
+  options: { id: string }[]
+): number[] {
+  const counts = (tally.get("counts") ?? {}) as Record<string, number>;
+  return options.map((option) => counts[option.id] ?? 0);
+}
+
+function closeFields(reason: CloseReason | "staff") {
+  return {
+    status: "closed" as PollStatus,
+    closedAt: FieldValue.serverTimestamp(),
+    closeReason: reason,
+  };
+}
 
 /**
  * A verified guest reports a group-room message. Two distinct reporters hide
@@ -1881,18 +1859,77 @@ export const reportChatMessage = onCall(
 );
 
 /**
- * One vote per guest per poll, enforced without a transaction: the vote doc's
- * id is deterministically `${pollId}_${ownerUid}`, and `.create()` throws
- * `already-exists` if it's already there — the same trick a transaction would
- * buy, for free, because the id collision IS the invariant.
+ * Open a poll inside a transaction: stamps `openedAt` (the time rule counts
+ * from it) and makes sure its tally exists. Reopening a closed poll keeps the
+ * votes already cast but restarts the clock.
+ */
+function openPollInTx(
+  tx: FirebaseFirestore.Transaction,
+  pollRef: FirebaseFirestore.DocumentReference,
+  tallyRef: FirebaseFirestore.DocumentReference,
+  tally: FirebaseFirestore.DocumentSnapshot,
+  eventId: string,
+  rsvpYes: number,
+  walkIns: number,
+  settings: PollSettings
+) {
+  const total = (tally.get("total") as number | undefined) ?? 0;
+  if (!tally.exists) {
+    tx.set(tallyRef, { pollId: pollRef.id, eventId, counts: {}, total: 0, rsvpYes });
+  } else {
+    tx.update(tallyRef, { rsvpYes });
+  }
+  tx.update(pollRef, {
+    status: "open",
+    openedAt: FieldValue.serverTimestamp(),
+    closedAt: null,
+    closeReason: null,
+    voteCount: total,
+    eligibleCount: Math.max(poolSize(settings, rsvpYes, walkIns), total),
+  });
+}
+
+/**
+ * Adds a non-RSVP account to the event's walk-in count, once. Returns whether
+ * it was new. Must run inside the caller's transaction, after its reads.
+ */
+function addWalkInInTx(
+  tx: FirebaseFirestore.Transaction,
+  poolRef: FirebaseFirestore.DocumentReference,
+  memberRef: FirebaseFirestore.DocumentReference,
+  member: FirebaseFirestore.DocumentSnapshot
+): boolean {
+  if (member.exists) return false;
+  tx.set(memberRef, { joinedAt: FieldValue.serverTimestamp() });
+  tx.set(poolRef, { walkIns: FieldValue.increment(1) }, { merge: true });
+  return true;
+}
+
+function isAnonymous(
+  auth: { token: { firebase?: { sign_in_provider?: string } } } | undefined
+): boolean {
+  return auth?.token.firebase?.sign_in_provider === "anonymous";
+}
+
+/**
+ * One vote per guest per poll. The vote doc's id is `${pollId}_${uid}`, and
+ * the transaction refuses if it already exists. The same transaction bumps the
+ * tally and checks the close rules, so the vote that settles a poll is the
+ * one that closes it, and no vote can land after that.
+ *
+ * Who may vote: a household that RSVP'd yes to the poll's event. If the poll's
+ * pool is "everyone", any other signed-in, non-anonymous account may too, and
+ * its first vote (or visit, joinPollPool) adds it to the walk-in count.
  */
 export const castVote = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
     const uid = request.auth?.uid;
-    if (!uid) {
+    if (!uid || isAnonymous(request.auth)) {
       throw new HttpsError("unauthenticated", "Sign in before voting.");
     }
+    rejectPhotographer(request.auth);
+    await rejectDjIfGuestOff(request.auth);
 
     const { pollId, optionId } = (request.data ?? {}) as {
       pollId?: unknown;
@@ -1904,41 +1941,583 @@ export const castVote = onCall(
       "optionId is required"
     );
 
-    const pollSnap = await db.collection("polls").doc(pollId).get();
-    assert(pollSnap.exists, "That poll doesn't exist.");
-    assert(pollSnap.get("status") === "open", "That poll is closed.");
-
-    const options =
-      (pollSnap.get("options") as { id: string }[] | undefined) ?? [];
-    assert(
-      options.some((option) => option.id === optionId),
-      "That's not an option on this poll."
-    );
-
-    try {
-      await db
-        .collection("pollVotes")
-        .doc(`${pollId}_${uid}`)
-        .create({
-          pollId,
-          optionId,
-          ownerUid: uid,
-          createdAt: FieldValue.serverTimestamp(),
-        });
-    } catch {
-      throw new HttpsError("already-exists", "You've already voted on this poll.");
+    if (await needsRsvpCheck(request.auth!, await db.collection("config").doc("live").get())) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Tell us whether you RSVP'd before voting.",
+        { reason: "rsvp-check" }
+      );
     }
 
+    const pollRef = db.collection("polls").doc(pollId);
+    const tallyRef = db.collection("pollTallies").doc(pollId);
+    const voteRef = db.collection("pollVotes").doc(`${pollId}_${uid}`);
+
+    return db.runTransaction(async (tx) => {
+      const poll = await tx.get(pollRef);
+      assert(poll.exists, "That poll doesn't exist.");
+      if (poll.get("status") !== "open") {
+        throw new HttpsError("failed-precondition", "That poll isn't open.");
+      }
+      const eventId = poll.get("eventId");
+      assert(isKnownEvent(eventId), "That poll has no event.");
+      const options = (poll.get("options") as { id: string }[] | undefined) ?? [];
+      assert(
+        options.some((option) => option.id === optionId),
+        "That's not an option on this poll."
+      );
+      const settings = parsePollSettings(poll.get("settings"));
+
+      const poolRef = db.collection("pollPools").doc(eventId);
+      const memberRef = poolRef.collection("members").doc(uid);
+      const [tally, vote, rsvp, pool, member] = await Promise.all([
+        tx.get(tallyRef),
+        tx.get(voteRef),
+        tx.get(db.collection("rsvps").doc(uid)),
+        tx.get(poolRef),
+        tx.get(memberRef),
+      ]);
+      if (vote.exists) {
+        throw new HttpsError("already-exists", "You've already voted on this poll.");
+      }
+
+      const repliedYes = rsvp.get(`perEventAttendance.${eventId}`) === true;
+      let walkIns = (pool.get("walkIns") as number | undefined) ?? 0;
+      if (!repliedYes) {
+        if (settings.voterPool !== "everyone") {
+          throw new HttpsError(
+            "permission-denied",
+            "This poll is for guests who RSVP'd to this event."
+          );
+        }
+        if (addWalkInInTx(tx, poolRef, memberRef, member)) walkIns += 1;
+      }
+
+      tx.create(voteRef, {
+        pollId,
+        optionId,
+        ownerUid: uid,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+
+      const counts = tallyCounts(tally, options).map((n, i) =>
+        options[i].id === optionId ? n + 1 : n
+      );
+      const total = counts.reduce((sum, n) => sum + n, 0);
+      const rsvpYes = (tally.get("rsvpYes") as number | undefined) ?? 0;
+      const eligible = Math.max(poolSize(settings, rsvpYes, walkIns), total);
+
+      tx.set(
+        tallyRef,
+        { pollId, eventId, counts: { [optionId]: FieldValue.increment(1) }, total },
+        { merge: true }
+      );
+
+      const openedAt = poll.get("openedAt") as Timestamp | null | undefined;
+      const reason = closeReason({
+        counts,
+        eligible,
+        settings,
+        openedAtMs: openedAt ? openedAt.toMillis() : null,
+        nowMs: Date.now(),
+      });
+      tx.update(pollRef, {
+        voteCount: total,
+        eligibleCount: eligible,
+        ...(reason ? closeFields(reason) : {}),
+      });
+
+      return { ok: true, closed: reason !== null };
+    });
+  }
+);
+
+/**
+ * Adds a non-RSVP account to one event's walk-in count, once. A household that
+ * RSVP'd yes to that event is already in the pool, so it's skipped. Returns
+ * whether the count went up.
+ */
+async function countWalkIn(uid: string, eventId: string): Promise<boolean> {
+  const poolRef = db.collection("pollPools").doc(eventId);
+  const memberRef = poolRef.collection("members").doc(uid);
+  return db.runTransaction(async (tx) => {
+    const [rsvp, member] = await Promise.all([
+      tx.get(db.collection("rsvps").doc(uid)),
+      tx.get(memberRef),
+    ]);
+    if (rsvp.get(`perEventAttendance.${eventId}`) === true) return false;
+    return addWalkInInTx(tx, poolRef, memberRef, member);
+  });
+}
+
+/**
+ * Count a walk-in toward an event's voter pool when they open the polls page.
+ * With the default settings they were usually counted already, when they
+ * signed in at the venue QR (venueCheckIn); this catches anyone who wasn't.
+ * Does nothing for an anonymous session (can't vote).
+ */
+export const joinPollPool = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const uid = request.auth?.uid;
+    if (!uid || isAnonymous(request.auth)) return { counted: false };
+    const { eventId } = (request.data ?? {}) as { eventId?: unknown };
+    assert(isKnownEvent(eventId), "eventId is not a recognised event");
+
+    const counted = await countWalkIn(uid, eventId);
+    if (counted) await refreshOpenPolls(eventId);
+    return { counted };
+  }
+);
+
+/**
+ * Events a guest scanning the venue QR right now is there for: from two hours
+ * before an event starts until an hour after it ends, using the real,
+ * overlay-adjusted times, and leaving out hidden events.
+ */
+function eventsAtVenueNow(
+  overlaySnap: FirebaseFirestore.DocumentSnapshot,
+  nowMs: number
+): string[] {
+  const hidden = effectiveHiddenIds(overlaySnap.get("hiddenEventIds"));
+  return Object.keys(EVENT_START_TIMES).filter((eventId) => {
+    if (hidden.includes(eventId)) return false;
+    const startsAt = eventStartMs(overlaySnap, eventId);
+    const endsAt = Date.parse(
+      (overlaySnap.get(`events.${eventId}.endsAt`) as string | undefined) ??
+        EVENT_START_TIMES[eventId].endsAt
+    );
+    return nowMs >= startsAt - 2 * 60 * 60 * 1000 && nowMs <= endsAt + 60 * 60 * 1000;
+  });
+}
+
+/**
+ * A Google sign-in carries no phone number, so the server can't tell whether
+ * the person behind it already RSVP'd by phone under another account. Unless
+ * an admin switched it off (config/live.venueRsvpCheckOff), such an account
+ * is asked once, at the venue QR, and isn't counted or allowed to vote until
+ * it answers. Saying yes moves them onto their RSVP account (on the phone, in
+ * JoinScreen); saying no is recorded in `venueCheckIns/{uid}`.
+ */
+async function needsRsvpCheck(
+  auth: { uid: string; token: Record<string, unknown> & { firebase?: { sign_in_provider?: string } } },
+  overlaySnap: FirebaseFirestore.DocumentSnapshot
+): Promise<boolean> {
+  if (overlaySnap.get("venueRsvpCheckOff") === true) return false;
+  if (auth.token.firebase?.sign_in_provider !== "google.com") return false;
+  if (auth.token.phone_number) return false;
+  const checkIn = await db.collection("venueCheckIns").doc(auth.uid).get();
+  return !checkIn.exists;
+}
+
+/**
+ * The venue QR's sign-in, after the guest is in. Asks the RSVP question when
+ * needsRsvpCheck says so; otherwise counts them as a walk-in for every event
+ * on at the venue now, unless an admin set walk-ins to count only once they
+ * open the polls page (config/live.pollWalkInsAtJoinOff).
+ *
+ * `declinedRsvp: true` is the guest answering "No, I didn't RSVP".
+ */
+export const venueCheckIn = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const auth = request.auth;
+    if (!auth?.uid || isAnonymous(auth)) {
+      throw new HttpsError("unauthenticated", "Sign in first.");
+    }
+    const { declinedRsvp } = (request.data ?? {}) as { declinedRsvp?: unknown };
+    const overlaySnap = await db.collection("config").doc("live").get();
+
+    if (declinedRsvp === true) {
+      await db
+        .collection("venueCheckIns")
+        .doc(auth.uid)
+        .set({ rsvpCheck: "declined", answeredAt: FieldValue.serverTimestamp() });
+    } else if (await needsRsvpCheck(auth, overlaySnap)) {
+      return { askRsvp: true, counted: [] as string[] };
+    }
+
+    if (overlaySnap.get("pollWalkInsAtJoinOff") === true) {
+      return { askRsvp: false, counted: [] as string[] };
+    }
+    const counted: string[] = [];
+    for (const eventId of eventsAtVenueNow(overlaySnap, Date.now())) {
+      if (await countWalkIn(auth.uid, eventId)) counted.push(eventId);
+    }
+    await Promise.all(counted.map((eventId) => refreshOpenPolls(eventId)));
+    return { askRsvp: false, counted };
+  }
+);
+
+/**
+ * Takes this account back out of every walk-in count, for a guest who has
+ * just proved (by phone, in JoinScreen) that they already RSVP'd under another
+ * account and is about to switch to it. Any event where this account already
+ * voted keeps its count, so the pool never drops below the votes cast.
+ */
+export const releaseWalkIn = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const uid = request.auth?.uid;
+    if (!uid) throw new HttpsError("unauthenticated", "Sign in first.");
+
+    const votes = await db.collection("pollVotes").where("ownerUid", "==", uid).get();
+    const votedEvents = new Set<string>();
+    await Promise.all(
+      votes.docs.map(async (vote) => {
+        const poll = await db.collection("polls").doc(vote.get("pollId") as string).get();
+        const eventId = poll.get("eventId");
+        if (typeof eventId === "string") votedEvents.add(eventId);
+      })
+    );
+
+    const released: string[] = [];
+    for (const eventId of Object.keys(EVENT_START_TIMES)) {
+      if (votedEvents.has(eventId)) continue;
+      const poolRef = db.collection("pollPools").doc(eventId);
+      const memberRef = poolRef.collection("members").doc(uid);
+      const removed = await db.runTransaction(async (tx) => {
+        const member = await tx.get(memberRef);
+        if (!member.exists) return false;
+        tx.delete(memberRef);
+        tx.set(poolRef, { walkIns: FieldValue.increment(-1) }, { merge: true });
+        return true;
+      });
+      if (removed) released.push(eventId);
+    }
+    await Promise.all(released.map((eventId) => refreshOpenPolls(eventId)));
+    return { released };
+  }
+);
+
+/**
+ * Staff controls: open a scheduled poll early, close one by hand, or reopen a
+ * closed one (votes kept, clock restarted). Coordinator and up.
+ */
+export const setPollState = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (rankOf(request.auth?.token.role) < RANK.coordinator) {
+      throw new HttpsError("permission-denied", "Staff only.");
+    }
+    const { pollId, action } = (request.data ?? {}) as {
+      pollId?: unknown;
+      action?: unknown;
+    };
+    assert(typeof pollId === "string" && pollId.length > 0, "pollId is required");
+    assert(action === "open" || action === "close", "action must be open or close");
+
+    const pollRef = db.collection("polls").doc(pollId);
+    const tallyRef = db.collection("pollTallies").doc(pollId);
+    const first = await pollRef.get();
+    assert(first.exists, "That poll doesn't exist.");
+    const eventId = first.get("eventId");
+    assert(isKnownEvent(eventId), "That poll has no event.");
+    const rsvpYes = action === "open" ? await rsvpYesCount(eventId) : 0;
+    const poolRef = db.collection("pollPools").doc(eventId);
+
+    await db.runTransaction(async (tx) => {
+      const [poll, tally, pool] = await Promise.all([
+        tx.get(pollRef),
+        tx.get(tallyRef),
+        tx.get(poolRef),
+      ]);
+      const status = poll.get("status") as PollStatus;
+      if (action === "close") {
+        if (status !== "closed") tx.update(pollRef, closeFields("staff"));
+        return;
+      }
+      if (status === "open") return;
+      openPollInTx(
+        tx,
+        pollRef,
+        tallyRef,
+        tally,
+        eventId,
+        rsvpYes,
+        (pool.get("walkIns") as number | undefined) ?? 0,
+        parsePollSettings(poll.get("settings"))
+      );
+    });
     return { ok: true };
   }
 );
 
 /**
- * A DJ song request. Cutoff is 1 hour before the event's real, possibly
- * overlay-adjusted start time — read the same overlay-first-then-literal way
- * the client does, never trusting a client-sent time — unless the couple/admin
- * has set config/live.songRequestsOverride, which keeps every event's queue
- * open regardless of the clock.
+ * Re-check one open poll against the clock and the current pool size, and
+ * close it if a rule now trips (a time limit ran out, or the pool changed).
+ */
+async function refreshPoll(
+  pollId: string,
+  eventId: string,
+  rsvpYes: number
+): Promise<void> {
+  const pollRef = db.collection("polls").doc(pollId);
+  const tallyRef = db.collection("pollTallies").doc(pollId);
+  const poolRef = db.collection("pollPools").doc(eventId);
+  await db.runTransaction(async (tx) => {
+    const [poll, tally, pool] = await Promise.all([
+      tx.get(pollRef),
+      tx.get(tallyRef),
+      tx.get(poolRef),
+    ]);
+    if (poll.get("status") !== "open") return;
+    const settings = parsePollSettings(poll.get("settings"));
+    const options = (poll.get("options") as { id: string }[] | undefined) ?? [];
+    const counts = tallyCounts(tally, options);
+    const total = counts.reduce((sum, n) => sum + n, 0);
+    const walkIns = (pool.get("walkIns") as number | undefined) ?? 0;
+    const eligible = Math.max(poolSize(settings, rsvpYes, walkIns), total);
+    const openedAt = poll.get("openedAt") as Timestamp | null | undefined;
+    const reason = closeReason({
+      counts,
+      eligible,
+      settings,
+      openedAtMs: openedAt ? openedAt.toMillis() : null,
+      nowMs: Date.now(),
+    });
+    tx.set(tallyRef, { pollId, eventId, rsvpYes }, { merge: true });
+    tx.update(pollRef, {
+      eligibleCount: eligible,
+      ...(reason ? closeFields(reason) : {}),
+    });
+  });
+}
+
+async function refreshOpenPolls(eventId: string): Promise<void> {
+  const open = await db
+    .collection("polls")
+    .where("eventId", "==", eventId)
+    .where("status", "==", "open")
+    .get();
+  if (open.empty) return;
+  const rsvpYes = await rsvpYesCount(eventId);
+  await Promise.all(open.docs.map((doc) => refreshPoll(doc.id, eventId, rsvpYes)));
+}
+
+/**
+ * Every minute: open the polls whose event has started, and close the open
+ * ones whose time is up. Votes close polls on their own; this catches the
+ * rules that trip with nobody voting (time) and refreshes the RSVP count.
+ * Event times come from config/live, same as the song queue's cutoff.
+ */
+export const sweepPolls = onSchedule(
+  { region: REGION, schedule: "every 1 minutes", timeZone: "Asia/Kolkata" },
+  async () => {
+    const snap = await db
+      .collection("polls")
+      .where("status", "in", ["scheduled", "open"])
+      .get();
+    if (snap.empty) return;
+
+    const overlaySnap = await db.collection("config").doc("live").get();
+    const hidden = effectiveHiddenIds(overlaySnap.get("hiddenEventIds"));
+    const nowMs = Date.now();
+    const rsvpByEvent = new Map<string, Promise<number>>();
+    const rsvpFor = (eventId: string) => {
+      if (!rsvpByEvent.has(eventId)) rsvpByEvent.set(eventId, rsvpYesCount(eventId));
+      return rsvpByEvent.get(eventId) as Promise<number>;
+    };
+
+    await Promise.all(
+      snap.docs.map(async (doc) => {
+        const eventId = doc.get("eventId");
+        if (!isKnownEvent(eventId) || hidden.includes(eventId)) return;
+        try {
+          if (doc.get("status") === "open") {
+            await refreshPoll(doc.id, eventId, await rsvpFor(eventId));
+            return;
+          }
+          if (nowMs < eventStartMs(overlaySnap, eventId)) return;
+          const rsvpYes = await rsvpFor(eventId);
+          const tallyRef = db.collection("pollTallies").doc(doc.id);
+          const poolRef = db.collection("pollPools").doc(eventId);
+          await db.runTransaction(async (tx) => {
+            const [poll, tally, pool] = await Promise.all([
+              tx.get(doc.ref),
+              tx.get(tallyRef),
+              tx.get(poolRef),
+            ]);
+            if (poll.get("status") !== "scheduled") return;
+            openPollInTx(
+              tx,
+              doc.ref,
+              tallyRef,
+              tally,
+              eventId,
+              rsvpYes,
+              (pool.get("walkIns") as number | undefined) ?? 0,
+              parsePollSettings(poll.get("settings"))
+            );
+          });
+        } catch (error) {
+          logger.error("sweepPolls: poll failed", { pollId: doc.id, error });
+        }
+      })
+    );
+  }
+);
+
+type SongStatus = "queued" | "playing" | "played" | "removed";
+
+/*
+ * Song identity. DUPLICATED VERBATIM in src/lib/music/songKey.ts — Cloud
+ * Functions can't import from src/, same pattern as `normaliseDietary`. Keep
+ * the two in sync. The server always computes keys itself; it never trusts
+ * one sent by the client.
+ */
+
+/** Fold case and Latin diacritics only — Indic combining marks are meaningful and must survive. */
+function songFold(s: string): string {
+  return s.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase();
+}
+
+/** Punctuation to spaces, whitespace collapsed. \p{M} kept so Devanagari/Odia/Kannada vowel signs survive. */
+function songSquash(s: string): string {
+  return s
+    .replace(/[^\p{L}\p{N}\p{M}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Title-ish text: drops "(From "Film")" / "[Remix]" segments, a trailing
+ * " - Trending Version" style suffix and any "feat./ft." clause.
+ */
+function normaliseSongText(s: string): string {
+  let t = songFold(s);
+  t = t.replace(/\([^)]*\)|\[[^\]]*\]/g, " ");
+  t = t.replace(/\s[-–—]\s.*$/, " ");
+  t = t.replace(/\s(?:feat|ft)\b.*$/, " ");
+  return songSquash(t);
+}
+
+/** First credited artist only: "A, B & C" and "A feat. B" both become "A". */
+function songFirstArtist(artist: string): string {
+  const t = songFold(artist);
+  const first = t.split(/\s*,\s*|\s*&\s*|\s+x\s+|\s+feat\b|\s+ft\b|\s+and\s+/)[0] ?? "";
+  return songSquash(first.replace(/\([^)]*\)|\[[^\]]*\]/g, " "));
+}
+
+/** "title|first artist", both normalised. The identity of a specific recording. */
+function songKey(title: string, artist: string): string {
+  return `${normaliseSongText(title)}|${songFirstArtist(artist ?? "")}`;
+}
+
+/** The title alone, spaces removed too, so "Mr. Brightside" and "mr brightside" meet. */
+function songTitleKey(title: string): string {
+  return normaliseSongText(title).replace(/\s+/g, "");
+}
+
+/**
+ * Queue doc ids are deterministic, so "does this song already exist?" is a
+ * single doc read inside the transaction rather than a query, and two guests
+ * requesting the same song at the same instant land on the same doc.
+ *
+ * Two kinds of id share one shape (`<event>_<24 hex>`):
+ *   - the TITLE id, hash(title key): the first request for a title claims it,
+ *     matched or not. Unmatched requests always land here.
+ *   - the TRACK id, hash(songKey): only used for a matched song whose title
+ *     is already claimed by a *different* artist (two songs, same name).
+ * songKey always contains "|", a title key never does, so they can't collide.
+ */
+function songDocId(eventId: string, key: string): string {
+  const digest = createHash("sha256").update(key).digest("hex");
+  return `${eventId}_${digest.slice(0, 24)}`;
+}
+
+const MAX_ALBUM_LEN = 160;
+
+/** Artwork is hot-linked from Apple's CDN only; anything else is dropped, not rejected. */
+function cleanArtworkUrl(value: unknown): string | null {
+  if (typeof value !== "string" || value.length === 0 || value.length > 500) {
+    return null;
+  }
+  try {
+    const u = new URL(value);
+    if (u.protocol !== "https:") return null;
+    if (!u.hostname.endsWith(".mzstatic.com")) return null;
+    return u.toString();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether the song queue for this event takes requests and votes right now:
+ * until 30 minutes before the event's real, overlay-adjusted start, then
+ * closed — guests should be dancing, not on their phones. Staff can reopen it
+ * with config/live.songRequestsOverride (the "lift cutoff" toggle), which
+ * keeps every event's queue open regardless of the clock.
+ * Times are never taken from the client.
+ */
+function songQueueOpen(
+  overlaySnap: FirebaseFirestore.DocumentSnapshot,
+  eventId: string,
+  nowMs: number
+): boolean {
+  if (overlaySnap.get("songRequestsOverride") === true) return true;
+  const startsAtMs = Date.parse(
+    (overlaySnap.get(`events.${eventId}.startsAt`) as string | undefined) ??
+      EVENT_START_TIMES[eventId].startsAt
+  );
+  return nowMs < startsAtMs - SONG_REQUEST_CUTOFF_MS;
+}
+
+/**
+ * Shared by submitSongRequest and setSongVote. Any signed-in, non-anonymous
+ * account may use the queue — no RSVP needed, so walk-ins who sign in through
+ * the venue QR (/join) can request and vote (owner's call, 2026-12-07). The
+ * event must be real, not hidden, and its queue not switched off on the
+ * dashboard (songQueueOffEventIds).
+ */
+async function assertCanUseSongQueue(
+  auth: { token: { firebase?: { sign_in_provider?: string } } } | undefined,
+  eventId: unknown
+) {
+  if (auth?.token.firebase?.sign_in_provider === "anonymous") {
+    throw new HttpsError("unauthenticated", "Sign in before using the song queue.");
+  }
+  assert(
+    typeof eventId === "string" &&
+      Object.prototype.hasOwnProperty.call(EVENT_START_TIMES, eventId),
+    "eventId is not a recognised event"
+  );
+
+  const overlaySnap = await db.collection("config").doc("live").get();
+  const hidden = effectiveHiddenIds(overlaySnap.get("hiddenEventIds"));
+  assert(!hidden.includes(eventId), "eventId is not a recognised event");
+  const queueOff = overlaySnap.get("songQueueOffEventIds");
+  if (Array.isArray(queueOff) && queueOff.includes(eventId)) {
+    throw new HttpsError("failed-precondition", "There's no song queue for this event.");
+  }
+
+  return { eventId: eventId as string, overlaySnap };
+}
+
+/**
+ * Add a song to an event's public queue (`songQueue`), or merge into the
+ * existing entry for the same song. Every request is also logged privately in
+ * `songRequests` with who asked and their note, for staff — the public queue
+ * carries no uid and no note.
+ *
+ * The phone may first match the request to a real iTunes track (metadata
+ * only: trackId, album, artwork). Which entry a request joins:
+ *   matched  → the entry already holding this exact track (title + first
+ *              artist), else the title's entry if it's unmatched or has the
+ *              same artist (and it gains the track's details), else a new
+ *              entry of its own.
+ *   typed    → the entry for that exact track if the typed artist matches
+ *              one, otherwise the title's entry, new or existing. A typed
+ *              artist is too unreliable to split a song off on its own.
+ * So "kesariya" typed and "Kesariya / Arijit Singh" picked from search end
+ * up as one song, but two different songs that share a name stay apart.
+ *
+ * No per-guest limits (owner's call, 2026-12-07): a guest may add any number
+ * of songs, and asking for the same song again counts again — requestCount
+ * goes up and staff get another log entry. That never touches votes (one per
+ * song per guest, setSongVote) or the order (votes, then first asked).
+ * Requesting does not cast a vote; voting is setSongVote.
  */
 export const submitSongRequest = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
@@ -1947,99 +2526,306 @@ export const submitSongRequest = onCall(
     if (!uid) {
       throw new HttpsError("unauthenticated", "Sign in before requesting a song.");
     }
+    rejectPhotographer(request.auth);
+    await rejectDjIfGuestOff(request.auth);
 
-    const { eventId, title, artist, note } = (request.data ?? {}) as {
-      eventId?: unknown;
-      title?: unknown;
-      artist?: unknown;
-      note?: unknown;
-    };
+    const { eventId: rawEventId, title, artist, note, trackId, album, artworkUrl } =
+      (request.data ?? {}) as {
+        eventId?: unknown;
+        title?: unknown;
+        artist?: unknown;
+        note?: unknown;
+        trackId?: unknown;
+        album?: unknown;
+        artworkUrl?: unknown;
+      };
+    const { eventId, overlaySnap } = await assertCanUseSongQueue(request.auth, rawEventId);
+
     assert(
-      typeof eventId === "string" &&
-        Object.prototype.hasOwnProperty.call(EVENT_START_TIMES, eventId),
-      "eventId is not a recognised event"
+      songQueueOpen(overlaySnap, eventId, Date.now()),
+      "Song requests for this event are closed right now."
     );
 
-    const rsvpSnap = await db.collection("rsvps").doc(uid).get();
     assert(
-      rsvpSnap.exists && rsvpSnap.get(`perEventAttendance.${eventId}`) === true,
-      "You're not attending that event."
+      eventId === SONG_REQUEST_EVENT_ID,
+      "Song requests are only open for the Sangeet."
     );
 
-    const overlaySnap = await db.collection("config").doc("live").get();
-    const hidden = effectiveHiddenIds(overlaySnap.get("hiddenEventIds"));
+    const cleanTitle = cleanString(title, MAX_SONG_LEN, "title");
+    const cleanArtist = optionalString(artist, MAX_ARTIST_LEN, "artist");
+    const cleanNote = optionalString(note, MAX_NOTE_LEN, "note");
+    const cleanAlbum = optionalString(album, MAX_ALBUM_LEN, "album");
     assert(
-      !hidden.includes(eventId),
-      "eventId is not a recognised event"
+      trackId === undefined ||
+        trackId === null ||
+        (typeof trackId === "number" && Number.isSafeInteger(trackId) && trackId > 0),
+      "trackId must be a positive integer"
     );
-    const overrideStart = overlaySnap.get(`events.${eventId}.startsAt`) as
-      | string
-      | undefined;
-    const startsAtMs = Date.parse(
-      overrideStart ?? EVENT_START_TIMES[eventId as string].startsAt
-    );
+    const cleanTrackId = typeof trackId === "number" ? trackId : null;
+    const matched = cleanTrackId !== null;
+    // A track without an artist isn't a usable match; treat it as typed.
+    const track = matched && cleanArtist
+      ? {
+          trackId: cleanTrackId,
+          album: cleanAlbum,
+          artworkUrl: cleanArtworkUrl(artworkUrl),
+        }
+      : null;
 
-    const deadlineLifted = overlaySnap.get("songRequestsOverride") === true;
-    if (!deadlineLifted) {
-      assert(
-        Date.now() < startsAtMs - SONG_REQUEST_CUTOFF_MS,
-        "Song requests for this event have closed."
-      );
-    }
+    const titleKey = songTitleKey(cleanTitle);
+    assert(titleKey.length > 0, "title must contain at least one letter or number");
+    const key = cleanArtist ? songKey(cleanTitle, cleanArtist) : null;
 
-    const ref = await db.collection("songRequests").add({
-      eventId,
-      ownerUid: uid,
-      title: cleanString(title, MAX_SONG_LEN, "title"),
-      artist: optionalString(artist, MAX_ARTIST_LEN, "artist"),
-      note: optionalString(note, MAX_NOTE_LEN, "note"),
-      createdAt: FieldValue.serverTimestamp(),
+    const titleRef = db.collection("songQueue").doc(songDocId(eventId, titleKey));
+    const trackRef = key ? db.collection("songQueue").doc(songDocId(eventId, key)) : null;
+
+    const result = await db.runTransaction(async (tx) => {
+      const [titleSnap, trackSnap] = await Promise.all([
+        tx.get(titleRef),
+        trackRef ? tx.get(trackRef) : Promise.resolve(null),
+      ]);
+
+      // Pick the entry this request joins (see the doc comment above).
+      let target: FirebaseFirestore.DocumentReference;
+      let existing: FirebaseFirestore.DocumentSnapshot | null;
+      if (trackSnap?.exists) {
+        target = trackRef!;
+        existing = trackSnap;
+      } else if (!titleSnap.exists) {
+        target = titleRef;
+        existing = null;
+      } else {
+        const entryKey = titleSnap.get("songKey") as string | null | undefined;
+        const entryArtist = titleSnap.get("artist") as string | null | undefined;
+        const sameSong =
+          !track || // typed: the title is all we trust, as before matching existed
+          entryKey === key ||
+          (!entryKey && (!entryArtist || songKey(cleanTitle, entryArtist) === key));
+        if (sameSong) {
+          target = titleRef;
+          existing = titleSnap;
+        } else {
+          target = trackRef!;
+          existing = null;
+        }
+      }
+
+      if (existing) {
+        const status = existing.get("status") as SongStatus;
+        if (status === "played" || status === "playing") {
+          throw new HttpsError("failed-precondition", "That song has already been played.");
+        }
+        if (status === "removed") {
+          throw new HttpsError("failed-precondition", "That song can't be requested.");
+        }
+      }
+
+      const logRef = db.collection("songRequests").doc();
+
+      if (existing) {
+        const update: Record<string, unknown> = {
+          requestCount: FieldValue.increment(1),
+        };
+        if (track && !existing.get("trackId")) {
+          // First real match upgrades a typed entry: the track's own title,
+          // artist and artwork replace whatever was typed.
+          update.title = cleanTitle;
+          update.artist = cleanArtist;
+          update.songKey = key;
+          update.trackId = track.trackId;
+          update.album = track.album;
+          update.artworkUrl = track.artworkUrl;
+        } else if (cleanArtist && !existing.get("artist")) {
+          // First guest to name the artist fills it in for everyone.
+          update.artist = cleanArtist;
+        }
+        tx.update(target, update);
+      } else {
+        tx.create(target, {
+          eventId,
+          title: cleanTitle,
+          artist: cleanArtist,
+          // Only a matched entry pins a specific recording; a typed one stays
+          // open for the first match to claim it.
+          songKey: track ? key : null,
+          trackId: track?.trackId ?? null,
+          album: track?.album ?? null,
+          artworkUrl: track?.artworkUrl ?? null,
+          votes: 0,
+          requestCount: 1,
+          status: "queued" satisfies SongStatus,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+      }
+
+      tx.create(logRef, {
+        eventId,
+        ownerUid: uid,
+        title: cleanTitle,
+        artist: cleanArtist,
+        note: cleanNote,
+        trackId: track?.trackId ?? null,
+        matched: track !== null,
+        queueId: target.id,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+
+      return { queueId: target.id, logId: logRef.id, merged: existing !== null };
     });
 
-    return { ok: true, id: ref.id };
+    return { ok: true, id: result.logId, queueId: result.queueId, merged: result.merged };
   }
 );
 
 /**
- * Per-event shared/private toggle for uploaded photos. Admin-only
- * (`manageAlbums`) — the couple decides that per role in
- * src/lib/auth/roles.ts, kept in sync here.
+ * Upvote a song, or take the upvote back. One vote per song per guest, and
+ * no cap on how many songs a guest votes for — so mashing the arrow can only
+ * ever toggle the same single vote.
+ *
+ * A vote is its own doc, songVotes/{songId}_{uid}, the same compound-id
+ * pattern pollVotes uses: the doc existing IS the vote. The vote doc and the
+ * song's `votes` counter change in one transaction, so they can't drift apart
+ * even when the same guest's taps race each other.
+ *
+ * Idempotent: `voted: true` when you've already voted (or `false` when you
+ * haven't) is a no-op, not an error, so a double-tap can't fail or
+ * double-count. Voting obeys the same open/closed window as requesting.
  */
-export const setAlbumVisibility = onCall(
+export const setSongVote = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
-    if (rankOf(request.auth?.token.role) < RANK.admin) {
-      throw new HttpsError(
-        "permission-denied",
-        "Only an admin can change album visibility."
-      );
+    const uid = request.auth?.uid;
+    if (!uid) {
+      throw new HttpsError("unauthenticated", "Sign in before voting.");
     }
+    await rejectDjIfGuestOff(request.auth);
 
-    const { eventId, visibility } = (request.data ?? {}) as {
-      eventId?: unknown;
-      visibility?: unknown;
+    const { songId, voted } = (request.data ?? {}) as {
+      songId?: unknown;
+      voted?: unknown;
     };
     assert(
-      typeof eventId === "string" &&
-        Object.prototype.hasOwnProperty.call(EVENT_START_TIMES, eventId),
-      "eventId is not a recognised event"
+      typeof songId === "string" && /^[a-z]+_[0-9a-f]{24}$/.test(songId),
+      "songId is not recognised"
+    );
+    assert(typeof voted === "boolean", "voted must be true or false");
+
+    // The event comes from the song's own doc, never from the client.
+    const songRef = db.collection("songQueue").doc(songId as string);
+    const preSnap = await songRef.get();
+    if (!preSnap.exists) {
+      throw new HttpsError("not-found", "That song isn't in the queue.");
+    }
+    const { eventId, overlaySnap } = await assertCanUseSongQueue(
+      request.auth,
+      preSnap.get("eventId")
     );
     assert(
-      typeof visibility === "string" &&
-        (ALBUM_VISIBILITIES as readonly string[]).includes(visibility),
-      'visibility must be "shared" or "private"'
+      songQueueOpen(overlaySnap, eventId, Date.now()),
+      "Voting for this event is closed right now."
     );
 
-    await db
-      .collection("albumSettings")
-      .doc(eventId)
-      .set({
-        visibility,
-        updatedAt: FieldValue.serverTimestamp(),
-        updatedBy: request.auth?.uid ?? null,
-      });
+    const voteRef = db.collection("songVotes").doc(`${songId}_${uid}`);
 
-    return { ok: true, eventId, visibility };
+    await db.runTransaction(async (tx) => {
+      const [songSnap, voteSnap] = await Promise.all([
+        tx.get(songRef),
+        tx.get(voteRef),
+      ]);
+      if (!songSnap.exists) {
+        throw new HttpsError("not-found", "That song isn't in the queue.");
+      }
+      if (voted === voteSnap.exists) return; // already in the state asked for
+
+      if (songSnap.get("status") !== "queued") {
+        throw new HttpsError("failed-precondition", "That song isn't open for votes any more.");
+      }
+
+      if (voted) {
+        tx.create(voteRef, {
+          songId,
+          eventId,
+          ownerUid: uid,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+        tx.update(songRef, { votes: FieldValue.increment(1) });
+      } else {
+        tx.delete(voteRef);
+        tx.update(songRef, { votes: FieldValue.increment(-1) });
+      }
+    });
+
+    return { ok: true, voted };
+  }
+);
+
+const SONG_STATUSES: readonly SongStatus[] = ["queued", "playing", "played", "removed"];
+
+/**
+ * DJ controls: move a queued song to playing / played / removed, or put it
+ * back in the queue. DJ and up (`runSongQueue` in roles.ts — keep in sync).
+ *
+ * Only one song per event is "playing" at a time: starting a song marks
+ * whatever was playing in that event as played, in the same transaction, so
+ * guests never see two "now playing" songs.
+ *
+ * Votes are left as they were. A song put back in the queue keeps its count,
+ * and votes on a played song simply stop mattering because the guest-facing
+ * queue only lists `queued` songs.
+ */
+export const setSongStatus = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    if (!isDj(request.auth?.token.role)) {
+      throw new HttpsError("permission-denied", "Only the DJ or staff can run the song queue.");
+    }
+
+    const { songId, status } = (request.data ?? {}) as {
+      songId?: unknown;
+      status?: unknown;
+    };
+    assert(
+      typeof songId === "string" && /^[a-z]+_[0-9a-f]{24}$/.test(songId),
+      "songId is not recognised"
+    );
+    assert(
+      typeof status === "string" && (SONG_STATUSES as readonly string[]).includes(status),
+      "status must be queued, playing, played or removed"
+    );
+
+    const songRef = db.collection("songQueue").doc(songId as string);
+
+    await db.runTransaction(async (tx) => {
+      const songSnap = await tx.get(songRef);
+      if (!songSnap.exists) {
+        throw new HttpsError("not-found", "That song isn't in the queue.");
+      }
+      const eventId = songSnap.get("eventId") as string;
+
+      if (status === "playing") {
+        const nowPlaying = await tx.get(
+          db
+            .collection("songQueue")
+            .where("eventId", "==", eventId)
+            .where("status", "==", "playing")
+        );
+        for (const doc of nowPlaying.docs) {
+          if (doc.id !== songId) {
+            tx.update(doc.ref, { status: "played", playedAt: FieldValue.serverTimestamp() });
+          }
+        }
+      }
+
+      const update: Record<string, unknown> = {
+        status,
+        statusUpdatedAt: FieldValue.serverTimestamp(),
+        statusUpdatedBy: request.auth?.uid ?? null,
+      };
+      if (status === "played") update.playedAt = FieldValue.serverTimestamp();
+      tx.update(songRef, update);
+    });
+
+    return { ok: true };
   }
 );
 
@@ -2047,25 +2833,8 @@ export const setAlbumVisibility = onCall(
  * The runtime overlay — config/live.
  * ---------------------------------------------------------------------- */
 
-/**
- * ISO 8601 instant with an explicit offset, e.g. 2026-12-29T11:28:00+05:30.
- *
- * `Date.parse` alone is far too permissive — it accepts "December 29" and
- * resolves it against the current year in the *server's* zone, so a half-typed
- * value would be stored as a real timestamp in the wrong place instead of being
- * rejected. The shape has to be checked before the value is.
- */
-const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?([+-]\d{2}:\d{2}|Z)$/;
-
 const MAX_SCHEDULE_KEYS = 40;
 const MAX_CONTACTS = 20;
-
-function parseInstant(value: unknown, field: string): string {
-  assert(typeof value === "string", `${field} must be a string`);
-  assert(INSTANT.test(value as string), `${field} must be an ISO 8601 instant`);
-  assert(!Number.isNaN(Date.parse(value as string)), `${field} is not a real date`);
-  return value as string;
-}
 
 /**
  * Writes the couple's runtime edits to `config/live`.
@@ -2104,36 +2873,82 @@ export const updateWeddingLive = onCall(
       schedule,
       emergencyContacts,
       songRequestsOverride,
+      songQueueOffEventIds,
       hiddenEventIds,
+      mealsHidden,
       stream,
       chatOpen,
+      galleryOpen,
+      photoUploadsCloseAt,
+      photographerGalleryUrl,
+      faceSearchEnabled,
+      downloadsEnabled,
+      originalDownloads,
+      galleryKeepUntil,
+      chatAnonymousOff,
+      pollWalkInsAtJoinOff,
+      venueRsvpCheckOff,
+      djGuestFeatures,
     } = (request.data ?? {}) as {
       events?: unknown;
       schedule?: unknown;
       emergencyContacts?: unknown;
       songRequestsOverride?: unknown;
+      songQueueOffEventIds?: unknown;
       hiddenEventIds?: unknown;
+      mealsHidden?: unknown;
       stream?: unknown;
       chatOpen?: unknown;
+      galleryOpen?: unknown;
+      photoUploadsCloseAt?: unknown;
+      photographerGalleryUrl?: unknown;
+      faceSearchEnabled?: unknown;
+      downloadsEnabled?: unknown;
+      originalDownloads?: unknown;
+      galleryKeepUntil?: unknown;
+      chatAnonymousOff?: unknown;
+      pollWalkInsAtJoinOff?: unknown;
+      venueRsvpCheckOff?: unknown;
+      djGuestFeatures?: unknown;
     };
 
     const touchesTimes = events !== undefined || schedule !== undefined;
     const touchesContacts = emergencyContacts !== undefined;
     const touchesSongOverride = songRequestsOverride !== undefined;
+    const touchesSongQueueOff = songQueueOffEventIds !== undefined;
     const touchesHidden = hiddenEventIds !== undefined;
+    const touchesMeals = mealsHidden !== undefined;
     const touchesStream = stream !== undefined;
     const touchesChatOpen = chatOpen !== undefined;
+    const touchesGallery =
+      galleryOpen !== undefined ||
+      photoUploadsCloseAt !== undefined ||
+      photographerGalleryUrl !== undefined ||
+      faceSearchEnabled !== undefined ||
+      downloadsEnabled !== undefined ||
+      originalDownloads !== undefined ||
+      galleryKeepUntil !== undefined;
+    const touchesChatAnonymous = chatAnonymousOff !== undefined;
+    const touchesPollVoters =
+      pollWalkInsAtJoinOff !== undefined || venueRsvpCheckOff !== undefined;
+    const touchesDjGuest = djGuestFeatures !== undefined;
     assert(
       touchesTimes ||
         touchesContacts ||
         touchesSongOverride ||
         touchesHidden ||
+        touchesMeals ||
         touchesStream ||
-        touchesChatOpen,
+        touchesChatOpen ||
+        touchesGallery ||
+        touchesSongQueueOff ||
+        touchesChatAnonymous ||
+        touchesPollVoters ||
+        touchesDjGuest,
       "Nothing to update."
     );
 
-    // Stream and chat gating: couple (2), like the schedule. Keep in sync
+    // Stream and chat gating: couple (3), like the schedule. Keep in sync
     // with CAPABILITIES in src/lib/auth/roles.ts.
     if ((touchesStream || touchesChatOpen) && rank < RANK.couple) {
       throw new HttpsError(
@@ -2142,21 +2957,48 @@ export const updateWeddingLive = onCall(
       );
     }
 
-    // editSchedule = couple (2). Keep in sync with CAPABILITIES in
+    // manageGallery = couple (3). Keep in sync with CAPABILITIES in
     // src/lib/auth/roles.ts.
-    if ((touchesTimes || touchesHidden) && rank < RANK.couple) {
+    if (touchesGallery && rank < RANK.couple) {
+      throw new HttpsError(
+        "permission-denied",
+        "Only the couple can change the gallery settings."
+      );
+    }
+
+    // managePollVoters = admin. Keep in sync with CAPABILITIES in
+    // src/lib/auth/roles.ts.
+    if (touchesPollVoters && rank < RANK.admin) {
+      throw new HttpsError(
+        "permission-denied",
+        "Only an admin can change how poll voters are counted."
+      );
+    }
+
+    // editSchedule = couple (3). Keep in sync with CAPABILITIES in
+    // src/lib/auth/roles.ts.
+    if ((touchesTimes || touchesHidden || touchesMeals) && rank < RANK.couple) {
       throw new HttpsError(
         "permission-denied",
         "Only the couple can change the schedule."
       );
     }
 
-    // overrideSongDeadline = admin (3). Keep in sync with CAPABILITIES in
+    // overrideSongDeadline = couple (3). Keep in sync with CAPABILITIES in
     // src/lib/auth/roles.ts.
-    if (touchesSongOverride && rank < RANK.admin) {
+    if (touchesSongOverride && rank < RANK.couple) {
       throw new HttpsError(
         "permission-denied",
-        "Only an admin can change the song-request cutoff."
+        "Only the couple or an admin can change the song-request cutoff."
+      );
+    }
+
+    // toggleSongQueue = couple (it also covers djGuestFeatures). Keep in sync
+    // with CAPABILITIES in src/lib/auth/roles.ts.
+    if ((touchesSongQueueOff || touchesDjGuest) && rank < RANK.couple) {
+      throw new HttpsError(
+        "permission-denied",
+        "Only the couple or an admin can change the DJ's settings."
       );
     }
 
@@ -2297,6 +3139,58 @@ export const updateWeddingLive = onCall(
       update.songRequestsOverride = songRequestsOverride;
     }
 
+    // Whether a DJ account also gets guest features (the DJ is often a guest).
+    if (touchesDjGuest) {
+      assert(typeof djGuestFeatures === "boolean", "djGuestFeatures must be a boolean");
+      update.djGuestFeatures = djGuestFeatures;
+    }
+
+    /*
+     * Events whose song queue is switched OFF — absent or `[]` means every
+     * event has one. Stored as the off-list, not an on-list, so a new event
+     * (or a config/live that predates this field) gets a queue by default.
+     * Replaced whole on every save, like hiddenEventIds.
+     */
+    if (touchesSongQueueOff) {
+      assert(Array.isArray(songQueueOffEventIds), "songQueueOffEventIds must be a list");
+      const ids = songQueueOffEventIds as unknown[];
+      assert(ids.length <= EVENT_IDS.length, "Too many events");
+      for (const id of ids) {
+        assert(
+          typeof id === "string" && (EVENT_IDS as readonly string[]).includes(id),
+          "songQueueOffEventIds contains an unknown event"
+        );
+      }
+      update.songQueueOffEventIds = [...new Set(ids as string[])];
+    }
+
+    /*
+     * Switches anonymous posting in the group chat off (or back on). Absent or
+     * `false` means guests may post as "Anonymous". moderateChat = coordinator,
+     * which assertSignedInStaff above already requires: the people who moderate
+     * the room decide whether it allows anonymous posts.
+     */
+    if (touchesChatAnonymous) {
+      assert(typeof chatAnonymousOff === "boolean", "chatAnonymousOff must be true or false");
+      update.chatAnonymousOff = chatAnonymousOff;
+    }
+
+    /*
+     * Poll voter counting (see "Live polls"). Both default on when absent:
+     *   pollWalkInsAtJoinOff — `true` counts a walk-in only once they open the
+     *     polls page, not as soon as they sign in at the venue QR.
+     *   venueRsvpCheckOff    — `true` stops asking Google sign-ins at the
+     *     venue whether they already RSVP'd by phone.
+     */
+    if (pollWalkInsAtJoinOff !== undefined) {
+      assert(typeof pollWalkInsAtJoinOff === "boolean", "pollWalkInsAtJoinOff must be true or false");
+      update.pollWalkInsAtJoinOff = pollWalkInsAtJoinOff;
+    }
+    if (venueRsvpCheckOff !== undefined) {
+      assert(typeof venueRsvpCheckOff === "boolean", "venueRsvpCheckOff must be true or false");
+      update.venueRsvpCheckOff = venueRsvpCheckOff;
+    }
+
     /*
      * Which ceremonies guests are not shown — for an event the couple aren't
      * sure will happen. Replaced whole on every save, like the contacts, so
@@ -2316,6 +3210,13 @@ export const updateWeddingLive = onCall(
         );
       }
       update.hiddenEventIds = [...new Set(ids as string[])];
+    }
+
+    // Meals hidden from guests: a flat boolean, so neither merge-mask trap
+    // applies. Staff still see them (the dashboard reads includeHidden).
+    if (touchesMeals) {
+      assert(typeof mealsHidden === "boolean", "mealsHidden must be true or false");
+      update.mealsHidden = mealsHidden;
     }
 
     /*
@@ -2341,6 +3242,66 @@ export const updateWeddingLive = onCall(
     if (touchesChatOpen) {
       assert(typeof chatOpen === "boolean", "chatOpen must be a boolean");
       update.chatOpen = chatOpen;
+    }
+
+    /*
+     * The single gallery's three runtime settings (docs/Single_Gallery_Plan.md).
+     * Flat scalars, so none of the merge-mask traps above apply. `null` on the
+     * two optional ones clears the override: the close date falls back to
+     * DEFAULT_PHOTO_UPLOADS_CLOSE_AT, the photographer link disappears.
+     */
+    if (galleryOpen !== undefined) {
+      assert(typeof galleryOpen === "boolean", "galleryOpen must be a boolean");
+      update.galleryOpen = galleryOpen;
+    }
+    if (faceSearchEnabled !== undefined) {
+      assert(
+        typeof faceSearchEnabled === "boolean",
+        "faceSearchEnabled must be a boolean"
+      );
+      update.faceSearchEnabled = faceSearchEnabled;
+    }
+    // Gallery downloads (docs/face-search/Gallery_Extras.md). Read with these
+    // defaults by getGalleryDownload and src/content/overlay.ts: downloads on,
+    // full size off.
+    if (downloadsEnabled !== undefined) {
+      assert(typeof downloadsEnabled === "boolean", "downloadsEnabled must be a boolean");
+      update.downloadsEnabled = downloadsEnabled;
+    }
+    if (originalDownloads !== undefined) {
+      assert(typeof originalDownloads === "boolean", "originalDownloads must be a boolean");
+      update.originalDownloads = originalDownloads;
+    }
+    // How long the gallery stays online: a 3-month base, extended for a fee.
+    // Admin only — the couple can't extend their own hosting. `null` returns
+    // to the compiled date.
+    if (galleryKeepUntil !== undefined) {
+      if (rank < RANK.admin) {
+        throw new HttpsError("permission-denied", "Only an admin can change how long photos are kept.");
+      }
+      if (galleryKeepUntil === null) {
+        update.galleryKeepUntil = FieldValue.delete();
+      } else {
+        assert(
+          typeof galleryKeepUntil === "string" &&
+            /^\d{4}-\d{2}-\d{2}$/.test(galleryKeepUntil) &&
+            !Number.isNaN(Date.parse(`${galleryKeepUntil}T00:00:00+05:30`)),
+          "galleryKeepUntil must be a date, YYYY-MM-DD"
+        );
+        update.galleryKeepUntil = galleryKeepUntil;
+      }
+    }
+    if (photoUploadsCloseAt !== undefined) {
+      update.photoUploadsCloseAt =
+        photoUploadsCloseAt === null
+          ? FieldValue.delete()
+          : parseInstant(photoUploadsCloseAt, "photoUploadsCloseAt");
+    }
+    if (photographerGalleryUrl !== undefined) {
+      update.photographerGalleryUrl =
+        photographerGalleryUrl === null || photographerGalleryUrl === ""
+          ? FieldValue.delete()
+          : parseHttpsUrl(photographerGalleryUrl, "photographerGalleryUrl");
     }
 
     await db.collection("config").doc("live").set(update, { merge: true });
@@ -2409,9 +3370,22 @@ export const getWeddingLive = onRequest(
         schedule: data.schedule,
         emergencyContacts: data.emergencyContacts,
         songRequestsOverride: data.songRequestsOverride,
+        songQueueOffEventIds: data.songQueueOffEventIds,
         hiddenEventIds: data.hiddenEventIds,
+        mealsHidden: data.mealsHidden,
         stream: data.stream,
         chatOpen: data.chatOpen,
+        galleryOpen: data.galleryOpen,
+        photoUploadsCloseAt: data.photoUploadsCloseAt,
+        photographerGalleryUrl: data.photographerGalleryUrl,
+        faceSearchEnabled: data.faceSearchEnabled,
+        downloadsEnabled: data.downloadsEnabled,
+        originalDownloads: data.originalDownloads,
+        galleryKeepUntil: data.galleryKeepUntil,
+        chatAnonymousOff: data.chatAnonymousOff,
+        pollWalkInsAtJoinOff: data.pollWalkInsAtJoinOff,
+        venueRsvpCheckOff: data.venueRsvpCheckOff,
+        djGuestFeatures: data.djGuestFeatures,
         updatedAt: data.updatedAt,
         updatedBy: data.updatedBy,
       });
@@ -2437,3 +3411,449 @@ function assertPlainObject(value: unknown, field: string): void {
     `${field} must be an object`
   );
 }
+
+/* -------------------------------------------------------------------------
+ * The single wedding gallery — docs/Single_Gallery_Plan.md.
+ *
+ * One gallery for the whole weekend instead of per-event albums. Guests upload
+ * originals to `gallery/{ownerUid}/{photoId}`; `processGalleryPhoto` reads the
+ * capture time, makes the display and thumbnail copies and writes
+ * `galleryPhotos/{photoId}`. Which event a photo belongs to is never stored —
+ * the client derives it from `capturedAt` and the live event times
+ * (src/lib/gallery/sections.ts), so a moved ceremony takes its photos with it,
+ * unless staff named one on approval (`eventOverride`).
+ *
+ * A clear camera time can show a photo automatically. Staff can place
+ * waiting photos and hide shown ones.
+ * ---------------------------------------------------------------------- */
+
+/**
+ * A Storage trigger must run in a region compatible with the bucket's own
+ * location, which is not necessarily asia-south1 like the callables. CHECK the
+ * production bucket's location before deploying; the emulator doesn't care.
+ */
+const GALLERY_TRIGGER_REGION = REGION;
+
+/**
+ * Uploads after this are refused, unless `config/live.photoUploadsCloseAt`
+ * says otherwise. Mirrors `photos.uploadsCloseAt` in
+ * src/content/wedding.config.ts — Functions can't import it, so change both.
+ */
+const DEFAULT_PHOTO_UPLOADS_CLOSE_AT = "2027-01-15T23:59:59+05:30";
+
+// Per-uploader count and file sizes are editable: see readPhotoLimits
+// (config/photoLimits). The guest size can't exceed storage.rules' 25 MB.
+
+const GALLERY_ORIGINAL = /^gallery\/([^/]+)\/([A-Za-z0-9_-]{8,64})$/;
+
+/** Sharp on a phone, a 1080p projector, and a TV across a room. */
+const GALLERY_DISPLAY_EDGE = 2048;
+const GALLERY_THUMB_EDGE = 480;
+
+/**
+ * Runs once per uploaded original. Writes `galleryPhotos/{photoId}`, which is
+ * what every screen reads; nothing lists the bucket.
+ *
+ * Order matters: the cheap refusals (closed, too large, over the per-uploader
+ * cap) run before the 25 MB download. A refused upload has its original
+ * deleted and its doc marked `rejected`, so the guest's "My uploads" can say
+ * why rather than spin forever.
+ *
+ * Re-delivery is safe: a doc that has left `processing` is never redone. The
+ * storage rules allow `create` only, so a photoId can't be overwritten with
+ * new bytes; a client retry uses a fresh photoId and, if the first attempt had
+ * in fact landed, the sha256 check below catches the second copy.
+ */
+export const processGalleryPhoto = onObjectFinalized(
+  {
+    region: GALLERY_TRIGGER_REGION,
+    memory: "2GiB",
+    cpu: 1,
+    // A 48 MP decode is a few hundred MB; four at once stays well inside 2 GiB.
+    concurrency: 4,
+    maxInstances: 10,
+    timeoutSeconds: 120,
+  },
+  async (event) => {
+    const object = event.data;
+    const name = object.name ?? "";
+    const match = GALLERY_ORIGINAL.exec(name);
+    if (!match) return;
+    const [, ownerUid, photoId] = match;
+    // An official photographer's original, published by the relay after a
+    // human approved its preview (cameraRelay.ts). Null for every guest.
+    const official = await officialUploadFor(ownerUid, photoId);
+    const credit = await creditFor(ownerUid, official);
+
+    const bucket = getStorage().bucket(object.bucket);
+    const file = bucket.file(name);
+    const ref = db.collection("galleryPhotos").doc(photoId);
+
+    const existing = await ref.get();
+    if (existing.exists) {
+      if (existing.get("ownerUid") !== ownerUid) {
+        // The photoId is the doc id, so two uploaders can't share one. The
+        // first keeps it; the newcomer's bytes are refused.
+        logger.warn("gallery photoId collision", { photoId, ownerUid });
+        await file.delete().catch(() => {});
+        return;
+      }
+      if (existing.get("status") !== "processing") return;
+    }
+
+    const uploadedAt = Timestamp.fromDate(
+      object.timeCreated ? new Date(object.timeCreated) : new Date()
+    );
+    const base = {
+      ownerUid,
+      originalPath: name,
+      contentType: object.contentType ?? null,
+      bytes: Number(object.size) || null,
+      uploadedAt,
+      sourceGeneration: String(object.generation ?? ""),
+      source: official ? "official" : "guest",
+      ...(official ? { photographer: official.photographer } : {}),
+      ...(credit ? { credit } : {}),
+    };
+
+    const reject = async (reason: "closed" | "limit" | "too-large") => {
+      await file.delete().catch(() => {});
+      await ref.set({
+        ...base,
+        status: "rejected",
+        rejectedReason: reason,
+        visible: false,
+        slideshow: false,
+        processedAt: FieldValue.serverTimestamp(),
+      });
+      logger.info("gallery upload refused", { photoId, ownerUid, reason });
+    };
+
+    const live = (await db.collection("config").doc("live").get()).data() ?? {};
+    const closeAt = Date.parse(
+      typeof live.photoUploadsCloseAt === "string"
+        ? live.photoUploadsCloseAt
+        : DEFAULT_PHOTO_UPLOADS_CLOSE_AT
+    );
+    // The close date and per-uploader cap are for open guest uploads; an
+    // official shot was approved by a person and may arrive days later.
+    if (!official && Number.isFinite(closeAt) && Date.now() > closeAt) return reject("closed");
+    const limits = await readPhotoLimits();
+    const maxBytes = (official ? limits.maxOfficialMb : limits.maxOriginalMb) * 1024 * 1024;
+    if (Number(object.size) > maxBytes) return reject("too-large");
+
+    if (!official) {
+      const prior = await db
+        .collection("galleryPhotos")
+        .where("ownerUid", "==", ownerUid)
+        .count()
+        .get();
+      // `existing` (a crashed earlier run) is already counted in `prior`.
+      const others = prior.data().count - (existing.exists ? 1 : 0);
+      if (others >= limits.maxPerUploader) return reject("limit");
+    }
+
+    await ref.set({ ...base, status: "processing", visible: false, slideshow: false });
+
+    const [buffer] = await file.download();
+
+    // reviveValues: false keeps "YYYY:MM:DD HH:MM:SS" as written; see
+    // galleryExif.ts for why a revived Date would be wrong here.
+    const tags = await parseExif(buffer, {
+      pick: [...CAPTURE_TAGS],
+      reviveValues: false,
+      translateValues: false,
+    }).catch(() => null);
+    const capture = captureFromExif(tags);
+
+    const sha256 = createHash("sha256").update(buffer).digest("hex");
+    const twins = await db
+      .collection("galleryPhotos")
+      .where("sha256", "==", sha256)
+      .limit(5)
+      .get();
+    const twin = twins.docs.find(
+      (doc) => doc.id !== photoId && doc.get("status") !== "rejected"
+    );
+
+    let derived: {
+      displayPath: string;
+      thumbPath: string;
+      displayUrl: string;
+      thumbUrl: string;
+      width: number;
+      height: number;
+    } | null = null;
+    try {
+      // `rotate()` with no angle applies the EXIF orientation, so the copies
+      // stand upright with no metadata left to say otherwise. Sharp writes no
+      // metadata unless asked, so GPS and the rest stay in the original only.
+      const display = await sharp(buffer, { failOn: "none" })
+        .rotate()
+        .resize({
+          width: GALLERY_DISPLAY_EDGE,
+          height: GALLERY_DISPLAY_EDGE,
+          fit: "inside",
+          withoutEnlargement: true,
+        })
+        .jpeg({ quality: 85, mozjpeg: true })
+        .toBuffer({ resolveWithObject: true });
+      // From the display copy, not the original: one full decode per photo.
+      const thumb = await sharp(display.data)
+        .resize({
+          width: GALLERY_THUMB_EDGE,
+          height: GALLERY_THUMB_EDGE,
+          fit: "inside",
+          withoutEnlargement: true,
+        })
+        .jpeg({ quality: 75, mozjpeg: true })
+        .toBuffer();
+
+      const displayPath = `gallery-derived/${photoId}/display.jpg`;
+      const thumbPath = `gallery-derived/${photoId}/thumb.jpg`;
+      const [displayUrl, thumbUrl] = await Promise.all([
+        saveDerivedCopy(bucket, displayPath, display.data),
+        saveDerivedCopy(bucket, thumbPath, thumb),
+      ]);
+      derived = {
+        displayPath,
+        thumbPath,
+        displayUrl,
+        thumbUrl,
+        width: display.info.width,
+        height: display.info.height,
+      };
+    } catch (error) {
+      // Most likely HEIC, which the sharp build on Cloud Functions can't
+      // decode. The original is kept for the couple, and the capture time
+      // above was still read (exifr handles HEIC).
+      logger.warn("gallery preview failed", {
+        photoId,
+        contentType: object.contentType,
+        error: String(error),
+      });
+    }
+
+    // Match all windows first so a hidden event still counts in an overlap.
+    const matchId =
+      !official?.retracted && derived && !twin
+        ? eventAt(capture.capturedAt, liveWindows(live, EVENT_START_TIMES))
+        : null;
+    const autoEvent = effectiveHiddenIds(live.hiddenEventIds).includes(matchId) ? null : matchId;
+
+    await ref.set({
+      ...base,
+      status: derived ? "ready" : "failed",
+      capturedAt: capture.capturedAt ? Timestamp.fromDate(capture.capturedAt) : null,
+      capturedAtOffset: capture.offsetSource,
+      camera: capture.camera,
+      sha256,
+      duplicateOf: twin?.id ?? null,
+      visible: autoEvent !== null,
+      ...(autoEvent !== null
+        ? { moderatedAt: FieldValue.serverTimestamp(), moderatedBy: official ? "review" : "auto" }
+        : {}),
+      eventOverride: null,
+      slideshow: false,
+      displayPath: derived?.displayPath ?? null,
+      thumbPath: derived?.thumbPath ?? null,
+      displayUrl: derived?.displayUrl ?? null,
+      thumbUrl: derived?.thumbUrl ?? null,
+      width: derived?.width ?? null,
+      height: derived?.height ?? null,
+      processedAt: FieldValue.serverTimestamp(),
+    });
+  }
+);
+
+const GALLERY_ACTIONS = ["approve", "hide", "star", "unstar", "delete"] as const;
+type GalleryAction = (typeof GALLERY_ACTIONS)[number];
+
+/**
+ * The photographer lane can hide shown photos. All other changes need
+ * manageGallery (couple and up).
+ */
+export const moderateGalleryPhoto = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const role = request.auth?.token.role;
+    const rank = rankOf(role);
+    const canHide = isPhotographer(role) || rank >= RANK.coordinator;
+    if (rank < RANK.couple && !(canHide && request.data?.action === "hide")) {
+      throw new HttpsError(
+        "permission-denied",
+        "Only the couple can change the gallery."
+      );
+    }
+
+    const { photoId, action, eventId } = (request.data ?? {}) as {
+      photoId?: unknown;
+      action?: unknown;
+      eventId?: unknown;
+    };
+    assert(
+      typeof photoId === "string" && GALLERY_PHOTO_ID.test(photoId),
+      "photoId is not valid"
+    );
+    assert(
+      eventId === undefined ||
+        eventId === null ||
+        (typeof eventId === "string" &&
+          (EVENT_IDS as readonly string[]).includes(eventId)),
+      "eventId is not a recognised event"
+    );
+    assert(
+      typeof action === "string" &&
+        (GALLERY_ACTIONS as readonly string[]).includes(action),
+      "action is not valid"
+    );
+
+    const ref = db.collection("galleryPhotos").doc(photoId as string);
+    const snap = await ref.get();
+    if (!snap.exists) {
+      throw new HttpsError("not-found", "That photo no longer exists.");
+    }
+    const photo = snap.data() ?? {};
+    const bucket = getStorage().bucket();
+    const audit = {
+      moderatedAt: FieldValue.serverTimestamp(),
+      moderatedBy: request.auth?.uid ?? null,
+    };
+
+    switch (action as GalleryAction) {
+      case "hide": {
+        if (rank < RANK.couple && photo.visible !== true) {
+          throw new HttpsError("failed-precondition", "This photo is not shown.");
+        }
+        const [displayUrl, thumbUrl] = await Promise.all([
+          rotateDownloadToken(bucket, photo.displayPath),
+          rotateDownloadToken(bucket, photo.thumbPath),
+        ]);
+        await ref.update({
+          visible: false,
+          slideshow: false,
+          ...(displayUrl ? { displayUrl } : {}),
+          ...(thumbUrl ? { thumbUrl } : {}),
+          ...audit,
+        });
+        break;
+      }
+      case "approve": {
+        // Guests see an approved photo only under an event, never under
+        // Uncategorized. So approval needs one: the event staff name now,
+        // one named earlier, or the one the camera's own time places it in.
+        assert(photo.status === "ready", "Only a processed photo can be approved.");
+        assert(
+          !photo.duplicateOf,
+          "That photo is marked as a duplicate. Hide it, or clear the duplicate mark first."
+        );
+        const live = (await db.collection("config").doc("live").get()).data() ?? {};
+        const captured =
+          photo.capturedAt instanceof Timestamp ? photo.capturedAt.toDate() : null;
+        const named =
+          typeof eventId === "string"
+            ? eventId
+            : typeof photo.eventOverride === "string"
+              ? photo.eventOverride
+              : null;
+        const placed = named ?? eventAt(captured, liveWindows(live, EVENT_START_TIMES));
+        assert(
+          placed !== null,
+          "Pick the event this photo is from before approving it."
+        );
+        await ref.update({
+          visible: true,
+          ...(typeof eventId === "string" ? { eventOverride: eventId } : {}),
+          ...audit,
+        });
+        break;
+      }
+      case "star":
+        assert(
+          photo.status === "ready" && photo.visible === true,
+          "Show the photo before adding it to the slideshow."
+        );
+        await ref.update({ slideshow: true, ...audit });
+        break;
+      case "unstar":
+        await ref.update({ slideshow: false, ...audit });
+        break;
+      case "delete":
+        await Promise.all(
+          [photo.originalPath, photo.displayPath, photo.thumbPath]
+            .filter((path): path is string => typeof path === "string" && path !== "")
+            .map((path) => bucket.file(path).delete().catch(() => {}))
+        );
+        await ref.delete();
+        break;
+    }
+
+    logger.info("gallery photo moderated", {
+      uid: request.auth?.uid,
+      photoId,
+      action,
+    });
+    return { ok: true, photoId, action };
+  }
+);
+
+/**
+ * A link to one untouched original — full resolution, EXIF and all, which is
+ * why it is never stored where guests can read it. Couple and admin by rank; a
+ * coordinator only with a live `staffPhotoAccess` grant.
+ */
+export const getGalleryOriginal = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const rank = rankOf(request.auth?.token.role);
+    if (rank < RANK.coordinator) {
+      throw new HttpsError(
+        "permission-denied",
+        "You need a staff account to view photos."
+      );
+    }
+    if (rank < RANK.couple && !(await hasPhotoAccess(rosterIdentity(request.auth)))) {
+      throw new HttpsError(
+        "permission-denied",
+        "You don't have access to guests' photos."
+      );
+    }
+
+    const { photoId } = (request.data ?? {}) as { photoId?: unknown };
+    assert(
+      typeof photoId === "string" && GALLERY_PHOTO_ID.test(photoId),
+      "photoId is not valid"
+    );
+    const snap = await db.collection("galleryPhotos").doc(photoId as string).get();
+    const path = snap.get("originalPath");
+    if (!snap.exists || typeof path !== "string" || snap.get("status") === "rejected") {
+      throw new HttpsError("not-found", "That photo no longer exists.");
+    }
+
+    const bucket = getStorage().bucket();
+    const file = bucket.file(path);
+    const [metadata] = await file.getMetadata().catch(() => [null]);
+    if (!metadata) {
+      throw new HttpsError("not-found", "That photo no longer exists.");
+    }
+    let token = metadata.metadata?.firebaseStorageDownloadTokens
+      ?.toString()
+      .split(",")[0];
+    if (!token) {
+      token = randomUUID();
+      await file.setMetadata({ metadata: { firebaseStorageDownloadTokens: token } });
+    }
+    return { url: storageTokenUrl(bucket.name, path, token) };
+  }
+);
+export * from "./faceSearch";
+
+export * from "./galleryExtras";
+
+export * from "./cameraRelay";
+export * from "./relayKeys";
+export * from "./photographerInvites";
+
+export * from "./galleryCredits";
+
+export * from "./notifications";

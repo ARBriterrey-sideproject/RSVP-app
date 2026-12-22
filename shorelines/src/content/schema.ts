@@ -151,6 +151,12 @@ export interface WeddingEvent {
    * `data=`, converted to decimal.
    */
   mapsCid?: string;
+  /**
+   * The venue's position, decimal degrees. Feeds the Today screen's weather
+   * card, which asks about the venue of the event a guest is heading to rather
+   * than the town; without it the card falls back to `destination.coordinates`.
+   */
+  coordinates?: { lat: number; lng: number };
   dressCode: string;
   /**
    * The dress code as colours: the landing's animated swatch drifts between
@@ -305,6 +311,62 @@ export interface WeddingConfig {
    * The overlay's own `hiddenEventIds`, when present, replaces this whole.
    */
   hiddenEventIds?: string[];
+  /**
+   * The single guest gallery (docs/Single_Gallery_Plan.md). Optional so a
+   * literal that predates the gallery still satisfies the contract; without it
+   * uploads close when the wedding window does.
+   */
+  photos?: PhotosConfig;
+}
+
+export interface PhotosConfig {
+  /**
+   * The last moment guests can upload, ISO 8601 with offset. Uploads open at
+   * the first event's start. The overlay's `photoUploadsCloseAt` wins, and
+   * functions/src/index.ts carries a copy for its own server-side check.
+   */
+  uploadsCloseAt: string;
+  /**
+   * Runtime-only — merged in from the overlay, never set in a literal.
+   * Whether guests can see the gallery; uploading doesn't depend on it.
+   */
+  galleryOpen?: boolean;
+  /** Runtime-only. The professional photographer's gallery, linked from ours. */
+  photographerGalleryUrl?: string;
+  /**
+   * Runtime-only. "Find my photos with a selfie" (docs/Face_Search_Build.md).
+   * The couple's kill switch; off until flipped, and only ever offered while
+   * the gallery itself is open.
+   */
+  faceSearchEnabled?: boolean;
+  /**
+   * Runtime-only. Whether guests are offered a download button at all — the
+   * couple's kill switch (docs/face-search/Gallery_Extras.md). Absent means on.
+   */
+  downloadsEnabled?: boolean;
+  /** Runtime-only. Whether that button also offers a full-size copy. Absent means off. */
+  originalDownloads?: boolean;
+  /**
+   * The last day (YYYY-MM-DD, India time) the gallery stays online. After it
+   * guests lose the gallery, search and downloads; the photos are deleted by
+   * a script run by hand. The overlay's `galleryKeepUntil` (admin) wins.
+   */
+  keepUntil?: string;
+  /** The face-search consent's facts. Compiled, because guests agree to them. */
+  faceSearch?: FaceSearchConfig;
+}
+
+export interface FaceSearchConfig {
+  /**
+   * Bump when the consent text or these facts change: guests who agreed to an
+   * older version are asked again. Mirrored as FACE_CONSENT_VERSION in
+   * functions/src/faceSearch.ts.
+   */
+  consentVersion: string;
+  /** ISO date. The face data is deleted by then; the consent says so. */
+  retainUntil: string;
+  /** Who guests contact to have their data removed. Empty: "the couple". */
+  contact: string;
 }
 
 /* -------------------------------------------------------------------------
@@ -358,17 +420,67 @@ export interface WeddingOverlay {
    */
   songRequestsOverride?: boolean;
   /**
+   * Events whose song queue the couple have switched off on the dashboard.
+   * Absent or empty means every event has one. Enforced server-side in
+   * submitSongRequest / setSongVote; guests' screens just hide the banner.
+   */
+  songQueueOffEventIds?: string[];
+  /**
+   * Whether a DJ account also gets guest features (RSVP, chat, polls, song
+   * requests) — for a DJ who is also on the guest list. Absent means on.
+   * Couple rank. Enforced in the rules and in each guest callable.
+   */
+  djGuestFeatures?: boolean;
+  /**
    * Ceremonies the couple have hidden from guests — for one they aren't sure
    * will happen. `applyOverlay` drops them below every derivation, so every
    * guest screen loses them at once; the dashboard reads with `includeHidden`.
    * Replies are untouched: a guest's attendance for a hidden event is kept,
    * and un-hiding it restores the event exactly as it was.
    */
+  /**
+   * The couple have taken the meals off every guest screen (schedule, Today,
+   * the shared invite). The ceremonies are untouched, and staff still see the
+   * meals on the dashboard. Absent or `false` means shown. Couple rank.
+   */
+  mealsHidden?: boolean;
   hiddenEventIds?: string[];
   /** The ceremony's live stream, if the couple have set one. */
   stream?: { videoId: string; event: "wedding" } | null;
   /** Whether guests may post in chat. Absent means open (`true`). */
   chatOpen?: boolean;
+  /**
+   * The gallery's three runtime settings — see `PhotosConfig`. Flat rather
+   * than nested so each is a plain scalar write with no merge mask to get
+   * wrong (see the dotted-key note in `updateWeddingLive`).
+   */
+  galleryOpen?: boolean;
+  photoUploadsCloseAt?: string;
+  photographerGalleryUrl?: string;
+  /** Face search's kill switch. Couple rank. */
+  faceSearchEnabled?: boolean;
+  /** Gallery downloads' kill switch; absent means on. Couple rank. */
+  downloadsEnabled?: boolean;
+  /** Full-size gallery downloads; absent means off. Couple rank. */
+  originalDownloads?: boolean;
+  /** YYYY-MM-DD; how long the gallery stays online. Admin rank (an extension). */
+  galleryKeepUntil?: string;
+  /**
+   * Coordinators have switched anonymous posting off in the group chat.
+   * Absent or `false` means guests may post as "Anonymous". Enforced in
+   * sendChatMessage; the chat screen just hides the switch.
+   */
+  chatAnonymousOff?: boolean;
+  /**
+   * Admin: count a poll walk-in only once they open the polls page, not as
+   * soon as they sign in at the venue QR. Absent or `false` = at the QR.
+   */
+  pollWalkInsAtJoinOff?: boolean;
+  /**
+   * Admin: stop asking Google sign-ins at the venue whether they already
+   * RSVP'd by phone. Absent or `false` = ask, so nobody is counted twice.
+   */
+  venueRsvpCheckOff?: boolean;
   /** ISO 8601. Written server-side; shown in the dashboard as "last edited". */
   updatedAt?: string;
   /** The staff uid that last wrote this. Audit only, never rendered to guests. */

@@ -24,26 +24,96 @@
 
 import type { ReactNode } from "react";
 import { BottomTabBar, type Tab } from "@/components/nav/BottomTabBar";
+import {
+  useFamilyCode,
+  useFamilyVisit,
+  useValidateFamilyCode,
+} from "@/components/today/useFamilyVisit";
+import { useGuestRsvp } from "@/components/today/useGuestRsvp";
+import { PushBell } from "@/components/push/PushBell";
 import type { Tier } from "@/content/wedding";
+
+type TabBarProps = {
+  active: Tab | "none";
+  tier: Tier;
+  live?: boolean;
+  photosTab?: boolean;
+  hideRsvp?: boolean;
+};
+
+/**
+ * Hides the RSVP tab app-wide on a device that has opened a family invite and
+ * has no reply of its own. The reply lookup only runs when a code is
+ * remembered — everyone else renders the plain bar with no extra reads.
+ */
+function FamilyAwareTabBar(props: TabBarProps) {
+  const code = useFamilyCode();
+  if (!code) return <BottomTabBar {...props} />;
+  return <RememberedFamilyTabBar {...props} code={code} />;
+}
+
+function RememberedFamilyTabBar({
+  code,
+  ...props
+}: TabBarProps & { code: string }) {
+  const guest = useGuestRsvp();
+  useValidateFamilyCode(code);
+  const view = useFamilyVisit({
+    loaded: guest.loaded,
+    failed: guest.failed,
+    hasReply: guest.perEventAttendance !== null,
+  });
+  return <BottomTabBar {...props} hideRsvp={props.hideRsvp || view.hideRsvp} />;
+}
 
 export function AppShell({
   children,
   tab,
   tier,
   live,
+  photosTab,
+  hideRsvp,
+  bell,
 }: {
   children: ReactNode;
-  tab?: Tab;
+  /** `"none"` shows the tab bar with no tab highlighted (see BottomTabBar). */
+  tab?: Tab | "none";
   tier?: Tier;
   live?: boolean;
+  /** See BottomTabBar: the Photos tab outlives the wedding window. */
+  photosTab?: boolean;
+  /** See BottomTabBar: leaves the RSVP tab out of the bar. */
+  hideRsvp?: boolean;
+  /**
+   * The notifications bell, top right. Defaults to wherever the tab bar shows
+   * (a guest who is in the app, not mid-form); /polls opts in too.
+   */
+  bell?: boolean;
 }) {
+  const showTabs = Boolean(tab && tier);
   return (
     <div className="relative flex h-dvh w-full flex-col overflow-hidden bg-sand">
       {/* Ahead of the capped wrapper: BottomTabBar's mobile nav is `fixed`, so
           DOM order doesn't affect it, but its desktop nav is a normal-flow
           top bar and needs to be the first flex child to land at the top,
           full-bleed rather than capped to the reading column below. */}
-      {tab && tier ? <BottomTabBar active={tab} tier={tier} live={live} /> : null}
+      {showTabs ? (
+        <FamilyAwareTabBar
+          active={tab!}
+          tier={tier!}
+          live={live}
+          photosTab={photosTab}
+          hideRsvp={hideRsvp}
+        />
+      ) : null}
+      {/* Over the screen's own header, clear of the notch; on desktop it sits
+          at the right end of the top nav. Renders nothing until push is
+          configured (NEXT_PUBLIC_FIREBASE_VAPID_KEY). */}
+      {(bell ?? showTabs) ? (
+        <div className="absolute right-4 top-[max(12px,env(safe-area-inset-top))] z-30 md:top-2.5">
+          <PushBell />
+        </div>
+      ) : null}
       <div className="mx-auto flex min-h-0 w-full max-w-content flex-1 flex-col">
         {children}
       </div>
