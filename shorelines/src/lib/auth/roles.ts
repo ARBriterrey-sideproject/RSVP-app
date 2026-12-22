@@ -18,8 +18,8 @@
  *   couple       3   ├ the ladder: each rank holds everything below it
  *   admin        4   ┘
  *
- *   photographer     a lane, not a rung: the review screen and the slideshow,
- *                    nothing else. It ranks 0 on the ladder; a capability it
+ *   photographer     a lane, not a rung: review, slideshow and hiding shown
+ *                    photos. It ranks 0 on the ladder; a capability it
  *                    holds is written `lane("photographer")`, which reads
  *                    "photographer, or coordinator and up".
  *   dj               a lane too: the song queue and the DJ display, nothing
@@ -74,10 +74,8 @@ type Requirement = number | ReturnType<typeof lane>;
 const CAPABILITIES = {
   /**
    * The official photographers' review screen (/dashboard/review) and its
-   * dashboard panel: approve, keep, bin, restore, rescue. The `photographer`
-   * role exists for this alone — whoever sits at the venue laptop — and
-   * everything below is out of its reach. Mirrored by decideOfficialShots'
-   * rank check and the officialShots rule.
+   * dashboard panel: approve, keep, bin, restore, rescue. Mirrored by
+   * decideOfficialShots and the officialShots rule.
    */
   reviewOfficialShots: lane("photographer"),
   /**
@@ -174,6 +172,8 @@ const CAPABILITIES = {
    * Replaces the admin-only per-event `manageAlbums`.
    */
   manageGallery: RANK.couple,
+  /** Hide any shown photo, including guest uploads. */
+  hideGalleryPhotos: lane("photographer"),
   /**
    * The "Gallery activity" panel: QR scans, downloads, favourites, face
    * searches. Couple, like the gallery itself — the counts are per guest
@@ -236,7 +236,7 @@ export const ROLE_COPY: Record<StaffRole, { label: string; description: string }
     },
     photographer: {
       label: "Photographer",
-      description: "Connect your camera and review your photos.",
+      description: "Connect your camera, review your shots and hide gallery photos.",
     },
     dj: {
       label: "DJ",

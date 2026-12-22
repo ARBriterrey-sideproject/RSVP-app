@@ -90,7 +90,7 @@ test.describe("photo upload onboarding and terms", () => {
     await expect(dialog).toBeVisible();
     for (const line of [
       "Share photos for the couple",
-      "View the approved photos",
+      "See photos in the gallery",
       "Heart the photos that you like",
       "Try to get the most likes",
     ]) {

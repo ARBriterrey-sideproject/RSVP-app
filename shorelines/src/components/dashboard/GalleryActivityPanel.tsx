@@ -220,7 +220,7 @@ function Activity({ data }: { data: GalleryAnalytics }) {
             ...Object.entries(pipeline.status)
               .sort((a, b) => b[1] - a[1])
               .map(([status, count]) => [STATUS_LABELS[status] ?? status, count]),
-            ["In the gallery (approved)", pipeline.approved],
+            ["In the gallery", pipeline.approved],
             ["Waiting for approval", pipeline.awaitingApproval],
             ["Hidden", pipeline.hidden],
           ]}

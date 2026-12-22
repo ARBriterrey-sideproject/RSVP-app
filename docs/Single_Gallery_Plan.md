@@ -251,11 +251,10 @@ If there are real ones, a one-off script copies each into `gallery/`. The trigge
 
 | | Question | My recommendation |
 |---|---|---|
-| **D1** | Do new photos appear to guests immediately, or only after a staff member approves them? And the slideshow? | **Gallery: immediately, with staff able to hide. Slideshow: starred photos only.** Uploads are open to anyone with the link, and a projector in front of family is the wrong place to learn that. |
-| **D1 (revised 9 Dec)** | — | **Approval-first.** Nothing a guest uploads reaches other guests until staff approve it, and approval needs an event, so guests never see Uncategorized. Replaces the row above. |
+| **D1 (changed 23 Dec 2026 by the owner)** | When do photos appear? | Guest and official photos appear automatically when the camera time matches exactly one event and it is not hidden. Other photos wait for staff. The slideshow still needs a star. |
 | **D2** | When can guests upload? | **From the Engagement (28 Dec, 17:00) to 15 January.** The end date goes in `config/live` so it can be moved without a redeploy. |
 | **D3** | When does the gallery open to guests? | **A switch the couple flip, closed by default.** |
-| **D4** | Who can hide, delete, star and open the gallery? | **Couple rank and above.** Today's `manageAlbums` is admin-only, but hiding a bad photo at 10 pm can't wait for whoever has the laptop. Coordinators with a grant stay view-only. |
+| **D4 (changed 23 Dec 2026 by the owner)** | Who can manage the gallery? | The couple and admins manage the gallery. Photographers and coordinators can only hide shown photos, whether guest or official. |
 | **D5** | Margin around each event | **30 minutes**, as a constant. Make it runtime-editable only if the couple ask. |
 | **D6** | Show the uploader's name on photos? | **No.** Most uploaders are anonymous sessions, and the gallery is about the photos. "Mine" covers the guest's own. |
 | **D6 (revised 9 Dec)** | — | **Yes: "by <name>".** A guest is asked once, prefilled from their reply, and can leave it blank. Official shots carry the photographer's display name. Staff see a most-loved photographers list; guests don't. |
@@ -286,7 +285,7 @@ Treat these as estimates and check them against the Firebase pricing page before
   GCLOUD_PROJECT=<project> node functions/scripts/purge-gallery.mjs --bucket <bucket> --delete   # refuses before the keep date
   ```
   It removes the photos, their copies, the review previews, face and heart records, and credit names. It does not touch the Rekognition collection, the activity log or voice memories. Download links already handed out stop working only once the files are deleted. No payment is collected in the app.
-- **Approval-first (D1 revised).** Every upload starts with `visible: false`. Staff approve from the Gallery panel, which opens on a "Waiting for approval" filter and can approve every waiting photo that already has an event in one go. `approve` refuses a photo with no event, so an Uncategorized photo needs its event picked by hand (stored as `eventOverride`, which wins over the camera time) or it stays out. The uploader still sees their own photos under "Your photos", marked "Waiting for the couple" or "Not in the gallery".
+- **Automatic placement (D1, changed 23 Dec 2026 by the owner).** The server reads camera time from the original EXIF and checks all live events, including 30 minutes on either side. Only a single match to an event that is not hidden qualifies. Both copies must succeed, and duplicates and retracted official shots stay out. Guests never see Uncategorized photos. The couple can pick an event by hand (`eventOverride`) and approve a waiting photo. Hiding a photo keeps it hidden on a later trigger.
 - **Step 7 is done: the per-event albums are retired.** `albumSettings`, `setAlbumVisibility`, `listEventPhotos`, `PhotoAlbumsPanel`, `src/lib/firebase/photos.ts` and the `photos/` Storage rule are gone. The live project's `photos/` folder was **not** checked first (§10). Anything stored there is still in the bucket, reachable from the Firebase console, but no longer from the app.
 - **`manageAlbums` (admin) became `manageGallery` (couple).** The Gallery panel replaced the old Photo albums panel.
 

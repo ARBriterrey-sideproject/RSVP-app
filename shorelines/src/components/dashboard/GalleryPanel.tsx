@@ -4,10 +4,8 @@
  * THE SINGLE WEDDING GALLERY, STAFF SIDE — docs/Single_Gallery_Plan.md §7.
  *
  * Replaces the per-event Photo albums panel. One switch opens the gallery to
- * guests. Approval-first: a guest's upload reaches nobody else until staff
- * approve it, and approval needs an event — the camera time's, or one picked
- * here — so guests never see an Uncategorized photo. Each photo can then be
- * hidden, starred for the slideshow, or deleted. Sections are derived exactly
+ * guests. A clear camera time can show a photo automatically. Staff can
+ * place waiting photos under an event. Sections are derived exactly
  * as guests see them, except that staff also see events the couple have
  * hidden — the dashboard reads the config with `includeHidden`.
  *
@@ -16,8 +14,8 @@
  * WhatsApp copies and screenshots are often uploaded hours or days later.
  *
  * `canManage` is the couple and up (`manageGallery`). A coordinator holding a
- * staffPhotoAccess grant gets this panel read-only: browse, open originals,
- * download the list. The callables refuse them the rest regardless.
+ * staffPhotoAccess grant can browse all photos, open originals, download
+ * the list and hide shown photos.
  */
 
 import { useEffect, useMemo, useState } from "react";
@@ -37,6 +35,7 @@ import { joinInstant, splitInstant } from "@/lib/wedding/instant";
 import { Field, PanelNote, SaveBar } from "./panelKit";
 import { GalleryDownloadSettings } from "./GalleryDownloadSettings";
 import { GalleryLimitsSettings } from "./GalleryLimitsSettings";
+import { HidePhotoButton, newestFirst } from "./HidePhotosPanel";
 import { GalleryKeepSettings } from "./GalleryKeepSettings";
 
 type StateFilter = "all" | "review" | "visible" | "hidden" | "slideshow" | "attention";
@@ -65,7 +64,7 @@ export function GalleryPanel({
   const [photos, setPhotos] = useState<GalleryPhoto[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [section, setSection] = useState<string>("all");
-  const [stateFilter, setStateFilter] = useState<StateFilter>("review");
+  const [stateFilter, setStateFilter] = useState<StateFilter>(canManage ? "review" : "visible");
   const [bulk, setBulk] = useState<{ done: number; total: number; failed: number } | null>(
     null
   );
@@ -128,8 +127,9 @@ export function GalleryPanel({
           return true;
       }
     });
+    if (!canManage && stateFilter === "visible") return list.sort(newestFirst);
     return groupIntoSections(list, events).flatMap((s) => s.photos);
-  }, [photos, section, stateFilter, sectionOf, events]);
+  }, [photos, section, stateFilter, sectionOf, events, canManage]);
 
   // What "Approve all" would approve: waiting photos in the current view that
   // already have an event. Uncategorized ones need an event picked one by one.
@@ -198,12 +198,10 @@ export function GalleryPanel({
   return (
     <div className="flex flex-col gap-4">
       <PanelNote>
-        One gallery for the whole wedding. Guests see a photo only after you
-        approve it, and only under an event. A photo is placed automatically
-        when the camera recorded when it was taken and that time falls within 30
-        minutes of an event. Everything else is Uncategorized, including
-        WhatsApp copies and screenshots: pick its event before approving it, or
-        leave it out.
+        A photo can appear automatically if its camera time matches just one event
+        and the event isn’t hidden. We include 30 minutes before and after.
+        Guests never see Uncategorized photos.
+        {!canManage ? " Hide a photo and guests stop seeing it straight away. The couple can bring it back." : null}
       </PanelNote>
 
       {canManage ? <GallerySettings config={config} overlay={overlay} /> : null}
@@ -233,7 +231,7 @@ export function GalleryPanel({
       {photos ? (
         <p className="font-sans text-[12.5px] leading-snug text-driftwood-soft">
           {counts.total} photos · {counts.review} waiting for approval · {counts.visible}{" "}
-          approved · {counts.slideshow} in the slideshow · {counts.timed} with a camera
+          shown · {counts.slideshow} in the slideshow · {counts.timed} with a camera
           time
           {counts.attention ? ` · ${counts.attention} need a look` : ""}
         </p>
@@ -253,7 +251,7 @@ export function GalleryPanel({
       <ChipRow
         options={[
           { id: "review", label: `Waiting for approval · ${counts.review}` },
-          { id: "visible", label: `Approved · ${counts.visible}` },
+          { id: "visible", label: `Shown · ${counts.visible}` },
           { id: "hidden", label: `Hidden · ${counts.hidden}` },
           { id: "slideshow", label: `Slideshow · ${counts.slideshow}` },
           { id: "attention", label: `Needs a look · ${counts.attention}` },
@@ -401,7 +399,7 @@ function statusNote(photo: GalleryPhoto): string | null {
   return null;
 }
 
-/** Face search's view of an approved photo, for the card's small print. */
+/** Face search's view of a shown photo, for the card's small print. */
 function faceNote(photo: GalleryPhoto): string | null {
   switch (photo.faceStatus) {
     case "pending":
@@ -552,7 +550,7 @@ function PhotoCard({
               onChange={(event) => {
                 const next = event.target.value;
                 setPick(next);
-                // Re-placing an approved photo saves straight away; a waiting
+                // Re-placing a shown photo saves straight away; a waiting
                 // one keeps the choice until Approve.
                 if (photo.visible && next) void run("approve", next);
               }}
@@ -619,6 +617,9 @@ function PhotoCard({
                 </button>
               ) : null}
             </>
+          ) : null}
+          {!canManage && photo.visible && photo.status === "ready" ? (
+            <HidePhotoButton photoId={photo.id} label={`Hide photo · ${caption}`} />
           ) : null}
           {photo.status !== "rejected" ? (
             <button
@@ -734,7 +735,7 @@ function GallerySettings({
             {open ? "Guests can see the gallery" : "The gallery is closed to guests"}
           </p>
           <p className="mt-0.5 font-sans text-[12px] leading-snug text-driftwood-soft">
-            Guests can share photos either way. Only photos you approve are shown.
+            Guests can share photos even when the gallery is closed.
           </p>
           {toggleError ? (
             <p className="mt-1 font-sans text-[12px] text-coral-ink">{toggleError}</p>
@@ -759,9 +760,8 @@ function GallerySettings({
           </p>
           <p className="mt-0.5 font-sans text-[12px] leading-snug text-driftwood-soft">
             Guests verify their number, agree to the consent note, then search with a selfie.
-            Only approved photos are ever searched, and only while the gallery is open. Faces
-            are indexed only while this is on; turning it on indexes every photo already
-            approved.
+            Search only finds photos shown in the open gallery. Turning this on
+            also checks photos already in the gallery.
           </p>
         </div>
         <button

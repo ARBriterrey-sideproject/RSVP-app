@@ -697,6 +697,27 @@ describe("relay — /original into the gallery", { timeout: 90_000 }, () => {
     // And /wanted no longer asks for it.
     const wanted = (await relay("/wanted")).body.wanted as { sha1: string }[];
     expect(wanted.some((item) => item.sha1 === sha1)).toBe(false);
+
+    // A reviewer can hide even another camera's shown photo.
+    const hidden = await callFunction("moderateGalleryPhoto", { photoId, action: "hide" }, photographerRole());
+    expect(hidden.status).toBe(200);
+    expect((await settledGallery(photoId)).visible).toBe(false);
+  });
+
+  it("leaves an official photo at a hidden event waiting for staff", async () => {
+    const live = adminDb().collection("config").doc("live");
+    const prior = await live.get();
+    await live.set({ hiddenEventIds: ["reception"] }, { merge: true });
+    try {
+      const { original, sha1, photoId } = await approvedShot("2026-12-30T19:30:00");
+      expect((await relay(`/original?sha1=${sha1}`, { body: original })).status).toBe(200);
+      const photo = await settledGallery(photoId);
+      expect(photo).toMatchObject({ source: "official", status: "ready", visible: false, duplicateOf: null });
+      expect(photo.moderatedAt).toBeUndefined();
+    } finally {
+      if (prior.exists) await live.set(prior.data()!);
+      else await live.delete();
+    }
   });
 
   it("credits an official photo by the photographer's display name, else their folder", async () => {
@@ -793,8 +814,8 @@ describe("relay — /original into the gallery", { timeout: 90_000 }, () => {
       .file(`gallery/${freshUid("guest")}/${id}`)
       .save(await cameraJpeg("2026:12:30 19:30:00"), { contentType: "image/jpeg", resumable: false });
     const photo = await settledGallery(id);
-    expect(photo.source).toBe("guest");
-    expect(photo.visible).toBe(false);
+    expect(photo).toMatchObject({ source: "guest", visible: true, moderatedBy: "auto" });
+    expect(photo.photographer).toBeUndefined();
   });
 
   it("doesn't trust the folder name alone: an official- path with no approved shot stays a guest upload", async () => {
@@ -807,8 +828,8 @@ describe("relay — /original into the gallery", { timeout: 90_000 }, () => {
       .file(`gallery/official-${slug()}/${id}`)
       .save(await cameraJpeg("2026:12:30 19:30:00"), { contentType: "image/jpeg", resumable: false });
     const photo = await settledGallery(id);
-    expect(photo.source).toBe("guest");
-    expect(photo.visible).toBe(false);
+    expect(photo).toMatchObject({ source: "guest", visible: true, moderatedBy: "auto" });
+    expect(photo.photographer).toBeUndefined();
   });
 });
 

@@ -91,8 +91,8 @@ export function effectiveHiddenIds(saved: unknown): readonly unknown[] {
  *   couple       3   ├ the ladder: each rank holds everything below it
  *   admin        4   ┘
  *
- *   photographer     a lane, not a rung: the venue-laptop review screen and the
- *                    slideshow, nothing else. It ranks 0 on the ladder, and each
+ *   photographer     a lane, not a rung: review, slideshow and hiding shown
+ *                    photos. It ranks 0 on the ladder, and each
  *                    lane check reads "photographer OR coordinator and up".
  *   dj               a lane too: the song queue and the DJ display, nothing
  *                    about guests. Checks read "dj OR coordinator and up"
@@ -166,7 +166,7 @@ export function claimsFor(role: StaffRole | null, cameras: readonly string[] | n
 }
 
 /**
- * The photographer role is the venue laptop's reviewer and nothing else. Guest
+ * Photographers use a staff account for review and gallery tasks. Guest
  * features (RSVP, chat, polls, songs, gallery hearts/credits/downloads, face
  * search) refuse it, so a photographer account can't take part as a guest.
  * Mirrors isSignedIn() in both .rules files.

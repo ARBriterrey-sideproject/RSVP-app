@@ -23,14 +23,14 @@ A guest never carries a `role`, so every staff rule evaluates to false for them 
 
 The ladder roles **nest** — they do not overlap. Everything a coordinator may do, the couple may do; everything the couple may do, an admin may do.
 
-`photographer` is a **lane**, not a rung: it sits beside the ladder at rank 0 and opens camera setup, review and slideshow controls. Review and slideshow checks also admit coordinator and above. Personal camera setup requires a current photographer assignment.
+`photographer` is a **lane**, not a rung: it sits beside the ladder at rank 0 and opens camera setup, review, slideshow controls and hiding shown photos. Review, hide and slideshow checks also admit coordinator and above. Personal camera setup requires a current photographer assignment.
 
 | Role | Rank | Who holds it |
 |---|---|---|
 | `admin` | 4 | Whoever maintains the app |
 | `couple` | 3 | Bride and groom |
 | `coordinator` | 2 | Wedding planner, logistics helpers |
-| `photographer` | 0 *(lane)* | Whoever reviews the official photographers' shots at the venue laptop (and the photographers themselves). Camera setup, review and the slideshow — no replies, contacts, recovery links, chat, memories, private events, song requests or gallery |
+| `photographer` | 0 *(lane)* | Whoever reviews the official photographers' shots at the venue laptop (and the photographers themselves). Camera setup, review, slideshow and hiding shown photos — no replies, contacts, recovery links, chat, memories, private events, song requests or full gallery management |
 | `dj` | 0 *(lane)* | Whoever runs the music — the song queue and the DJ display, nothing about guests. Like the photographer, a lane: rank 0 plus a role check (`lane("dj")` / `isDj()`) |
 | *(absent or unrecognised)* | 0 | A signed-in stranger — no access to anything |
 
@@ -40,7 +40,7 @@ Ranking rather than a permission matrix means every rule is a single `>=` compar
 
 > **Where the ranks live.** The ranks above are duplicated in four places: [`src/lib/auth/roles.ts`](shorelines/src/lib/auth/roles.ts), [`functions/src/shared.ts`](shorelines/functions/src/shared.ts) (`RANK` / `STAFF_ROLES`), [`firestore.rules`](shorelines/firestore.rules) and [`storage.rules`](shorelines/storage.rules) (`roleRank()` and the `isReviewer()` / `isStaff()` / `isCouple()` / `isAdmin()` thresholds). Firestore rules cannot import TypeScript, so this is unavoidable. Each carries one `STAFF RANKS` comment block listing the table — **change them together.** Code elsewhere compares symbolic ranks (`RANK.couple`), never numbers.
 >
-> **Photographer is a lane (11 Dec).** It was briefly rank 1 under coordinator; it is now rank 0 with a role check, so nothing that compares ranks can ever hand it more. Ladder ranks are coordinator 2, couple 3, admin 4. A **coordinator can review official shots too**, through the `|| rank >= coordinator` half of the lane check. In the rules, `isStaff()` means coordinator and up, so it excludes the photographer; `isReviewer()` (`role == 'photographer' || isStaff()`) opens only `officialShots`, `officialPhotographers` and `config/relay`. A photographer account is still a signed-in user, so it can read what *any* signed-in guest can (the group chat room, polls, the open gallery) — those rules ask for a session, not a role.
+> **Photographer is a lane (11 Dec).** It was briefly rank 1 under coordinator; it is now rank 0 with a role check, so nothing that compares ranks can ever hand it more. Ladder ranks are coordinator 2, couple 3, admin 4. A **coordinator can review official shots too**, through the `|| rank >= coordinator` half of the lane check. In the rules, `isStaff()` means coordinator and up, so it excludes the photographer; `isReviewer()` (`role == 'photographer' || isStaff()`) allows review access and reads of visible, ready gallery photos. Guest-only rules exclude photographers.
 >
 > **DJ is a lane too.** It arrived on `feat/chat-polls` as rank 1 under coordinator and became a lane on `feat/dj-lane-role` (11 Dec), the same move the photographer made: it passes only `viewSongRequests` and `runSongQueue`, so nothing that compares ranks can hand it guest data.
 
@@ -74,12 +74,13 @@ Defined in `CAPABILITIES` in [roles.ts](shorelines/src/lib/auth/roles.ts). UI as
 | `runSongQueue` | dj lane, or coordinator | ❌ | ✅ | ✅ | ✅ | ✅ | *(Song requests and the DJ display: Play / Played / Remove / Back to queue)* |
 | `toggleSongQueue` | admin | ❌ | ❌ | ❌ | ❌ | ✅ | *(within Song requests: the per-event queue on/off switch)* |
 | `overrideSongDeadline` | couple | ❌ | ❌ | ❌ | ✅ | ✅ | *(within Song requests)* |
+| `hideGalleryPhotos` | photographer lane, or coordinator | ✅ | ❌ | ✅ | ✅ | ✅ | Hide shown photos (owner change, 23 Dec 2026) |
 | `manageGallery` | couple | ❌ | ❌ | ❌ | ✅ | ✅ | Gallery |
 | `viewGalleryAnalytics` | couple | ❌ | ❌ | ❌ | ✅ | ✅ | Gallery activity |
 
 ¹ The couple may approve, deny or revoke only roles **below their own** (coordinator, photographer, DJ), and cannot touch a row already approved at couple or admin. Only an admin grants couple or admin.
 
-A photographer sees exactly **one** panel, Photographer review (the panel moved off `manageGallery` onto `reviewOfficialShots`, so coordinators now see it too). A coordinator individually granted photo access (see below) also sees a view-only "Gallery" entry — it's injected client-side rather than gated through `CAPABILITIES`, since it belongs to one specific person rather than a rank.
+Photographers and coordinators see **Hide gallery photos**. Coordinators with a photo grant see Hide in their existing Gallery grid. The couple and admins use the full Gallery panel.
 
 A DJ sees exactly **one** panel, Song requests (with a link to the DJ display), and nothing about guests.
 
@@ -97,15 +98,15 @@ A DJ sees exactly **one** panel, Song requests (with a link to the DJ display), 
 
 **The photo keep date — admin only.** `config/live.galleryKeepUntil` decides when the gallery closes to guests (default 30 March 2027, three months after the wedding). Keeping photos longer is a paid extension, so it is set on the Gallery panel by an admin, not by the couple. `updateWeddingLive` enforces this.
 
-**`manageGallery` — couple, not admin-only.** It replaced the admin-only `manageAlbums` when the per-event albums became one gallery (see [docs/Single_Gallery_Plan.md](docs/Single_Gallery_Plan.md)). Opening the gallery to guests, hiding a photo and choosing slideshow photos are the couple's calls about their own wedding, and hiding has to be reachable from a phone at 11pm.
+**`manageGallery` — couple, not admin-only.** It replaced the admin-only `manageAlbums` when the per-event albums became one gallery (see [docs/Single_Gallery_Plan.md](docs/Single_Gallery_Plan.md)). The couple and admins can open the gallery, approve, hide, star, unstar and delete photos.
 
 ### Photo access is not just rank-gated
 
-Unlike every other capability, blanket photo access stops at `couple` — a coordinator gets **none by default**, not even read access, because photos are the one thing guests upload that the couple didn't necessarily mean for every logistics helper to browse. `manageGallery` (couple) covers opening the gallery, approving and hiding photos, the slideshow star and delete. Viewing is separate: an admin can grant one specific coordinator read-only access via a per-individual mechanism, described below, rather than widening `manageGallery` itself. A granted coordinator can read every `galleryPhotos` doc and fetch an original through `getGalleryOriginal`, but cannot moderate.
+The photographer lane and coordinators may read shown photos and hide them through `moderateGalleryPhoto`. An individual photo grant lets a coordinator also read every `galleryPhotos` doc and fetch originals through `getGalleryOriginal`. It adds no moderation actions.
 
 - **`staffPhotoAccess/{identity}` (Firestore)** — one doc per grant, keyed by the same roster identity format as the two rosters (`email:<lowercased>` or `phone:<e164>`), so a grant survives someone switching sign-in method. Presence with `allowed: true` means granted; a missing doc means not granted. Nobody, including admin, writes this from the client — `allow read, write: if false` in `firestore.rules`, same as `config/live`.
 - **`setStaffPhotoAccess({ kind, value, allowed })`** — admin rank only. Writes or deletes the grant doc. Couple and admin identities never need an entry: they already pass the rank check below, so a grant for one of them is accepted but simply never read.
-- **`syncRole` and `getStaffRoster` both grew a `photoAccess` field** — a boolean for the caller (`syncRole`, used to decide whether their dashboard shows a read-only Gallery panel) or a full `identity -> boolean` map (`getStaffRoster`, used to render the toggle in the Staff access panel). Either is a UI-visibility hint only; the `galleryPhotos` rule and `getGalleryOriginal` re-check the grant themselves regardless of what the client believes.
+- **`syncRole` and `getStaffRoster` both grew a `photoAccess` field** — a boolean for the caller (`syncRole`, used to decide whether their dashboard shows the full photo grid) or a full `identity -> boolean` map (`getStaffRoster`, used to render the toggle in the Staff access panel). Either is a UI-visibility hint only; the `galleryPhotos` rule and `getGalleryOriginal` re-check the grant themselves regardless of what the client believes.
 - **The Staff access panel** now has one live control per coordinator row — "Granted" / "Not granted" — wired straight to `setStaffPhotoAccess`. It sits beside the role controls on the same rows, and works on env-roster rows too — a photo grant lives in `staffPhotoAccess`, not in the roster secret, so it's editable regardless of which authority the role itself came from.
 
 **`moderateChat`, `viewSongRequests` and `managePolls` — same rank as their nearest existing analogue.** Chat moderation sits with `viewContactDetails` at coordinator rank: a coordinator already reads guest phone numbers to arrange cars, so reading and flagging chat messages isn't a bigger trust step. `viewSongRequests` is coordinator for the same reason — whoever is running the music on the night needs the queue, and that's frequently a coordinator, not the couple. `managePolls` sits at couple rank because creating and closing a poll is closer to `editSchedule` than to logistics — it's the couple/admin's voice going out to every guest, not a coordinator's.
@@ -234,7 +235,7 @@ If `syncRole` fails for any reason *other* than `failed-precondition`, the provi
 | | `update/delete` | `isCouple()` | |
 | `chats/{roomId}/messages/{id}` | `read` | `group`: `isSignedIn() \|\| isStaff()`. `dm_{uid}`: `isStaff() \|\| (isSignedIn() && roomId == "dm_" + auth.uid)` | One open room for everyone attending, plus one concierge thread per guest. No guest-to-guest DMs |
 | | `write` | `false` | Only `sendChatMessage` / `moderateChatMessage`; a guest may address `group` or their own `dm_` room only, enforced server-side, plus a 3-second per-guest send cooldown (`chatCooldowns/{uid}`) that staff are exempt from |
-| `galleryPhotos/{photoId}` | `read` | the uploader (`ownerUid == auth.uid`); `isCouple()`; staff with a `staffPhotoAccess` grant; any staff for an approved, ready, starred photo (the slideshow); any signed-in user for an approved (`visible`), ready photo while `config/live.galleryOpen == true` and `galleryKeepUntil` has not passed (end of day, IST) | Written only by `processGalleryPhoto`, `moderateGalleryPhoto` and `setGalleryCredit` |
+| `galleryPhotos/{photoId}` | `read` | the uploader (`ownerUid == auth.uid`); `isCouple()`; staff with a `staffPhotoAccess` grant; `isReviewer()` for `visible == true && status == 'ready'`, even when the gallery is closed. Guests may read shown, ready photos while the gallery is open and within its retention period. | No client writes. |
 | `officialShots/{sha1}`, `officialPhotographers/{slug}`, `config/relay` | `read` | `isReviewer()` (`reviewOfficialShots`: the photographer lane, or coordinator and up). No client writes, admin included — written only by `relay`, `decideOfficialShots`, `updateRelaySettings`, `updateOfficialPhotographer` and the scheduled auto-approve. See [docs/face-search/Camera_Relay.md](docs/face-search/Camera_Relay.md) |
 | | `write` | `false` | |
 | `photographerInvites/{inviteId}` | *(none)* | **nobody**, including admins | Only callables can check the code hash and record a claim |
@@ -291,9 +292,9 @@ The per-event albums that came before (`photos/{eventId}/…`, `albumSettings`, 
 | `setGalleryCredit` | any signed-in user, anonymous included | Saves the caller's own credit name (40 characters at most; blank clears it) and restamps `credit` on the caller's photos |
 | `updateWeddingLive` (`mealsHidden`) | rank ≥ `couple` (`editSchedule`) | Takes every meal off the guest schedule, Today and shared invites (`true`) or shows them again; staff keep seeing them on the dashboard |
 | `updateWeddingLive` (`galleryKeepUntil`) | rank ≥ `admin` | The photo keep date, `YYYY-MM-DD`; `null` returns to the default |
-| `moderateGalleryPhoto` | rank ≥ `couple` | `approve` / `hide` / `star` / `unstar` / `delete`. Every upload starts unapproved. `approve` refuses a photo with no event (its camera time places it in none and no `eventId` was named), so guests never see an Uncategorized photo. Hiding rotates the copies' download tokens, so a link already handed out stops working |
+| `moderateGalleryPhoto` | rank ≥ `couple`, or `hideGalleryPhotos` for hide only | Photographers and coordinators can hide any currently visible guest or official photo. Only the couple and admins can approve, star, unstar, delete or hide waiting photos. Approval needs an event. Hiding rotates the copies’ download tokens. |
 | `getGalleryOriginal` | rank ≥ `couple`, or a coordinator with a live `staffPhotoAccess` grant | Returns a download URL for the full-resolution original |
-| `getGalleryDownload` | any signed-in user, anonymous included | A full-size, metadata-free copy of one approved, ready photo while the gallery is open (switched on and inside the keep date) and `config/live` has `downloadsEnabled` and `originalDownloads` on. Logs the download. See [docs/face-search/Gallery_Extras.md](docs/face-search/Gallery_Extras.md) |
+| `getGalleryDownload` | any signed-in user, anonymous included | A full-size, metadata-free copy of one visible, ready photo while the gallery is open (switched on and inside the keep date) and `config/live` has `downloadsEnabled` and `originalDownloads` on. Logs the download. See [docs/face-search/Gallery_Extras.md](docs/face-search/Gallery_Extras.md) |
 | `getGalleryAnalytics` | rank ≥ `couple` | Counts for the Gallery activity panel, read with the Admin SDK from `galleryEvents`, `faceSearchLog`, `galleryFavourites` and `galleryPhotos` |
 | `relay` | bearer relay key, or the shared `RELAY_TOKEN` (HTTP, not callable) | The camera relay's API: `/ingest` a preview, `/wanted`, `/original`. No user account involved. A relay key acts only as the photographer on it; the token (organisers only) can act as any |
 | `createPhotographerInvite`, `listPhotographerInvites`, `revokePhotographerInvite` | admin | Manage single-use links, up to 50 open |

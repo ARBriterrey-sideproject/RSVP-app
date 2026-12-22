@@ -40,7 +40,7 @@ export interface PhotoRow {
   id: string;
   status: string;
   visible: boolean;
-  /** Staff have approved, hidden or starred it at least once. */
+  /** Has a moderation timestamp, including automatic placement. */
   reviewed: boolean;
   faceStatus: string | null;
   uploadedAt: number | null;

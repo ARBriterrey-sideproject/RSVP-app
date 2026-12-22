@@ -11,6 +11,7 @@ import { InviteLinksPanel } from "./InviteLinksPanel";
 import { LivestreamPanel } from "./LivestreamPanel";
 import { LiveChatPanel } from "./LiveChatPanel";
 import { MemoriesPanel } from "./MemoriesPanel";
+import { HidePhotosPanel } from "./HidePhotosPanel";
 import { GalleryPanel } from "./GalleryPanel";
 import { GalleryActivityPanel } from "./GalleryActivityPanel";
 import { PhotographerReviewPanel } from "./PhotographerReviewPanel";
@@ -148,8 +149,6 @@ const PANELS = [
     ),
   },
   {
-    // Its own capability, held from the photographer role up: whoever sits at
-    // the venue laptop sees this panel and nothing else.
     id: "photographerReview",
     capability: "reviewOfficialShots",
     title: "Photographer review",
@@ -219,7 +218,7 @@ const PANELS = [
 /**
  * One small line icon per panel, hand-drawn to the identity's stroke weight
  * rather than pulling in an icon package for twelve glyphs. Keyed by
- * capability so the read-only "Photo albums" variant (see below) picks up
+ * capability so the hide-only Gallery variant (see below) picks up
  * the same icon as the manageGallery entry without repeating the markup.
  */
 const PANEL_ICON_PATHS: Record<(typeof PANELS)[number]["capability"], string> = {
@@ -303,22 +302,24 @@ export function DashboardHome({ config, overlay }: PanelContext) {
   const { user, role, photoAccess } = state;
   const visible = PANELS.filter((panel) => allows(panel.capability));
 
-  // A coordinator below `manageGallery` still gets a read-only "Gallery"
-  // entry when an admin has granted them individual photo access (see
-  // setStaffPhotoAccess) — a per-person grant, not a rank, so it is injected
-  // here rather than gated through CAPABILITIES.
+  // A coordinator with a photo grant gets Hide in their existing grid.
   const panels =
-    !allows("manageGallery") && photoAccess
+    allows("hideGalleryPhotos") && !allows("manageGallery")
       ? [
           ...visible,
           {
             capability: "manageGallery" as const,
-            title: "Gallery",
-            description: "Browse every photo guests have shared.",
+            title: photoAccess ? "Gallery" : "Hide gallery photos",
+            description: photoAccess
+              ? "Browse all photos and hide shown ones."
+              : "Take a photo out of the gallery.",
             group: "Live & engagement" as const,
-            render: ({ config, overlay }: PanelContext) => (
-              <GalleryPanel config={config} overlay={overlay} canManage={false} />
-            ),
+            render: ({ config, overlay }: PanelContext) =>
+              photoAccess ? (
+                <GalleryPanel config={config} overlay={overlay} canManage={false} />
+              ) : (
+                <HidePhotosPanel />
+              ),
           },
         ]
       : visible;

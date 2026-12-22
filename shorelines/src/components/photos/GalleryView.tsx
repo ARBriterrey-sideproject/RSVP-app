@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The guest gallery: every photo staff have approved, as ONE wedding gallery —
+ * The guest gallery: automatically shown and staff-approved photos together —
  * a single grid in capture-time order, with no event headings.
  *
  * Placement still decides what a guest is shown (`guestGalleryPhotos`): a photo
@@ -9,7 +9,7 @@
  * named when approving it, or else the one its camera-written capture time
  * falls in. A photo placed in an event outside their invite is left out, the
  * same reason tier codes in URLs are opaque. Uncategorized photos are never
- * shown to guests: approval requires an event, and anything that still lands
+ * shown to guests: every photo needs an event, and anything that lands
  * nowhere (its event hidden, or its time moved) stays out rather than in a
  * catch-all. The event stays on the photo's data; only the page is flat.
  *

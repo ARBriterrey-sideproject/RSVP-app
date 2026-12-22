@@ -565,7 +565,7 @@ describe("galleryPhotos/{photoId} — the single wedding gallery", () => {
   beforeEach(async () => {
     await seed(async (db) => {
       await setDoc(doc(db, "galleryPhotos", "shown"), photo("guest-1"));
-      await setDoc(doc(db, "galleryPhotos", "hidden"), photo("guest-1", { visible: false }));
+      await setDoc(doc(db, "galleryPhotos", "hidden"), photo("guest-1", { visible: false, moderatedBy: "couple-1" }));
       await setDoc(doc(db, "galleryPhotos", "starred"), photo("guest-2", { slideshow: true }));
       await setDoc(doc(db, "galleryPhotos", "processing"), photo("guest-2", { status: "processing", visible: false }));
     });
@@ -639,7 +639,21 @@ describe("galleryPhotos/{photoId} — the single wedding gallery", () => {
     await assertSucceeds(getDocs(collection(couple, "galleryPhotos")));
   });
 
-  it("gives a coordinator the slideshow only, unless they hold a photo grant", async () => {
+  it("lets photographers read shown photos but never write or see the queue", async () => {
+    const db = testEnv.authenticatedContext("photo-1", { role: "photographer" }).firestore();
+    await seed(async (admin) => {
+      await setDoc(doc(admin, "galleryPhotos", "waiting"), photo("guest-1", { visible: false }));
+      await setDoc(doc(admin, "galleryPhotos", "failed"), photo("guest-1", { status: "failed" }));
+    });
+    await assertSucceeds(getDoc(doc(db, "galleryPhotos", "shown")));
+    await assertSucceeds(guestFeed(db));
+    for (const id of ["waiting", "hidden", "processing", "failed"]) {
+      await assertFails(getDoc(doc(db, "galleryPhotos", id)));
+    }
+    await assertFails(updateDoc(doc(db, "galleryPhotos", "shown"), { visible: false }));
+  });
+
+  it("gives a coordinator shown photos only, unless they hold a photo grant", async () => {
     const coordinator = testEnv
       .authenticatedContext("coord-1", { role: "coordinator", email: "Coord@Example.com" })
       .firestore();
@@ -653,6 +667,7 @@ describe("galleryPhotos/{photoId} — the single wedding gallery", () => {
         )
       );
     await assertSucceeds(slideshow());
+    await assertSucceeds(guestFeed(coordinator));
     await assertFails(getDocs(collection(coordinator, "galleryPhotos")));
     await assertFails(getDoc(doc(coordinator, "galleryPhotos", "hidden")));
 
@@ -771,13 +786,7 @@ describe("officialShots, officialPhotographers, config/relay — photographer re
   });
 });
 
-/*
- * The photographer role (a lane beside the ladder, rank 0) exists for the venue laptop: the review
- * screen and the projector slideshow, nothing else. Everything a coordinator reads by rank must stay
- * shut to it. What it can still read is only what any signed-in guest can
- * (the group chat room, polls) — those rules ask for a session, not a role.
- */
-describe("the photographer role sees the review and nothing staff-only", () => {
+describe("photographers can review shots and read shown photos without staff rank", () => {
   beforeEach(async () => {
     await seed(async (db) => {
       await setDoc(doc(db, "rsvps", "guest-1"), { ownerUid: "guest-1", tier: "full" });
@@ -820,7 +829,7 @@ describe("the photographer role sees the review and nothing staff-only", () => {
     await assertFails(getDocs(collectionGroup(db, "messages")));
   });
 
-  it("gets the slideshow's starred photos and no other staff view of the gallery", async () => {
+  it("can query the slideshow but cannot read hidden stars", async () => {
     await seed(async (db) => {
       await setDoc(doc(db, "galleryPhotos", "starred1"), {
         ownerUid: "guest-1",

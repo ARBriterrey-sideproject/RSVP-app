@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { can, STAFF_ROLES } from "../../src/lib/auth/roles";
+import { eventAt as serverEventAt } from "../../functions/src/gallerySort";
 import { captureFromExif } from "../../functions/src/galleryExif";
 import {
   eventAt,
@@ -85,7 +87,7 @@ const EVENTS: EventWindow[] = [
 ];
 const at = (iso: string) => new Date(iso);
 
-describe("eventAt", () => {
+describe.each([["client", eventAt], ["server", serverEventAt]] as const)("%s eventAt", (_, eventAt) => {
   it("places a photo inside an event", () => {
     expect(eventAt(at("2026-12-29T19:42:00+05:30"), EVENTS)).toBe("sangeet");
   });
@@ -221,4 +223,11 @@ describe("guestGalleryPhotos — one gallery, not event sections", () => {
     );
     expect(out.map((p) => p.id)).toEqual(["named"]);
   });
+});
+
+it("lets the photographer lane hide photos without granting gallery management", () => {
+  for (const role of [...STAFF_ROLES, null]) {
+    expect(can(role, "hideGalleryPhotos")).toBe(role !== null && role !== "dj");
+    expect(can(role, "manageGallery")).toBe(role === "couple" || role === "admin");
+  }
 });

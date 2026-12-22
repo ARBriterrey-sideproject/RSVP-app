@@ -2,10 +2,9 @@
  * "Find my photos with a selfie" — server side. docs/Face_Search_Build.md,
  * adapted from docs/rekognition-face-search-setup.md §4–§7 onto Firebase.
  *
- * - `indexGalleryFaces` (Firestore trigger) indexes a photo's faces once staff
- *   approve it, and removes them when the photo is deleted. Only approved
- *   photos are ever face-indexed: a photo nobody chose to share is never
- *   processed biometrically.
+ * - `indexGalleryFaces` (Firestore trigger) indexes faces when a photo
+ *   becomes visible and ready, whether automatically or by staff decision.
+ *   It removes them when the photo is deleted.
  * - `findMyPhotos` (callable) runs one selfie search. The selfie lives in
  *   memory for the length of the call and is never written anywhere.
  * - `acceptFaceSearchConsent`, `hidePhotoOfMe` and `reindexGalleryFaces` are
@@ -157,7 +156,7 @@ const SETUP_ERRORS = [
  * ---------------------------------------------------------------------- */
 
 /**
- * Indexes a photo's faces when it becomes approved (`visible` and `ready`),
+ * Indexes a photo's faces when it becomes visible and ready,
  * and deletes them when the photo is deleted.
  *
  * Its own writes re-trigger it, so every branch is keyed off `faceStatus`:
@@ -169,10 +168,10 @@ const SETUP_ERRORS = [
  *
  * Nothing is indexed while the couple's face-search switch is off — no AWS
  * call, no cost, no biometric processing for a feature nobody turned on.
- * `backfillGalleryFaces` catches up every approved photo when it goes on.
+ * `backfillGalleryFaces` catches up every visible photo when it goes on.
  *
  * Hiding a photo leaves its faces indexed: `findMyPhotos` only ever returns
- * approved photos, and re-approving it then needs no second index call.
+ * visible photos, and re-approving it then needs no second index call.
  */
 export const indexGalleryFaces = onDocumentWritten(
   {
@@ -282,7 +281,7 @@ export const indexGalleryFaces = onDocumentWritten(
 /**
  * A photo just indexed, so the AWS setup works: give the photos an earlier
  * setup fault left "failed" another go. Without this, replacing a bad key
- * fixes new photos only, and every photo approved before it stays unfindable
+ * fixes new photos only, and every photo shown before it stays unfindable
  * until someone presses Retry on each. Each requeued photo that succeeds calls
  * this again, so more than one batch still drains. Never throws: the photo
  * that got us here is already indexed.
@@ -319,7 +318,7 @@ async function faceSearchSwitchedOn(): Promise<boolean> {
 }
 
 /**
- * When the couple turn face search on, queue every approved photo that hasn't
+ * When the couple turn face search on, queue every visible photo that hasn't
  * been indexed (or failed last time) — `indexGalleryFaces` picks each up from
  * its "pending". Turning it off deletes nothing: the collection is removed on
  * the retention date, by docs/Face_Search_Build.md's runbook.
@@ -647,7 +646,7 @@ export const findMyPhotos = onCall(
     const possible: (FoundPhoto & { score: number })[] = [];
     for (const snap of snaps) {
       const photo = snap.data();
-      // Only what the gallery itself would show: approved, processed, and
+      // Only what the gallery itself would show: visible, processed, and
       // under an event guests can see.
       if (!photo || photo.visible !== true || photo.status !== "ready") continue;
       // Indexed before children's faces were filtered out, or being re-indexed.

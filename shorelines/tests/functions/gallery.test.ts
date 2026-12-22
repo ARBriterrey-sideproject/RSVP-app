@@ -109,8 +109,9 @@ describe("processGalleryPhoto", { timeout: 60_000 }, () => {
     expect(doc.capturedAt.toDate().toISOString()).toBe("2026-12-29T14:12:10.000Z");
     expect(doc.capturedAtOffset).toBe("exif");
     expect(doc.camera).toEqual({ make: "Apple", model: "iPhone 15 Pro" });
-    // Approval-first: nobody else sees it until staff approve it.
-    expect(doc.visible).toBe(false);
+    expect(doc.visible).toBe(true);
+    expect(doc.moderatedBy).toBe("auto");
+    expect(doc.moderatedAt).toBeTruthy();
     expect(doc.eventOverride).toBeNull();
     expect(doc.slideshow).toBe(false);
     expect(doc.duplicateOf).toBeNull();
@@ -128,13 +129,55 @@ describe("processGalleryPhoto", { timeout: 60_000 }, () => {
     expect(res.status).toBe(200);
   });
 
+  it.each([
+    ["17:59", false],
+    ["18:00", true],
+    ["22:00", true],
+    ["22:01", false],
+  ] as const)("applies the Sangeet margin at %s", async (time, visible) => {
+    const id = photoId();
+    const bytes = await jpeg({ make: "Canon", taken: `2026:12:29 ${time}:00` }, { width: 320, height: 240 });
+    await upload(freshUid("guest"), id, bytes);
+    const doc = await settled(id);
+    expect(doc.visible).toBe(visible);
+    expect(doc.moderatedBy).toBe(visible ? "auto" : undefined);
+  });
+
+  it.each([false, true])("waits for a hidden event, including an overlap (%s)", async (overlap) => {
+    const live = adminDb().collection("config").doc("live");
+    await live.set({
+      hiddenEventIds: ["sangeet"],
+      events: overlap ? { haldi: { startsAt: "2026-12-29T19:00:00+05:30", endsAt: "2026-12-29T21:00:00+05:30" } } : {},
+    });
+    try {
+      const id = photoId();
+      const taken = overlap ? "2026:12:29 19:20:00" : "2026:12:29 19:10:00";
+      await upload(freshUid("guest"), id, await jpeg({ make: "Canon", taken }, { width: 320, height: 240 }));
+      const doc = await settled(id);
+      expect(doc.duplicateOf).toBeNull();
+      expect(doc.visible).toBe(false);
+      expect(doc.moderatedAt).toBeUndefined();
+    } finally {
+      await live.delete();
+    }
+  });
+
   it("leaves a stripped photo (a WhatsApp copy) without a capture time", async () => {
     const id = photoId();
-    await upload(freshUid("guest"), id, await jpeg(null, { width: 800, height: 600 }, "#c08040"));
+    await bucket().file(`gallery/${freshUid("guest")}/${id}`).save(
+      await jpeg(null, { width: 800, height: 600 }, "#c08040"),
+      {
+        contentType: "image/jpeg",
+        metadata: { metadata: { capturedAt: "2026-12-29T14:12:10Z", eventOverride: "sangeet", visible: "true" } },
+      }
+    );
     const doc = await settled(id);
     expect(doc.status).toBe("ready");
     expect(doc.capturedAt).toBeNull();
     expect(doc.capturedAtOffset).toBeNull();
+    expect(doc.eventOverride).toBeNull();
+    expect(doc.visible).toBe(false);
+    expect(doc.moderatedAt).toBeUndefined();
     // Smaller than the display edge: never enlarged.
     expect(doc.width).toBe(800);
   });
@@ -160,14 +203,15 @@ describe("processGalleryPhoto", { timeout: 60_000 }, () => {
   });
 
   it("marks a second copy of the same file as a duplicate and keeps it out of the gallery", async () => {
-    const bytes = await jpeg(null, { width: 300, height: 300 }, "#7a6350");
+    const bytes = await jpeg({ make: "Canon", taken: "2026:12:29 19:30:00" }, { width: 300, height: 300 }, "#7a6350");
     const first = photoId();
     const second = photoId();
     await upload(freshUid("guest"), first, bytes);
-    await settled(first);
+    expect((await settled(first)).visible).toBe(true);
     await upload(freshUid("guest"), second, bytes);
     const doc = await settled(second);
     expect(doc.duplicateOf).toBe(first);
+    expect(doc.moderatedAt).toBeUndefined();
     expect(doc.visible).toBe(false);
   });
 
@@ -208,12 +252,28 @@ describe("moderateGalleryPhoto", { timeout: 60_000 }, () => {
     return { id, owner, doc: await settled(id) };
   }
 
-  it("refuses a guest and a coordinator", async () => {
-    const { id, owner } = await readyPhoto("#0a0a50");
-    const asGuest = await callFunction("moderateGalleryPhoto", { photoId: id, action: "hide" }, forgedToken(owner));
-    expect(asGuest.error?.status).toBe("PERMISSION_DENIED");
-    const asCoordinator = await callFunction("moderateGalleryPhoto", { photoId: id, action: "hide" }, coordinator());
-    expect(asCoordinator.error?.status).toBe("PERMISSION_DENIED");
+  it.each(["photographer", "coordinator"])("lets a %s hide only shown photos", async (role) => {
+    const uid = freshUid(role);
+    const token = forgedToken(uid, { role });
+    const owner = freshUid("guest");
+    const id = photoId();
+    const bytes = await jpeg({ make: role, taken: "2026:12:29 19:33:00" }, { width: 320, height: 240 });
+    await upload(owner, id, bytes);
+    expect((await settled(id)).visible).toBe(true);
+    const moderate = (action: string, auth = token) =>
+      callFunction("moderateGalleryPhoto", { photoId: id, action }, auth);
+    for (const action of ["approve", "star", "unstar", "delete"]) {
+      expect((await moderate(action)).error?.status).toBe("PERMISSION_DENIED");
+    }
+    for (const auth of [forgedToken(owner), forgedToken(freshUid("dj"), { role: "dj" })]) {
+      expect((await moderate("hide", auth)).error?.status).toBe("PERMISSION_DENIED");
+    }
+    expect((await moderate("hide")).status).toBe(200);
+    expect((await moderate("hide")).error?.status).toBe("FAILED_PRECONDITION");
+    // Re-fire Storage finalization with the same path and bytes.
+    await upload(owner, id, bytes);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(await settled(id)).toMatchObject({ visible: false, moderatedBy: uid });
   });
 
   it("hides a photo and replaces its links, so URLs already handed out stop working", async () => {
@@ -299,10 +359,14 @@ describe("moderateGalleryPhoto", { timeout: 60_000 }, () => {
       between,
       await jpeg({ make: "Apple", taken: "2026:12:29 16:30:00", offset: "+05:30" }, { width: 300, height: 200 }, "#5d2b3a")
     );
-    await settled(during);
-    await settled(between);
+    expect((await settled(during)).visible).toBe(true);
+    expect((await settled(between)).visible).toBe(false);
+    // Exercise manual re-approval from a hidden state.
+    const hidden = await callFunction("moderateGalleryPhoto", { photoId: during, action: "hide" }, couple());
+    expect(hidden.status).toBe(200);
     const byCamera = await callFunction("moderateGalleryPhoto", { photoId: during, action: "approve" }, couple());
     expect(byCamera.status).toBe(200);
+    expect((await settled(during)).visible).toBe(true);
     const notPlaced = await callFunction("moderateGalleryPhoto", { photoId: between, action: "approve" }, couple());
     expect(notPlaced.error?.status).toBe("INVALID_ARGUMENT");
 
@@ -490,7 +554,14 @@ describe("face search", { timeout: 90_000 }, () => {
     await adminDb().collection("config").doc("live").delete().catch(() => {});
   });
 
-  it("indexes a photo's faces only once it is approved", async () => {
+  it("indexes an automatically shown photo on the ready write", async () => {
+    const id = photoId();
+    const bytes = await jpeg({ make: "Canon", taken: "2026:12:30 11:20:00" }, { width: 320, height: 240 }, "#915723");
+    await upload(freshUid("guest"), id, bytes);
+    expect(await faceSettled(id)).toMatchObject({ visible: true, moderatedBy: "auto", faceStatus: "indexed" });
+  });
+
+  it("waits for approval before indexing an unplaced photo", async () => {
     const owner = freshUid("guest");
     const id = photoId();
     await upload(owner, id, await jpeg(null, { width: 320, height: 240 }, "#c81e64"));

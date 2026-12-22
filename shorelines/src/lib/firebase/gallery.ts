@@ -12,8 +12,8 @@
  * event times by `groupIntoSections` (src/lib/gallery/sections.ts), unless
  * staff named one when approving it (`eventOverride`).
  *
- * Approval-first: `visible` starts false and only staff flip it, through
- * `moderateGalleryPhoto("approve")`, which refuses a photo with no event.
+ * A clear camera time can show a photo automatically. Staff can approve
+ * waiting photos once they have an event.
  */
 
 import { ref, uploadBytesResumable, type UploadTaskSnapshot } from "firebase/storage";
@@ -47,17 +47,17 @@ export interface GalleryPhoto {
   capturedAt: Date | null;
   capturedAtOffset: "exif" | "assumed-ist" | null;
   camera: { make: string | null; model: string | null } | null;
-  /** Approved by staff. Guests other than the uploader see nothing else. */
+  /** Shown automatically or by staff. Guests other than the uploader see nothing else. */
   visible: boolean;
-  /** Staff have acted on it (approved, hidden or starred) at least once. */
+  /** Has a moderation timestamp, including automatic placement. */
   reviewed: boolean;
   /** The event staff named when approving; wins over the camera time. */
   eventOverride: string | null;
   slideshow: boolean;
   duplicateOf: string | null;
   /**
-   * Face search: set by `indexGalleryFaces` once a photo is approved. `null`
-   * before that (and always, for a photo never approved).
+   * Face search: set by `indexGalleryFaces` once a photo is shown. `null`
+   * before that (and always, for a photo never shown).
    */
   faceStatus: "pending" | "indexing" | "indexed" | "no_faces" | "failed" | null;
   faceCount: number | null;
@@ -235,7 +235,7 @@ export function subscribeGallery(
 export type GalleryAction = "approve" | "hide" | "star" | "unstar" | "delete";
 
 /**
- * Couple rank, enforced server-side. `eventId` only means something with
+ * Couple rank, except reviewers can hide shown photos. `eventId` only means something with
  * "approve": it names (or re-names) the event the photo is shown under.
  */
 export async function moderateGalleryPhoto(

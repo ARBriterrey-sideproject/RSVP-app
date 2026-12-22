@@ -36,6 +36,7 @@ import {
   parseHttpsUrl,
   parseInstant,
   isDj,
+  isPhotographer,
   rankOf,
   rejectDjIfGuestOff,
   rejectPhotographer,
@@ -3422,10 +3423,8 @@ function assertPlainObject(value: unknown, field: string): void {
  * (src/lib/gallery/sections.ts), so a moved ceremony takes its photos with it,
  * unless staff named one on approval (`eventOverride`).
  *
- * Approval-first: `visible` starts false and only `moderateGalleryPhoto`'s
- * "approve" sets it, which refuses a photo with no event. The older per-event
- * albums (`photos/{eventId}/…`, `listEventPhotos`, `setAlbumVisibility`,
- * `albumSettings`) were retired with this.
+ * A clear camera time can show a photo automatically. Staff can place
+ * waiting photos and hide shown ones.
  * ---------------------------------------------------------------------- */
 
 /**
@@ -3635,14 +3634,12 @@ export const processGalleryPhoto = onObjectFinalized(
       });
     }
 
-    // A human already approved an official shot's preview, so it goes straight
-    // into the gallery when its camera time places it in an event. Otherwise
-    // (no event, a duplicate, no preview) it waits in the Gallery panel like a
-    // guest's photo.
-    const autoEvent =
-      official && !official.retracted && derived && !twin
+    // Match all windows first so a hidden event still counts in an overlap.
+    const matchId =
+      !official?.retracted && derived && !twin
         ? eventAt(capture.capturedAt, liveWindows(live, EVENT_START_TIMES))
         : null;
+    const autoEvent = effectiveHiddenIds(live.hiddenEventIds).includes(matchId) ? null : matchId;
 
     await ref.set({
       ...base,
@@ -3652,12 +3649,9 @@ export const processGalleryPhoto = onObjectFinalized(
       camera: capture.camera,
       sha256,
       duplicateOf: twin?.id ?? null,
-      // Approval-first: nothing reaches other guests until staff approve it
-      // (moderateGalleryPhoto "approve"), and approval needs an event, so an
-      // Uncategorized photo is never shown to guests.
       visible: autoEvent !== null,
       ...(autoEvent !== null
-        ? { moderatedAt: FieldValue.serverTimestamp(), moderatedBy: "review" }
+        ? { moderatedAt: FieldValue.serverTimestamp(), moderatedBy: official ? "review" : "auto" }
         : {}),
       eventOverride: null,
       slideshow: false,
@@ -3676,17 +3670,16 @@ const GALLERY_ACTIONS = ["approve", "hide", "star", "unstar", "delete"] as const
 type GalleryAction = (typeof GALLERY_ACTIONS)[number];
 
 /**
- * Approve, hide, star for the slideshow, or delete one photo. Couple rank
- * (`manageGallery`, decision D4): hiding a bad photo at 10pm can't wait for
- * whoever has the admin laptop. The rules deny every client write to
- * `galleryPhotos`, so this is the only way to change one.
+ * The photographer lane can hide shown photos. All other changes need
+ * manageGallery (couple and up).
  */
 export const moderateGalleryPhoto = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
-    // manageGallery = couple (3). Keep in sync with CAPABILITIES in
-    // src/lib/auth/roles.ts.
-    if (rankOf(request.auth?.token.role) < RANK.couple) {
+    const role = request.auth?.token.role;
+    const rank = rankOf(role);
+    const canHide = isPhotographer(role) || rank >= RANK.coordinator;
+    if (rank < RANK.couple && !(canHide && request.data?.action === "hide")) {
       throw new HttpsError(
         "permission-denied",
         "Only the couple can change the gallery."
@@ -3729,6 +3722,9 @@ export const moderateGalleryPhoto = onCall(
 
     switch (action as GalleryAction) {
       case "hide": {
+        if (rank < RANK.couple && photo.visible !== true) {
+          throw new HttpsError("failed-precondition", "This photo is not shown.");
+        }
         const [displayUrl, thumbUrl] = await Promise.all([
           rotateDownloadToken(bucket, photo.displayPath),
           rotateDownloadToken(bucket, photo.thumbPath),

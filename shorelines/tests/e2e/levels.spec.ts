@@ -36,6 +36,8 @@ test("Schedule: event cards, meals as plain rows, waves only between days", asyn
   await expect(page.getByTestId("schedule-event").first()).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('[data-level="hero"]')).toHaveCount(0);
   await expect(page.locator('[data-level="plain"]').first()).toContainText("Breakfast");
+  // data-day is set by a ref, so it is absent until hydration; count() does not wait.
+  await expect(page.locator("[data-day]").first()).toBeAttached({ timeout: 15_000 });
   const days = await page.locator("[data-day]").count();
   expect(days).toBeGreaterThan(1);
   await expect(page.getByTestId("day-divider")).toHaveCount(days - 1);

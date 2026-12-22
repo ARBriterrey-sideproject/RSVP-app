@@ -15,9 +15,8 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    // Guest-facing sign-in. The photographer role is the venue laptop's
-    // reviewer only, so it is NOT a guest here: polls, chat, memories, the
-    // gallery and every other guest path refuse it. Mirrors rejectPhotographer
+    // Photographers use reviewer access for shown photos. Guest features
+    // such as polls, chat and memories refuse them. Mirrors rejectPhotographer
     // in functions/src/shared.ts. roleRank() uses hasAccount(), not this.
     //
     // A DJ account may use guest features only while the couple/admin leave
@@ -50,8 +49,7 @@ service cloud.firestore {
      *   admin        4   isAdmin()
      *
      *   photographer     a lane, not a rung: ranks 0 on the ladder and passes
-     *                    only isPhotographer(), i.e. isReviewer() and the
-     *                    slideshow read.
+     *                    isPhotographer() and isReviewer().
      *   dj               a lane too: ranks 0 on the ladder and passes only
      *                    isDj(), i.e. the song queue (songRequests, songVotes).
      *
@@ -72,7 +70,7 @@ service cloud.firestore {
     /**
      * Anyone who may open the official photographers' review: the
      * photographer lane, or coordinator and up. A photographer reads
-     * officialShots and the slideshow's starred galleryPhotos, nothing else;
+     * official shots and visible, ready gallery photos;
      * every other staff rule below asks for isStaff() or more.
      */
     function isReviewer() { return isPhotographer() || isStaff(); }
@@ -410,17 +408,13 @@ service cloud.firestore {
     //  - the uploader, for their own photos in any state ("My uploads");
     //  - the couple and up, everything;
     //  - a coordinator holding a staffPhotoAccess grant, everything;
-    //  - any staff rank, photographer included, the starred photos the
-    //    slideshow plays (it may run on a coordinator's or a photographer's
-    //    laptop, and a starred photo has already been vetted);
+    //  - reviewers, all shown photos for hiding and the slideshow;
     //  - any signed-in guest, visible processed photos, once the couple have
     //    switched the gallery open in config/live.
     match /galleryPhotos/{photoId} {
-      // The slideshow branch sits outside isSignedIn() on purpose: that helper
-      // refuses the photographer role, and the photographer must reach the
-      // starred photos (and only those) to run the projector.
+      // isSignedIn() excludes photographers. Reviewers need shown photos
+      // even when the guest gallery is closed.
       allow get, list: if (isReviewer()
-            && resource.data.slideshow == true
             && resource.data.visible == true
             && resource.data.status == 'ready')
         || (isSignedIn() && (
