@@ -139,6 +139,19 @@ function isTransient(error: unknown): boolean {
   ].includes(name);
 }
 
+/**
+ * Rekognition refusing us, not the photo: a wrong or expired key, a missing
+ * permission, a collection that isn't there. Retrying at once can't help, so
+ * the photo is left "failed" until `requeueSetupFailures` sees one succeed.
+ */
+const SETUP_ERRORS = [
+  "UnrecognizedClientException",
+  "InvalidSignatureException",
+  "ExpiredTokenException",
+  "AccessDeniedException",
+  "ResourceNotFoundException",
+];
+
 /* -------------------------------------------------------------------------
  * Indexing
  * ---------------------------------------------------------------------- */
@@ -237,6 +250,7 @@ export const indexGalleryFaces = onDocumentWritten(
         faceError: FieldValue.delete(),
         faceIndexedAt: FieldValue.serverTimestamp(),
       });
+      await requeueSetupFailures();
     } catch (error) {
       if (error instanceof FaceDeletionError) {
         // IndexFaces succeeded but a delete didn't: some face ids (children's
@@ -265,6 +279,40 @@ export const indexGalleryFaces = onDocumentWritten(
   }
 );
 
+/**
+ * A photo just indexed, so the AWS setup works: give the photos an earlier
+ * setup fault left "failed" another go. Without this, replacing a bad key
+ * fixes new photos only, and every photo approved before it stays unfindable
+ * until someone presses Retry on each. Each requeued photo that succeeds calls
+ * this again, so more than one batch still drains. Never throws: the photo
+ * that got us here is already indexed.
+ */
+async function requeueSetupFailures(): Promise<void> {
+  try {
+    const failed = await db
+      .collection("galleryPhotos")
+      .where("faceStatus", "==", "failed")
+      .where("faceError", "in", SETUP_ERRORS)
+      .limit(100)
+      .get();
+    if (failed.empty) return;
+    const results = await Promise.allSettled(
+      failed.docs.map((doc) =>
+        // Only if untouched since the read: a parallel run may have requeued
+        // and claimed it already, and it must not be indexed twice.
+        doc.ref.update(
+          { faceStatus: "pending", faceAttempts: 0 },
+          { lastUpdateTime: doc.updateTime }
+        )
+      )
+    );
+    const count = results.filter((result) => result.status === "fulfilled").length;
+    logger.info("face indexing works again: requeued failed photos", { count });
+  } catch (error) {
+    logger.warn("could not requeue failed photos", { error: String(error) });
+  }
+}
+
 async function faceSearchSwitchedOn(): Promise<boolean> {
   const live = await db.collection("config").doc("live").get();
   return live.get("faceSearchEnabled") === true;
@@ -277,7 +325,13 @@ async function faceSearchSwitchedOn(): Promise<boolean> {
  * the retention date, by docs/Face_Search_Build.md's runbook.
  */
 export const backfillGalleryFaces = onDocumentWritten(
-  { document: "config/live", region: FACE_TRIGGER_REGION, timeoutSeconds: 300 },
+  {
+    document: "config/live",
+    region: FACE_TRIGGER_REGION,
+    timeoutSeconds: 300,
+    // It deletes queued faces from Rekognition before requeueing photos.
+    secrets: REKOGNITION_SECRETS,
+  },
   async (event) => {
     const before = event.data?.before?.get("faceSearchEnabled") === true;
     const after = event.data?.after?.get("faceSearchEnabled") === true;

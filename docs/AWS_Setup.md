@@ -53,6 +53,6 @@ If the first fails, run `aws login --profile <your-profile>`. If an AWS call tha
 ## Rules for contributors and for AI sessions
 
 - Never commit AWS keys, `~/.aws/*`, or anything under `.env*`. Never paste credentials into chat; sign in with `aws login`.
-- Keep Regional resources in `ap-southeast-2`.
+- Keep Regional resources in `ap-southeast-2`, except face search (Amazon Rekognition), which belongs in `ap-south-1` (Mumbai) so guests' face data is held in India.
 - Ask before creating anything that bills (Rekognition collections, S3 buckets, Lambda). Say what it is and offer to clean it up afterwards.
 - Firebase and Vercel rules in CLAUDE.md still apply: staging first, no promotion to production without the owner.

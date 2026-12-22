@@ -69,7 +69,7 @@ All the collections (`galleryFaces`, `faceDeletionQueue`, the consent, quota and
 Follow the setup doc §2. In short:
 
 1. **AWS account and budget.**
-   - Create an AWS account and region `ap-south-1`. Check that Rekognition face collections are offered there; otherwise use the nearest region and update the consent text.
+   - Create an AWS account and create the face collection in region `ap-south-1` (Mumbai). The AWS organization blocks that region until its region policy lists it. Don't say in the consent text that the data stays in India unless the AI-services opt-out below is also in place.
    - Set a **₹5,000 budget alarm before indexing anything** (§2.3).
    - Opt out of AI-services data use (§2.5).
    - Check the TPS quotas (§2.4).

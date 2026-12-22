@@ -873,6 +873,29 @@ describe("face search", { timeout: 90_000 }, () => {
     expect((await adminDb().collection("_fakeFaceIndex").doc(oldFace).get()).exists).toBe(false);
     expect(await searchFor("#1e5050")).toContain(id);
   });
+
+  it("picks up photos a bad AWS key left failed, once a photo indexes again", async () => {
+    // What staging looked like after its first key was wrong: approved photos
+    // stuck at "failed", and still stuck after the key was replaced.
+    const stranded = await approvedPhoto("#32961e");
+    const badImage = await approvedPhoto("#96321e");
+    const photos = adminDb().collection("galleryPhotos");
+    await photos.doc(stranded.id).update({
+      faceStatus: "failed",
+      faceError: "UnrecognizedClientException",
+      faceAttempts: 5,
+      faceIndexVersion: FieldValue.delete(),
+    });
+    await photos.doc(badImage.id).update({ faceStatus: "failed", faceError: "InvalidImageFormatException" });
+
+    await approvedPhoto("#1e3296");
+
+    const recovered = await photoUntil(stranded.id, (d) => d.faceStatus === "indexed");
+    expect(recovered.faceError).toBeUndefined();
+    expect(await searchFor("#32961e")).toContain(stranded.id);
+    // A photo that failed on its own account waits for staff, as before.
+    expect((await photos.doc(badImage.id).get()).get("faceStatus")).toBe("failed");
+  });
 });
 
 /* -------------------------------------------------------------------------
