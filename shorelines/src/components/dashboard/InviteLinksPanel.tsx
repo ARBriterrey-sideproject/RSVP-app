@@ -4,6 +4,7 @@ import { useState } from "react";
 import { COUPLE, rsvpHref } from "@/content/wedding";
 import type { Tier } from "@/content/wedding";
 import { qrDataUrl, useLinkQr } from "@/lib/qr";
+import { VENUE_JOIN_URL } from "@/lib/site";
 import { PanelNote } from "./panelKit";
 
 /**
@@ -42,12 +43,13 @@ function escapeHtml(value: string): string {
  *
  * One code for every guest, printed and stood around the venue on the day. It
  * isn't an RSVP link — it opens `/join`, which signs the guest in (Google, or a
- * phone code) and drops them into the live features. Error correction is high
+ * phone code) and drops them into the live features. The table-card QR in
+ * GalleryActivityPanel encodes the same address. Error correction is high
  * because a printed code gets creased, stood in sunlight and photographed at
  * an angle.
  */
 function VenueQrCard() {
-  const link = useLinkQr("/join", { width: 320, level: "H" });
+  const link = useLinkQr(VENUE_JOIN_URL, { width: 320, level: "H" });
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -129,8 +131,9 @@ function VenueQrCard() {
       </p>
       <p className="mt-0.5 font-sans text-[12px] text-driftwood-soft">
         One code for everyone, for the day itself. Guests sign in with Google
-        (or a phone code) and land in chat, photos, polls and song requests.
-        It is not an RSVP link.
+        (or a phone code) and land on Photos while it&rsquo;s open, or on Today
+        when it isn&rsquo;t. It always points at the live site, even from a test
+        dashboard. It is not an RSVP link.
       </p>
 
       <div className="mt-3 flex justify-center rounded-card bg-card p-3">
@@ -151,7 +154,7 @@ function VenueQrCard() {
       </div>
 
       <p className="mt-2 break-all rounded-card bg-card px-3 py-2 font-mono text-[12px] text-driftwood-soft">
-        {link?.url ?? "/join"}
+        {VENUE_JOIN_URL}
       </p>
 
       <div className="mt-2 flex flex-wrap gap-2">

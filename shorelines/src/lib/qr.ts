@@ -29,7 +29,7 @@ export function qrDataUrl(
 
 /**
  * An absolute link for `path` on whatever host the page is served from, and a
- * QR of it.
+ * QR of it. An already-absolute URL is used as it is.
  *
  * Both land in one piece of state on purpose: the URL is only knowable in the
  * browser, so a separate hook for it would mean a setState in an effect body
@@ -47,7 +47,7 @@ export function useLinkQr(
 
   useEffect(() => {
     let live = true;
-    const url = `${window.location.origin}${path}`;
+    const url = new URL(path, window.location.origin).href;
 
     qrDataUrl(url, { width, level })
       .then((qr) => {

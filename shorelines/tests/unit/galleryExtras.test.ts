@@ -7,7 +7,7 @@ import {
 } from "../../functions/src/galleryActivity";
 import { applyOverlay } from "../../src/content/overlay";
 import type { WeddingConfig } from "../../src/content/schema";
-import { composeQrPoster, photosQrCaption, photosQrUrl } from "../../src/lib/gallery/commonQr";
+import { composeQrPoster } from "../../src/lib/gallery/commonQr";
 
 /**
  * Gallery extras' pure parts (docs/face-search/Gallery_Extras.md): the
@@ -141,13 +141,6 @@ describe("download settings in the overlay", () => {
 });
 
 describe("the common QR", () => {
-  it("points at the Photos tab with the scan marker", () => {
-    expect(photosQrUrl("https://www.amrutashubham.com/")).toBe(
-      "https://www.amrutashubham.com/photos?src=qr"
-    );
-    expect(photosQrCaption("https://www.amrutashubham.com")).toBe("www.amrutashubham.com/photos");
-  });
-
   it("wraps the code in a print-sized poster with the caption under it", async () => {
     const qr = await QRCode.toString("https://example.test/photos?src=qr", {
       type: "svg",

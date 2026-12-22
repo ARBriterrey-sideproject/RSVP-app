@@ -1,25 +1,11 @@
 /**
- * The one QR code for every table card, sign and invitation insert (setup doc
- * §6.1.2, docs/face-search/Gallery_Extras.md). It opens the Photos tab with
- * `?src=qr`, which is how a scan is told apart from a tap on the tab bar in
- * the activity counts.
+ * The print layout of the one QR code for every table card, sign and
+ * invitation insert (setup doc §6.1.2, docs/face-search/Gallery_Extras.md).
+ * What it encodes is VENUE_JOIN_URL in src/lib/site.ts.
  *
  * Pure string work, so it's unit-tested without a browser; the dashboard
  * feeds it the SVG the `qrcode` package draws.
  */
-
-export function photosQrUrl(origin: string): string {
-  return `${origin.replace(/\/+$/, "")}/photos?src=qr`;
-}
-
-/**
- * The address printed under the code, for a guest whose camera won't scan.
- * Without the protocol or `?src=qr`: it's for typing, and a typed visit isn't
- * a scan.
- */
-export function photosQrCaption(origin: string): string {
-  return `${origin.replace(/^https?:\/\//, "").replace(/\/+$/, "")}/photos`;
-}
 
 function escapeXml(text: string): string {
   return text

@@ -280,7 +280,7 @@ export function SongQueue({
               <SongSearchForm eventId={event.id} />
             ) : (
               <Link
-                href="/join"
+                href={`/join?next=${encodeURIComponent("/today?tier=f")}`}
                 className="self-start font-sans text-[12.5px] font-medium text-coral-ink"
               >
                 {t("songRequests.signIn")}

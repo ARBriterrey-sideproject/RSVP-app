@@ -1,28 +1,8 @@
 import { JoinScreen } from "@/components/join/JoinScreen";
 import { resolveTier } from "@/content/wedding";
-
-/** Where a guest lands after signing in, when the QR doesn't say otherwise. */
-const DEFAULT_NEXT = "/today?tier=f";
-
-/**
- * `?next=` is a same-origin path or nothing: it must start with a single "/"
- * and may not be protocol-relative ("//host") or carry a backslash, which some
- * browsers treat as a slash. Anything else is the default, so the page can't be
- * turned into an open redirect.
- */
-function safeNext(value: string | string[] | undefined): string {
-  const raw = Array.isArray(value) ? value[0] : value;
-  if (
-    typeof raw !== "string" ||
-    !raw.startsWith("/") ||
-    raw.startsWith("//") ||
-    raw.includes("\\") ||
-    raw.length > 300
-  ) {
-    return DEFAULT_NEXT;
-  }
-  return raw;
-}
+import { joinDestination } from "@/lib/guest/joinDestination";
+import { resolveAsOf } from "@/lib/wedding/asOf";
+import { getLiveWeddingConfig } from "@/lib/wedding/live";
 
 /**
  * The venue QR's destination — not an RSVP. Guests scan a code on a table or
@@ -30,11 +10,16 @@ function safeNext(value: string | string[] | undefined): string {
  * account) and land inside the live features. One code serves everyone, so
  * there is no tier to carry; the post-sign-in route supplies its own.
  *
- * Deliberately no live-config read: nothing here depends on times or events.
+ * The live config is read because the couple open the gallery from the
+ * dashboard, and the same printed code has to follow that.
  */
 export default async function JoinPage({ searchParams }: PageProps<"/join">) {
   const params = await searchParams;
+  const config = await getLiveWeddingConfig();
   return (
-    <JoinScreen next={safeNext(params.next)} tier={resolveTier(params.tier)} />
+    <JoinScreen
+      next={joinDestination(params.next, config, resolveAsOf(params.asOf))}
+      tier={resolveTier(params.tier)}
+    />
   );
 }

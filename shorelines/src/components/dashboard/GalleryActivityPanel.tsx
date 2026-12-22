@@ -17,7 +17,8 @@
 import { useCallback, useEffect, useState } from "react";
 import QRCode from "qrcode";
 import { getGalleryAnalytics, type GalleryAnalytics } from "@/lib/firebase/galleryExtras";
-import { composeQrPoster, photosQrCaption, photosQrUrl } from "@/lib/gallery/commonQr";
+import { composeQrPoster } from "@/lib/gallery/commonQr";
+import { VENUE_JOIN_URL } from "@/lib/site";
 import { PanelNote } from "./panelKit";
 
 const STATUS_LABELS: Record<string, string> = {
@@ -297,33 +298,30 @@ function Empty({ children }: { children: React.ReactNode }) {
 }
 
 /**
- * The one QR for every table card and sign. Built from this page's own
- * origin, so it points at whichever site the couple are signed in to — check
- * that's the live address before printing a batch.
+ * The one QR for every table card and sign: the same address as the venue QR
+ * in InviteLinksPanel, laid out for print.
  */
 function CommonQr() {
-  const [poster, setPoster] = useState<{ svg: string; url: string } | null>(null);
+  const [poster, setPoster] = useState<string | null>(null);
   const [error, setError] = useState(false);
 
   useEffect(() => {
-    const origin = window.location.origin;
-    const url = photosQrUrl(origin);
-    QRCode.toString(url, { type: "svg", errorCorrectionLevel: "H", margin: 4 })
+    QRCode.toString(VENUE_JOIN_URL, { type: "svg", errorCorrectionLevel: "H", margin: 4 })
       .then((qr) =>
-        setPoster({
-          url,
-          svg: composeQrPoster(qr, {
+        setPoster(
+          composeQrPoster(qr, {
             heading: "Scan to find your photos",
-            address: photosQrCaption(origin),
-          }),
-        })
+            // For typing, when a camera won't scan.
+            address: VENUE_JOIN_URL.replace("https://", ""),
+          })
+        )
       )
       .catch(() => setError(true));
   }, []);
 
   function download() {
     if (!poster) return;
-    const blob = new Blob([poster.svg], { type: "image/svg+xml" });
+    const blob = new Blob([poster], { type: "image/svg+xml" });
     const href = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = href;
@@ -338,8 +336,9 @@ function CommonQr() {
     <section className="rounded-card bg-card px-4 py-4">
       <h3 className="font-sans text-[14px] font-medium text-driftwood">The table-card QR</h3>
       <p className="mt-0.5 font-sans text-[12px] leading-snug text-driftwood-soft">
-        One code for every table card, sign and insert. It opens the Photos tab,
-        and each scan counts toward &ldquo;Guests via the QR&rdquo; above. Print
+        One code for every table card, sign and insert. Guests sign in, then
+        land on Photos while it&rsquo;s open (or on Today when it isn&rsquo;t). Those
+        who land on Photos count toward &ldquo;Guests via the QR&rdquo; above. Print
         it dark on a plain light background, at least 3 cm a side. Test it on an
         iPhone, an Android phone and inside WhatsApp before printing a batch.
       </p>
@@ -349,12 +348,12 @@ function CommonQr() {
         <div className="mt-3 flex items-center gap-4">
           {/* eslint-disable-next-line @next/next/no-img-element -- a local data URI */}
           <img
-            src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(poster.svg)}`}
-            alt={`QR code for ${poster.url}`}
+            src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(poster)}`}
+            alt={`QR code for ${VENUE_JOIN_URL}`}
             className="h-32 w-auto rounded-[6px] bg-white"
           />
           <div className="min-w-0">
-            <p className="break-all font-sans text-[12px] text-driftwood-soft">{poster.url}</p>
+            <p className="break-all font-sans text-[12px] text-driftwood-soft">{VENUE_JOIN_URL}</p>
             <button
               type="button"
               onClick={download}

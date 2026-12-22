@@ -12,7 +12,7 @@ Branch `feat/gallery-extras`, on top of the single gallery (`docs/Single_Gallery
 |---|---|---|
 | 6.1.1 event log | `gallery_events` table, `log_event()` on an autocommit connection | `galleryEvents/{auto}`, a **rules-validated direct client `create`** (`src/lib/firebase/galleryExtras.ts` `logGalleryEvent`), plus a server-side `logGalleryEvent` in `functions/src/galleryExtras.ts` for full-size downloads |
 | face searches | `search_log` | `faceSearchLog/{auto}`, written by the face-search module; **only read** here |
-| 6.1.2 common QR | `segno` on the command line | The dashboard's "Gallery activity" panel draws it with the installed `qrcode` package (error correction H) and downloads a print-ready SVG; `/photos?src=qr` logs `qr_open` once per tab session |
+| 6.1.2 common QR | `segno` on the command line | The dashboard's "Gallery activity" panel draws it with the installed `qrcode` package (error correction H) and downloads a print-ready SVG; the code points at `https://amrutashubham.com/join`, which opens `/photos?src=qr` while the galleries are open; that page logs `qr_open` once per tab session |
 | 6.1.3 download control | `gallery_settings` row, `/api/photos/{id}/download` returning a presigned URL | Two `config/live` flags, `downloadsEnabled` (default **on**) and `originalDownloads` (default **off**), couple rank, through `updateWeddingLive`. Web size = the existing 2048 px display copy, fetched as a blob. Full size = the `getGalleryDownload` callable, returning a Firebase download-token URL |
 | zip of favourites | `/api/favourites/zip` | **Not built** (the brief said skip it; the spec says cut it first) |
 | 6.1.4 favourites | `favourites` table, `on delete cascade` | `galleryFavourites/{uid}_{photoId}`, direct client create/delete checked by rules; `onGalleryPhotoDeleted` trigger is the cascade |
@@ -76,11 +76,9 @@ Favourites are keyed to the uid. A guest who hearts photos anonymously on `/phot
 
 ## 4. The table-card QR
 
-The Gallery activity panel shows the code for `${window.location.origin}/photos?src=qr` and a **Download SVG for print** button: 60 mm wide, error correction H, a 4-module quiet zone, dark on white, with "Scan to find your photos" and the address under it. The printed address is `<host>/photos`, without `?src=qr`: it's for typing, and a typed visit isn't a scan.
+The Gallery activity panel shows the code for `https://amrutashubham.com/join` and a **Download SVG for print** button: 60 mm wide, error correction H, a 4-module quiet zone, dark on white, with "Scan to find your photos" and the address under it. The printed address is `amrutashubham.com/join`.
 
-**Download it from the production dashboard.** The code uses the page's own origin, so one downloaded from a local or preview dashboard points there.
-
-Anonymous sign-in already happens on `/photos`, so no `next=` redirect was needed (the spec's open-redirect concern doesn't arise).
+`/join` signs the guest in, then opens `/photos?src=qr` while the galleries are open and `/today` otherwise. Where it leads is decided by the page, so the printed code never has to change. The address is fixed in `src/lib/site.ts`: a code downloaded from a staging or local dashboard still points at the live site.
 
 Before printing a batch, test it on a recent iPhone, a mid-range Android phone and inside WhatsApp's in-app browser (setup doc §6.1.6).
 
