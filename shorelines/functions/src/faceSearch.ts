@@ -525,8 +525,14 @@ export async function runFaceHousekeeping(now = Date.now()): Promise<{
   const lastSweep = state.lastSweepAt instanceof Timestamp ? state.lastSweepAt.toMillis() : 0;
   let swept: { faces: number; matches: number } | null = null;
   if (legacy > 0 || now - lastSweep >= SWEEP_EVERY_MS) {
-    swept = await sweepFaceData(now);
-    await scanStateRef().set({ lastSweepAt: Timestamp.fromMillis(now) }, { merge: true });
+    // A sweep that fails (an outage, a missing ListFaces permission) is
+    // retried on the next run; it must not hold up the re-checks below.
+    try {
+      swept = await sweepFaceData(now);
+      await scanStateRef().set({ lastSweepAt: Timestamp.fromMillis(now) }, { merge: true });
+    } catch (error) {
+      logger.error("face data sweep failed; the next run retries", { error: String(error) });
+    }
   }
   const requeued = faceSearchActive(await liveConfig(), now) ? await catchUpRescan(now) : 0;
   return { legacy, swept, requeued };
