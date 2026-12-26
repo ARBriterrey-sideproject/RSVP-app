@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { FieldValue } from "firebase-admin/firestore";
+import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import { adminApp, adminDb, callFunction, forgedToken, freshUid, PROJECT_ID } from "./env";
 
@@ -482,12 +482,18 @@ describe("updateWeddingLive — gallery settings", () => {
 });
 
 /* -------------------------------------------------------------------------
- * Face search (functions/src/faceSearch.ts). Under the emulator the face
- * index is FakeFaceIndex: one "face" per image, matched by average colour,
- * so each case uses its own colour far (> 40 units) from every other one.
+ * Face search, opt-in (functions/src/faceSearch.ts, consent v3). Under the
+ * emulator the face index is FakeFaceIndex: a "face" is an image's average
+ * colour, `_fakeFaceAges/{photoId or uid}` says how many faces (side by side)
+ * and how old, and `_fakeFaceCalls` logs every comparison. Each case uses its
+ * own colour, far (> 40 units) from every other case's, because every
+ * enrolled guest stays in the shared collection for the rest of the file.
  * ---------------------------------------------------------------------- */
 
-describe("face search", { timeout: 90_000 }, () => {
+type FaceSearchLib = typeof import("../../functions/src/faceSearch");
+const faceLib = () => functionsRequire("./lib/faceSearch.js") as FaceSearchLib;
+
+describe("face search", { timeout: 180_000 }, () => {
   const verified = () => {
     const uid = freshUid("guest");
     return { uid, token: forgedToken(uid, { firebase: { sign_in_provider: "phone", identities: {} } }) };
@@ -502,27 +508,40 @@ describe("face search", { timeout: 90_000 }, () => {
     return data.toString("base64");
   }
 
-  async function faceSettled(id: string, timeoutMs = 25_000): Promise<FirebaseFirestore.DocumentData> {
+  /** Waits for a photo document to satisfy a condition. */
+  async function photoUntil(
+    id: string,
+    done: (data: FirebaseFirestore.DocumentData) => boolean,
+    timeoutMs = 60_000
+  ): Promise<FirebaseFirestore.DocumentData> {
     const ref = adminDb().collection("galleryPhotos").doc(id);
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       const data = (await ref.get()).data();
-      const status = data?.faceStatus;
-      if (status && status !== "indexing" && status !== "pending") return data!;
+      if (data && done(data)) return data;
       await new Promise((resolve) => setTimeout(resolve, 300));
     }
-    throw new Error(`galleryPhotos/${id} was never face-indexed`);
+    throw new Error(`galleryPhotos/${id} never reached the expected state`);
   }
 
-  /** An approved, face-indexed photo of one colour. */
-  async function approvedPhoto(color: string, eventId = "wedding") {
+  const checked = (d: FirebaseFirestore.DocumentData) =>
+    d.faceStatus !== undefined && d.faceStatus !== "pending" && d.faceStatus !== "scanning";
+  const faceSettled = (id: string) => photoUntil(id, checked);
+
+  /** An approved, face-checked photo of one colour; `ages` says who is in it. */
+  async function approvedPhoto(color: string, opts: { eventId?: string; ages?: number[] } = {}) {
     const owner = freshUid("guest");
     const id = photoId();
     await upload(owner, id, await jpeg(null, { width: 320, height: 240 }, color));
     await settled(id);
+    if (opts.ages) await adminDb().collection("_fakeFaceAges").doc(id).set({ ages: opts.ages });
     // Same-coloured fixtures are flagged as duplicates, and a duplicate can't be approved.
     await adminDb().collection("galleryPhotos").doc(id).update({ duplicateOf: null });
-    const res = await callFunction("moderateGalleryPhoto", { photoId: id, action: "approve", eventId }, couple());
+    const res = await callFunction(
+      "moderateGalleryPhoto",
+      { photoId: id, action: "approve", eventId: opts.eventId ?? "wedding" },
+      couple()
+    );
     expect(res.status).toBe(200);
     return { id, owner, doc: await faceSettled(id) };
   }
@@ -534,19 +553,52 @@ describe("face search", { timeout: 90_000 }, () => {
       .set({ galleryOpen: true, faceSearchEnabled: true, hiddenEventIds: ["mehendi"], ...extra });
   }
 
-  async function consent(token: string) {
-    const res = await callFunction("acceptFaceSearchConsent", { version: "v2", adult: true }, token);
+  async function optIn(token: string) {
+    const res = await callFunction("acceptFaceSearchConsent", { version: "v3", adult: true }, token);
     expect(res.status).toBe(200);
   }
 
-  type Found = { confident: { id: string }[]; possible: { id: string }[] };
+  /** Opts a fresh verified adult in and stores their face from a selfie of `color`. */
+  async function enrolledGuest(color: string) {
+    const guest = verified();
+    await optIn(guest.token);
+    const res = await callFunction("enrolFace", { image: await selfie(color) }, guest.token);
+    expect(res.status, JSON.stringify(res.error)).toBe(200);
+    return guest;
+  }
+
+  type Mine = {
+    enrolled: boolean;
+    checking: boolean;
+    confident: { id: string }[];
+    possible: { id: string }[];
+  };
+  async function myPhotos(token: string) {
+    const res = await callFunction<Mine>("getMyFacePhotos", {}, token);
+    expect(res.status, JSON.stringify(res.error)).toBe(200);
+    return {
+      ...res.result!,
+      confidentIds: res.result!.confident.map((p) => p.id),
+      possibleIds: res.result!.possible.map((p) => p.id),
+    };
+  }
+
   const reasonOf = (res: { error?: unknown }) =>
     (res.error as { details?: { reason?: string } } | undefined)?.details?.reason;
+  const consentOf = (uid: string) => adminDb().collection("faceSearchConsents").doc(uid).get();
+  const facesOf = async (uid: string) =>
+    (await adminDb().collection("_fakeFaceIndex").where("uid", "==", uid).get()).docs.map((d) => d.id);
+  const matchesFor = async (field: "uid" | "photoId", value: string) =>
+    (await adminDb().collection("faceMatches").where(field, "==", value).get()).docs.map((d) => d.data());
+  const comparisonsOf = async (photoId: string) =>
+    (await adminDb().collection("_fakeFaceCalls").where("key", "==", photoId).get()).size;
+  const scanState = () => adminDb().collection("faceSearchState").doc("scan");
 
   beforeAll(async () => {
-    // FakeFaceIndex is one shared collection; earlier runs' faces would match.
-    const old = await adminDb().collection("_fakeFaceIndex").get();
-    await Promise.all(old.docs.map((doc) => doc.ref.delete()));
+    // The fake collection and its bookkeeping are shared; earlier runs' faces would match.
+    for (const name of ["_fakeFaceIndex", "_fakeFaceCalls", "faceSearchConsents", "faceMatches", "faceSearchState"]) {
+      await adminDb().recursiveDelete(adminDb().collection(name));
+    }
     await openSearch();
   });
 
@@ -554,209 +606,351 @@ describe("face search", { timeout: 90_000 }, () => {
     await adminDb().collection("config").doc("live").delete().catch(() => {});
   });
 
-  it("indexes an automatically shown photo on the ready write", async () => {
+  /* ---- checking gallery photos ---------------------------------------- */
+
+  it("checks an automatically shown photo on the ready write, and keeps nothing for a face that matches no one", async () => {
+    const before = (await adminDb().collection("_fakeFaceIndex").get()).size;
     const id = photoId();
     const bytes = await jpeg({ make: "Canon", taken: "2026:12:30 11:20:00" }, { width: 320, height: 240 }, "#915723");
     await upload(freshUid("guest"), id, bytes);
-    expect(await faceSettled(id)).toMatchObject({ visible: true, moderatedBy: "auto", faceStatus: "indexed" });
+    const doc = await faceSettled(id);
+    expect(doc).toMatchObject({
+      visible: true,
+      moderatedBy: "auto",
+      faceStatus: "scanned",
+      faceCount: 1,
+      faceMinorsSkipped: 0,
+      faceScanVersion: 3,
+      faceBoxesVersion: 3,
+    });
+    expect(doc.faceBoxes).toHaveLength(1);
+    // Nobody opted in looks like this: no match, and no face stored for it.
+    expect(await matchesFor("photoId", id)).toEqual([]);
+    expect((await adminDb().collection("_fakeFaceIndex").get()).size).toBe(before);
   });
 
-  it("waits for approval before indexing an unplaced photo", async () => {
+  it("waits for approval before checking an unplaced photo, and records a faceless one as such", async () => {
     const owner = freshUid("guest");
     const id = photoId();
     await upload(owner, id, await jpeg(null, { width: 320, height: 240 }, "#c81e64"));
     const waiting = await settled(id);
     expect(waiting.faceStatus).toBeUndefined();
     await new Promise((resolve) => setTimeout(resolve, 1500));
-    expect((await adminDb().collection("galleryFaces").doc(id).get()).exists).toBe(false);
+    expect((await adminDb().collection("galleryPhotos").doc(id).get()).get("faceStatus")).toBeUndefined();
 
     await callFunction("moderateGalleryPhoto", { photoId: id, action: "approve", eventId: "wedding" }, couple());
-    const indexed = await faceSettled(id);
-    expect(indexed.faceStatus).toBe("indexed");
-    expect(indexed.faceCount).toBe(1);
-    const faces = (await adminDb().collection("galleryFaces").doc(id).get()).get("faceIds");
-    expect(faces).toHaveLength(1);
+    expect(await faceSettled(id)).toMatchObject({ faceStatus: "scanned", faceCount: 1 });
 
     // A photo with no usable face is recorded as such, not retried forever.
     const blank = await approvedPhoto("#fafafa");
-    expect(blank.doc.faceStatus).toBe("no_faces");
-    expect(blank.doc.faceCount).toBe(0);
+    expect(blank.doc).toMatchObject({ faceStatus: "no_faces", faceCount: 0 });
   });
 
-  it("indexes nothing while the switch is off, and catches up when it goes on", async () => {
+  it("checks nothing while the switch is off, and catches up when it goes on", async () => {
     await openSearch({ faceSearchEnabled: false });
-    const owner = freshUid("guest");
     const id = photoId();
-    await upload(owner, id, await jpeg(null, { width: 320, height: 240 }, "#64c81e"));
+    await upload(freshUid("guest"), id, await jpeg(null, { width: 320, height: 240 }, "#64c81e"));
     await settled(id);
     await callFunction("moderateGalleryPhoto", { photoId: id, action: "approve", eventId: "wedding" }, couple());
     await new Promise((resolve) => setTimeout(resolve, 2000));
     expect((await adminDb().collection("galleryPhotos").doc(id).get()).get("faceStatus")).toBeUndefined();
 
     await openSearch();
-    expect((await faceSettled(id)).faceStatus).toBe("indexed");
+    expect((await faceSettled(id)).faceStatus).toBe("scanned");
   });
 
-  it("refuses anonymous guests, a closed switch and a guest who hasn't consented", async () => {
-    const image = await selfie("#c81e64");
-    expect((await callFunction("findMyPhotos", { image })).error?.status).toBe("UNAUTHENTICATED");
-    const anon = await callFunction("findMyPhotos", { image }, anonymous());
+  /* ---- opting in, and the selfie --------------------------------------- */
+
+  it("opts in only a verified adult, to the current notice, and stores no face by itself", async () => {
+    expect(
+      (await callFunction("acceptFaceSearchConsent", { version: "v3", adult: true })).error?.status
+    ).toBe("UNAUTHENTICATED");
+    const anon = await callFunction("acceptFaceSearchConsent", { version: "v3", adult: true }, anonymous());
     expect(anon.error?.status).toBe("UNAUTHENTICATED");
     expect(reasonOf(anon)).toBe("verify_phone");
-    expect((await callFunction("acceptFaceSearchConsent", { version: "v2", adult: true }, anonymous())).error?.status).toBe(
-      "UNAUTHENTICATED"
-    );
 
     const guest = verified();
-    await openSearch({ faceSearchEnabled: false });
-    const paused = await callFunction("findMyPhotos", { image }, guest.token);
-    expect(reasonOf(paused)).toBe("paused");
-
-    await openSearch();
-    const noConsent = await callFunction("findMyPhotos", { image }, guest.token);
-    expect(noConsent.error?.status).toBe("FAILED_PRECONDITION");
-    expect(reasonOf(noConsent)).toBe("consent_required");
-
-    const stale = await callFunction("acceptFaceSearchConsent", { version: "v0" }, guest.token);
+    // v2's notice described a different arrangement; agreeing to it is no answer to this one.
+    const stale = await callFunction("acceptFaceSearchConsent", { version: "v2", adult: true }, guest.token);
     expect(stale.error?.status).toBe("INVALID_ARGUMENT");
-  });
-
-  it("won't record consent without the adult confirmation, and stores it with the current version", async () => {
-    const guest = verified();
-    const record = () => adminDb().collection("faceSearchConsents").doc(guest.uid).get();
-
-    for (const body of [{ version: "v2" }, { version: "v2", adult: false }, { version: "v2", adult: "yes" }]) {
+    for (const body of [{ version: "v3" }, { version: "v3", adult: false }, { version: "v3", adult: "yes" }]) {
       const refused = await callFunction("acceptFaceSearchConsent", body, guest.token);
       expect(refused.error?.status).toBe("INVALID_ARGUMENT");
       expect(reasonOf(refused)).toBe("adult_required");
     }
-    expect((await record()).exists).toBe(false);
+    expect((await consentOf(guest.uid)).exists).toBe(false);
 
-    const ok = await callFunction("acceptFaceSearchConsent", { version: "v2", adult: true }, guest.token);
-    expect(ok.status).toBe(200);
-    const saved = await record();
-    expect(saved.get("version")).toBe("v2");
+    await optIn(guest.token);
+    const saved = await consentOf(guest.uid);
+    expect(saved.get("version")).toBe("v3");
     expect(saved.get("adult")).toBe(true);
+    expect(saved.get("faceId")).toBeUndefined();
+    expect(await facesOf(guest.uid)).toEqual([]);
+    // Opted in but no selfie yet: nothing to show, nothing being checked.
+    expect(await myPhotos(guest.token)).toMatchObject({ enrolled: false, checking: false, confident: [], possible: [] });
   });
 
-  it("treats a consent given under the old version (or without the adult flag) as none", async () => {
+  it("refuses a selfie from an anonymous guest, while paused, or before opting in to this notice", async () => {
+    const image = await selfie("#b4b41e");
+    expect((await callFunction("enrolFace", { image })).error?.status).toBe("UNAUTHENTICATED");
+    const anon = await callFunction("enrolFace", { image }, anonymous());
+    expect(reasonOf(anon)).toBe("verify_phone");
+
+    const guest = verified();
+    await openSearch({ faceSearchEnabled: false });
+    expect(reasonOf(await callFunction("enrolFace", { image }, guest.token))).toBe("paused");
+    expect(reasonOf(await callFunction("getMyFacePhotos", {}, guest.token))).toBe("paused");
+
     await openSearch();
-    const image = await selfie("#c81e64");
+    const none = await callFunction("enrolFace", { image }, guest.token);
+    expect(none.error?.status).toBe("FAILED_PRECONDITION");
+    expect(reasonOf(none)).toBe("consent_required");
+    expect(reasonOf(await callFunction("getMyFacePhotos", {}, guest.token))).toBe("consent_required");
 
-    const oldVersion = verified();
-    await adminDb()
-      .collection("faceSearchConsents")
-      .doc(oldVersion.uid)
-      .set({ version: "v1", acceptedAt: new Date() });
-    const first = await callFunction("findMyPhotos", { image }, oldVersion.token);
-    expect(first.error?.status).toBe("FAILED_PRECONDITION");
-    expect(reasonOf(first)).toBe("consent_required");
-
-    const noFlag = verified();
-    await adminDb()
-      .collection("faceSearchConsents")
-      .doc(noFlag.uid)
-      .set({ version: "v2", acceptedAt: new Date() });
-    const second = await callFunction("findMyPhotos", { image }, noFlag.token);
-    expect(second.error?.status).toBe("FAILED_PRECONDITION");
-    expect(reasonOf(second)).toBe("consent_required");
+    // A record from v2's notice (or one without the adult confirmation) counts as none.
+    for (const record of [{ version: "v2", adult: true }, { version: "v3" }]) {
+      await adminDb().collection("faceSearchConsents").doc(guest.uid).set(record);
+      expect(reasonOf(await callFunction("enrolFace", { image }, guest.token))).toBe("consent_required");
+    }
+    await adminDb().collection("faceSearchConsents").doc(guest.uid).delete();
+    expect(await facesOf(guest.uid)).toEqual([]);
   });
 
-  it("deletes children's faces at indexing and keeps only the adult's", async () => {
-    const owner = freshUid("guest");
-    const id = photoId();
-    await upload(owner, id, await jpeg(null, { width: 320, height: 240 }, "#3c64c8"));
-    await settled(id);
-    // The fake index reads its simulated ages from here; set before approval triggers indexing.
-    await adminDb().collection("_fakeFaceAges").doc(id).set({ ages: [30, 7] });
-    await adminDb().collection("galleryPhotos").doc(id).update({ duplicateOf: null });
-    const res = await callFunction("moderateGalleryPhoto", { photoId: id, action: "approve", eventId: "wedding" }, couple());
-    expect(res.status).toBe(200);
+  it("stores one face for an adult's selfie, refuses a child's or a faceless one, and replaces it on a retake", async () => {
+    const guest = verified();
+    await optIn(guest.token);
 
-    const doc = await faceSettled(id);
-    expect(doc.faceStatus).toBe("indexed");
-    expect(doc.faceCount).toBe(1);
-    expect(doc.faceMinorsSkipped).toBe(1);
-    const recorded = (await adminDb().collection("galleryFaces").doc(id).get()).get("faceIds");
-    expect(recorded).toHaveLength(1);
-    const inCollection = await adminDb().collection("_fakeFaceIndex").where("photoId", "==", id).get();
-    expect(inCollection.docs.map((d) => d.id)).toEqual(recorded);
+    const blank = await callFunction("enrolFace", { image: await selfie("#ffffff") }, guest.token);
+    expect(blank.error?.status).toBe("INVALID_ARGUMENT");
+    expect(reasonOf(blank)).toBe("no_face");
 
-    // A photo of only children leaves nothing searchable.
-    const kids = freshUid("guest");
-    const kidsId = photoId();
-    await upload(kids, kidsId, await jpeg(null, { width: 320, height: 240 }, "#c8643c"));
-    await settled(kidsId);
-    await adminDb().collection("_fakeFaceAges").doc(kidsId).set({ ages: [6, 11] });
-    await adminDb().collection("galleryPhotos").doc(kidsId).update({ duplicateOf: null });
-    await callFunction("moderateGalleryPhoto", { photoId: kidsId, action: "approve", eventId: "wedding" }, couple());
-    const kidsDoc = await faceSettled(kidsId);
-    expect(kidsDoc.faceStatus).toBe("no_faces");
-    expect(kidsDoc.faceCount).toBe(0);
-    expect(kidsDoc.faceMinorsSkipped).toBe(2);
-    expect((await adminDb().collection("_fakeFaceIndex").where("photoId", "==", kidsId).get()).size).toBe(0);
+    // Children's faces are left out: a selfie that looks under 18 is refused and its face deleted.
+    await adminDb().collection("_fakeFaceAges").doc(guest.uid).set({ ages: [14] });
+    const child = await callFunction("enrolFace", { image: await selfie("#b4b41e") }, guest.token);
+    expect(child.error?.status).toBe("FAILED_PRECONDITION");
+    expect(reasonOf(child)).toBe("minor_face");
+    expect(await facesOf(guest.uid)).toEqual([]);
+    expect((await consentOf(guest.uid)).get("faceId")).toBeUndefined();
+
+    await adminDb().collection("_fakeFaceAges").doc(guest.uid).delete();
+    const ok = await callFunction("enrolFace", { image: await selfie("#b4b41e") }, guest.token);
+    expect(ok.status).toBe(200);
+    const first = await consentOf(guest.uid);
+    expect(first.get("enrolled")).toBe(true);
+    expect(first.get("enrollingAt")).toBeUndefined();
+    expect(await facesOf(guest.uid)).toEqual([first.get("faceId")]);
+    expect((await scanState().get()).get("lastEnrolledAt")).toBeTruthy();
+
+    // A retake replaces the face: still exactly one, and the old one is gone.
+    expect((await callFunction("enrolFace", { image: await selfie("#1e1e64") }, guest.token)).status).toBe(200);
+    const second = await consentOf(guest.uid);
+    expect(second.get("faceId")).not.toBe(first.get("faceId"));
+    expect(await facesOf(guest.uid)).toEqual([second.get("faceId")]);
   });
 
-  it("finds approved photos in two confidence tiers, and nothing hidden", async () => {
+  it("stops a guest at the hourly limit of selfie attempts", async () => {
+    const guest = verified();
+    await optIn(guest.token);
+    const quota = adminDb().collection("faceSearchQuota").doc(guest.uid);
+    await quota.set({ windowStart: new Date(), attempts: 15 });
+    const limited = await callFunction("enrolFace", { image: await selfie("#1e1e64") }, guest.token);
+    expect(limited.error?.status).toBe("RESOURCE_EXHAUSTED");
+    expect(reasonOf(limited)).toBe("rate_limited");
+
+    // An hour on, the window starts again.
+    await quota.set({ windowStart: new Date(Date.now() - 61 * 60 * 1000), attempts: 15 });
+    expect((await callFunction("enrolFace", { image: await selfie("#ffffff") }, guest.token)).error?.status).toBe(
+      "INVALID_ARGUMENT"
+    );
+  });
+
+  /* ---- finding an opted-in guest's photos ------------------------------ */
+
+  it("finds an opted-in guest's photos in two tiers, and nothing hidden or under a hidden event", async () => {
+    const guest = await enrolledGuest("#1ec8b4");
+    const stranger = await enrolledGuest("#c8321e");
+
     const shown = await approvedPhoto("#1ec8b4");
     const hidden = await approvedPhoto("#1ec8b4");
     await callFunction("moderateGalleryPhoto", { photoId: hidden.id, action: "hide" }, couple());
-    const atHiddenEvent = await approvedPhoto("#1ec8b4", "mehendi");
+    const atHiddenEvent = await approvedPhoto("#1ec8b4", { eventId: "mehendi" });
+    // ~30 units off: below the confident threshold, above the floor.
+    const near = await approvedPhoto("#1ec8d2");
 
-    const guest = verified();
-    await openSearch();
-    await consent(guest.token);
-
-    const exact = await callFunction<Found>("findMyPhotos", { image: await selfie("#1ec8b4") }, guest.token);
-    expect(exact.status).toBe(200);
-    const confident = exact.result!.confident.map((photo) => photo.id);
-    expect(confident).toContain(shown.id);
-    expect(confident).not.toContain(hidden.id);
-    expect(confident).not.toContain(atHiddenEvent.id);
-    expect(exact.result!.possible.map((photo) => photo.id)).not.toContain(shown.id);
+    const mine = await myPhotos(guest.token);
+    expect(mine.enrolled).toBe(true);
+    expect(mine.confidentIds).toContain(shown.id);
+    expect(mine.confidentIds).not.toContain(hidden.id);
+    expect(mine.confidentIds).not.toContain(atHiddenEvent.id);
+    expect(mine.possibleIds).toContain(near.id);
+    expect(mine.possibleIds).not.toContain(shown.id);
     // Never anything that identifies a face or a score.
-    expect(Object.keys(exact.result!.confident[0]).sort()).toEqual(
+    expect(Object.keys(mine.confident[0]).sort()).toEqual(
       ["capturedAt", "credit", "displayUrl", "eventId", "height", "id", "thumbUrl", "width"].sort()
     );
 
-    // ~30 units off: below the confident threshold, above the floor.
-    const near = await callFunction<Found>("findMyPhotos", { image: await selfie("#1ec8d2") }, guest.token);
-    expect(near.result!.confident.map((photo) => photo.id)).not.toContain(shown.id);
-    expect(near.result!.possible.map((photo) => photo.id)).toContain(shown.id);
+    // Someone else opted in sees none of them.
+    const theirs = await myPhotos(stranger.token);
+    for (const id of [shown.id, near.id]) {
+      expect([...theirs.confidentIds, ...theirs.possibleIds]).not.toContain(id);
+    }
 
-    // A blank selfie: "no face", and it doesn't use up a search.
-    const before = (await adminDb().collection("faceSearchQuota").doc(guest.uid).get()).get("searches");
-    const blank = await callFunction("findMyPhotos", { image: await selfie("#ffffff") }, guest.token);
-    expect(blank.error?.status).toBe("INVALID_ARGUMENT");
-    expect(reasonOf(blank)).toBe("no_face");
-    expect((await adminDb().collection("faceSearchQuota").doc(guest.uid).get()).get("searches")).toBe(before);
+    // A match is a guest, a photo and a score — nothing about the face.
+    const [match] = await matchesFor("photoId", shown.id);
+    expect(Object.keys(match).sort()).toEqual(["matchedAt", "photoId", "similarity", "uid"]);
+    expect(match.uid).toBe(guest.uid);
 
     // The log carries counts only.
     const logs = await adminDb().collection("faceSearchLog").where("uid", "==", guest.uid).get();
-    expect(logs.size).toBe(2);
+    expect(logs.size).toBe(1);
     expect(Object.keys(logs.docs[0].data()).sort()).toEqual(["createdAt", "matches", "threshold", "uid"]);
   });
 
-  it("stops a guest at the hourly limit", async () => {
-    const guest = verified();
-    await openSearch();
-    await consent(guest.token);
-    await adminDb()
-      .collection("faceSearchQuota")
-      .doc(guest.uid)
-      .set({ windowStart: new Date(), searches: 10, attempts: 10 });
-    const limited = await callFunction("findMyPhotos", { image: await selfie("#1ec8b4") }, guest.token);
-    expect(limited.error?.status).toBe("RESOURCE_EXHAUSTED");
+  it("leaves children's faces out: never compared, never matched, and the adult beside them still found", async () => {
+    const parent = await enrolledGuest("#3c64c8");
 
-    // An hour on, the window starts again.
-    await adminDb()
-      .collection("faceSearchQuota")
-      .doc(guest.uid)
-      .set({ windowStart: new Date(Date.now() - 61 * 60 * 1000), searches: 10, attempts: 10 });
-    await openSearch();
-    const again = await callFunction("findMyPhotos", { image: await selfie("#1ec8b4") }, guest.token);
-    expect(again.status).toBe(200);
+    const family = await approvedPhoto("#3c64c8", { ages: [34, 7] });
+    expect(family.doc).toMatchObject({ faceStatus: "scanned", faceCount: 1, faceMinorsSkipped: 1 });
+    expect(family.doc.faceBoxes).toHaveLength(1);
+    // Two faces in the photo, one comparison: the adult's.
+    expect(await comparisonsOf(family.id)).toBe(1);
+    expect((await myPhotos(parent.token)).confidentIds).toContain(family.id);
+
+    const kids = await approvedPhoto("#3c64c8", { ages: [6, 11] });
+    expect(kids.doc).toMatchObject({ faceStatus: "no_faces", faceCount: 0, faceMinorsSkipped: 2 });
+    expect(await comparisonsOf(kids.id)).toBe(0);
+    expect(await matchesFor("photoId", kids.id)).toEqual([]);
+    expect((await myPhotos(parent.token)).confidentIds).not.toContain(kids.id);
   });
+
+  it("records a match only for the face a guest's consent names", async () => {
+    const guest = await enrolledGuest("#1e6496");
+    const faceId = (await consentOf(guest.uid)).get("faceId");
+    await adminDb().collection("faceSearchConsents").doc(guest.uid).update({ faceId: "not-their-face" });
+
+    const photo = await approvedPhoto("#1e6496");
+    expect(await comparisonsOf(photo.id)).toBe(1);
+    expect(await matchesFor("photoId", photo.id)).toEqual([]);
+
+    await adminDb().collection("faceSearchConsents").doc(guest.uid).update({ faceId });
+    expect((await callFunction("rescanGalleryFaces", { photoId: photo.id }, couple())).status).toBe(200);
+    await photoUntil(photo.id, (d) => d.faceStatus === "scanned" && d.faceBoxesVersion === 3);
+    expect((await myPhotos(guest.token)).confidentIds).toContain(photo.id);
+  });
+
+  it("catches a guest up on photos checked before they opted in, without looking for faces again", async () => {
+    const early = await approvedPhoto("#7896c8");
+    expect(early.doc.faceStatus).toBe("scanned");
+    // Were the photo looked at for faces again, this would make it two.
+    await adminDb().collection("_fakeFaceAges").doc(early.id).set({ ages: [30, 30] });
+
+    const late = await enrolledGuest("#7896c8");
+    expect((await myPhotos(late.token)).confidentIds).not.toContain(early.id);
+
+    // Not run again within the batching window; run once it has passed.
+    await scanState().set({ rescanStartedAt: Timestamp.fromMillis(Date.now() - 5 * 60_000) }, { merge: true });
+    expect((await faceLib().runFaceHousekeeping()).requeued).toBe(0);
+    await scanState().set({ rescanStartedAt: Timestamp.fromMillis(Date.now() - 3 * 60 * 60_000) }, { merge: true });
+    const run = await faceLib().runFaceHousekeeping();
+    expect(run.requeued).toBeGreaterThan(0);
+
+    await photoUntil(early.id, (d) => (d.faceScannedAt?.toMillis?.() ?? 0) > early.doc.faceScannedAt.toMillis() && checked(d));
+    const after = (await adminDb().collection("galleryPhotos").doc(early.id).get()).data()!;
+    expect(after.faceCount).toBe(1);
+    expect((await myPhotos(late.token)).confidentIds).toContain(early.id);
+
+    // Covered now: the next run finds nothing to do.
+    expect((await faceLib().runFaceHousekeeping()).requeued).toBe(0);
+  });
+
+  /* ---- "Delete my data" and the sweep ---------------------------------- */
+
+  it("Delete my data withdraws consent and deletes the face, matches, limits and log, even while paused", async () => {
+    const guest = await enrolledGuest("#e05a96");
+    const photo = await approvedPhoto("#e05a96");
+    expect((await myPhotos(guest.token)).confidentIds).toContain(photo.id);
+    expect(await facesOf(guest.uid)).toHaveLength(1);
+
+    await openSearch({ faceSearchEnabled: false });
+    const res = await callFunction<{ ok: boolean; version: null; deleted: boolean }>(
+      "acceptFaceSearchConsent",
+      { withdraw: true },
+      guest.token
+    );
+    expect(res.result).toEqual({ ok: true, version: null, deleted: true });
+    expect((await consentOf(guest.uid)).exists).toBe(false);
+    expect(await facesOf(guest.uid)).toEqual([]);
+    expect(await matchesFor("uid", guest.uid)).toEqual([]);
+    expect((await adminDb().collection("faceSearchQuota").doc(guest.uid).get()).exists).toBe(false);
+    expect((await adminDb().collection("faceSearchLog").where("uid", "==", guest.uid).get()).size).toBe(0);
+
+    // Nothing left to delete the second time.
+    const again = await callFunction<{ deleted: boolean }>("acceptFaceSearchConsent", { withdraw: true }, guest.token);
+    expect(again.result?.deleted).toBe(false);
+
+    // Checked again, the photo matches no one.
+    await openSearch();
+    expect((await callFunction("rescanGalleryFaces", { photoId: photo.id }, couple())).status).toBe(200);
+    await photoUntil(photo.id, (d) => d.faceStatus === "scanned" && d.faceBoxesVersion === 3);
+    expect(await matchesFor("photoId", photo.id)).toEqual([]);
+  });
+
+  it("the sweep deletes a face a failed delete left behind, stray faces and orphaned matches", async () => {
+    const guest = await enrolledGuest("#5ac85a");
+    await adminDb().collection("_fakeFaceFaults").doc(guest.uid).set({ failDeletes: 1, mode: "throw" });
+    const res = await callFunction<{ deleted: boolean }>("acceptFaceSearchConsent", { withdraw: true }, guest.token);
+    expect(res.result?.deleted).toBe(true);
+    // The record is gone at once (so nothing can match them); the face outlived the failed delete.
+    expect((await consentOf(guest.uid)).exists).toBe(false);
+    expect(await facesOf(guest.uid)).toHaveLength(1);
+
+    const stray = await adminDb().collection("_fakeFaceIndex").add({ uid: "nobody-opted-in", signature: [1, 2, 3] });
+    const orphan = await adminDb().collection("faceMatches").add({ uid: "nobody-opted-in", photoId: "gone", similarity: 99 });
+
+    await scanState().set({ lastSweepAt: Timestamp.fromMillis(Date.now() - 2 * 60 * 60_000) }, { merge: true });
+    const run = await faceLib().runFaceHousekeeping();
+    expect(run.swept?.faces).toBeGreaterThanOrEqual(2);
+    expect(run.swept?.matches).toBeGreaterThanOrEqual(1);
+    expect(await facesOf(guest.uid)).toEqual([]);
+    expect((await stray.get()).exists).toBe(false);
+    expect((await orphan.get()).exists).toBe(false);
+
+    // Hourly, not every 15 minutes.
+    expect((await faceLib().runFaceHousekeeping()).swept).toBeNull();
+  });
+
+  it("retires v2's data: gallery faces, old consents, and photos indexed under it", async () => {
+    const { id } = await approvedPhoto("#e6e6a0");
+    const photos = adminDb().collection("galleryPhotos");
+    await photos.doc(id).update({
+      faceStatus: "indexed",
+      faceIndexVersion: 2,
+      faceBoxes: FieldValue.delete(),
+      faceBoxesVersion: FieldValue.delete(),
+      faceScanVersion: FieldValue.delete(),
+      faceScannedAt: FieldValue.delete(),
+    });
+    const v2Face = await adminDb().collection("_fakeFaceIndex").add({ photoId: id, signature: [230, 230, 160] });
+    await adminDb().collection("galleryFaces").doc(id).set({ faceIds: [v2Face.id], indexedAt: new Date() });
+    await adminDb().collection("faceDeletionQueue").doc("old").set({ faceIds: ["x"], createdAt: new Date() });
+    const oldConsent = verified();
+    await adminDb().collection("faceSearchConsents").doc(oldConsent.uid).set({ version: "v2", adult: true });
+
+    const run = await faceLib().runFaceHousekeeping();
+    expect(run.legacy).toBeGreaterThanOrEqual(4);
+    expect((await adminDb().collection("galleryFaces").count().get()).data().count).toBe(0);
+    expect((await adminDb().collection("faceDeletionQueue").count().get()).data().count).toBe(0);
+    expect((await consentOf(oldConsent.uid)).exists).toBe(false);
+    // No consent names v2's gallery face, so the sweep that follows deletes it.
+    expect((await v2Face.get()).exists).toBe(false);
+
+    const redone = await photoUntil(id, (d) => d.faceScanVersion === 3 && checked(d));
+    expect(redone.faceStatus).toBe("scanned");
+    expect(redone.faceIndexVersion).toBeUndefined();
+    expect((await faceLib().runFaceHousekeeping()).legacy).toBe(0);
+  });
+
+  /* ---- staff and guest controls ---------------------------------------- */
 
   it("lets a verified guest hide a photo of themselves, rotating its links", async () => {
     const { id, doc } = await approvedPhoto("#7832c8");
@@ -773,179 +967,27 @@ describe("face search", { timeout: 90_000 }, () => {
     expect((await fetch(doc.displayUrl)).status).not.toBe(200);
   });
 
-  it("deletes a photo's faces with the photo, and lets the couple re-index", async () => {
-    const { id } = await approvedPhoto("#c8a01e");
-    const [faceId] = (await adminDb().collection("galleryFaces").doc(id).get()).get("faceIds") as string[];
+  it("drops a photo's matches with the photo, and lets only the couple re-check it", async () => {
+    const guest = await enrolledGuest("#64329e");
+    const { id } = await approvedPhoto("#64329e");
+    expect(await matchesFor("photoId", id)).toHaveLength(1);
 
-    expect((await callFunction("reindexGalleryFaces", { photoId: id }, coordinator())).error?.status).toBe(
+    expect((await callFunction("rescanGalleryFaces", { photoId: id }, coordinator())).error?.status).toBe(
       "PERMISSION_DENIED"
     );
-    expect((await callFunction("reindexGalleryFaces", { photoId: id }, couple())).status).toBe(200);
-    const redone = await faceSettled(id);
-    expect(redone.faceStatus).toBe("indexed");
-    const [newFaceId] = (await adminDb().collection("galleryFaces").doc(id).get()).get("faceIds") as string[];
-    expect(newFaceId).not.toBe(faceId);
-    expect((await adminDb().collection("_fakeFaceIndex").doc(faceId).get()).exists).toBe(false);
+    expect((await callFunction("rescanGalleryFaces", { photoId: id }, couple())).status).toBe(200);
+    await photoUntil(id, (d) => d.faceStatus === "scanned" && d.faceBoxesVersion === 3);
+    expect((await myPhotos(guest.token)).confidentIds).toContain(id);
 
     await callFunction("moderateGalleryPhoto", { photoId: id, action: "delete" }, couple());
     const deadline = Date.now() + 15_000;
-    while (Date.now() < deadline && (await adminDb().collection("galleryFaces").doc(id).get()).exists) {
+    while (Date.now() < deadline && (await matchesFor("photoId", id)).length) {
       await new Promise((resolve) => setTimeout(resolve, 300));
     }
-    expect((await adminDb().collection("galleryFaces").doc(id).get()).exists).toBe(false);
-    expect((await adminDb().collection("_fakeFaceIndex").doc(newFaceId).get()).exists).toBe(false);
+    expect(await matchesFor("photoId", id)).toEqual([]);
   });
 
-  /* ---- children's faces that outlive a failed DeleteFaces ------------- */
-
-  /** Waits for a photo document to satisfy a condition (faceSettled would
-   * return at once for a photo already sitting in "failed"). */
-  async function photoUntil(
-    id: string,
-    done: (data: FirebaseFirestore.DocumentData) => boolean,
-    timeoutMs = 25_000
-  ): Promise<FirebaseFirestore.DocumentData> {
-    const ref = adminDb().collection("galleryPhotos").doc(id);
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      const data = (await ref.get()).data();
-      if (data && done(data)) return data;
-      await new Promise((resolve) => setTimeout(resolve, 300));
-    }
-    throw new Error(`galleryPhotos/${id} never reached the expected state`);
-  }
-
-  /** Approves a fresh photo of one colour with simulated ages and a fault on DeleteFaces. */
-  async function approveWithFault(
-    color: string,
-    ages: number[],
-    fault: { failDeletes: number; mode: "throw" | "partial" }
-  ) {
-    const owner = freshUid("guest");
-    const id = photoId();
-    await upload(owner, id, await jpeg(null, { width: 320, height: 240 }, color));
-    await settled(id);
-    await adminDb().collection("_fakeFaceAges").doc(id).set({ ages });
-    await adminDb().collection("_fakeFaceFaults").doc(id).set(fault);
-    await adminDb().collection("galleryPhotos").doc(id).update({ duplicateOf: null });
-    const res = await callFunction("moderateGalleryPhoto", { photoId: id, action: "approve", eventId: "wedding" }, couple());
-    expect(res.status).toBe(200);
-    return { id, doc: await faceSettled(id) };
-  }
-
-  async function searchFor(color: string): Promise<string[]> {
-    const guest = verified();
-    await openSearch();
-    await consent(guest.token);
-    const res = await callFunction<Found>("findMyPhotos", { image: await selfie(color) }, guest.token);
-    expect(res.status).toBe(200);
-    return [...res.result!.confident, ...res.result!.possible].map((photo) => photo.id);
-  }
-
-  const faceDocsOf = async (id: string) =>
-    (await adminDb().collection("_fakeFaceIndex").where("photoId", "==", id).get()).docs.map((d) => d.id).sort();
-
-  it("when DeleteFaces fails outright: errors the photo, queues every face id, never returns it, and clears it on the next attempt", async () => {
-    const { id, doc } = await approveWithFault("#c81eb4", [30, 7], { failDeletes: 1, mode: "throw" });
-    expect(doc.faceStatus).toBe("failed");
-    expect(doc.faceIndexVersion).toBeUndefined();
-
-    // The adult and the child both sit in the collection, and the queue names both.
-    const stuck = await faceDocsOf(id);
-    expect(stuck).toHaveLength(2);
-    const queued = await adminDb().collection("faceDeletionQueue").doc(id).get();
-    expect(queued.exists).toBe(true);
-    expect(Object.keys(queued.data()!).sort()).toEqual(["createdAt", "faceIds"]);
-    expect([...(queued.get("faceIds") as string[])].sort()).toEqual(stuck);
-    // Nothing was recorded as searchable.
-    expect((await adminDb().collection("galleryFaces").doc(id).get()).exists).toBe(false);
-
-    // In between, a selfie search returns nothing for it — the child's face matches, the record doesn't.
-    expect(await searchFor("#c81eb4")).not.toContain(id);
-
-    // The next attempt drains the queue, then indexes cleanly.
-    expect((await callFunction("reindexGalleryFaces", { photoId: id }, couple())).status).toBe(200);
-    const redone = await photoUntil(id, (d) => d.faceStatus === "indexed");
-    expect(redone.faceIndexVersion).toBe(2);
-    expect(redone.faceMinorsSkipped).toBe(1);
-    expect((await adminDb().collection("faceDeletionQueue").doc(id).get()).exists).toBe(false);
-    const remaining = await faceDocsOf(id);
-    expect(remaining).toHaveLength(1);
-    for (const old of stuck) expect(remaining).not.toContain(old);
-    expect((await adminDb().collection("galleryFaces").doc(id).get()).get("faceIds")).toEqual(remaining);
-    expect(await searchFor("#c81eb4")).toContain(id);
-  });
-
-  it("when DeleteFaces only partly succeeds: keeps what is still stuck in the queue, and finishes it later", async () => {
-    const { id, doc } = await approveWithFault("#1e1ec8", [30, 7, 6, 5], { failDeletes: 1, mode: "partial" });
-    expect(doc.faceStatus).toBe("failed");
-
-    // One of the three children went; two children and the adult are left.
-    const stuck = await faceDocsOf(id);
-    expect(stuck).toHaveLength(3);
-    const queued = await adminDb().collection("faceDeletionQueue").doc(id).get();
-    expect([...(queued.get("faceIds") as string[])].sort()).toEqual(stuck);
-    expect(await searchFor("#1e1ec8")).not.toContain(id);
-
-    expect((await callFunction("reindexGalleryFaces", { photoId: id }, couple())).status).toBe(200);
-    await photoUntil(id, (d) => d.faceStatus === "indexed");
-    expect((await adminDb().collection("faceDeletionQueue").doc(id).get()).exists).toBe(false);
-    const remaining = await faceDocsOf(id);
-    expect(remaining).toHaveLength(1);
-    for (const old of stuck) expect(remaining).not.toContain(old);
-    expect(await searchFor("#1e1ec8")).toContain(id);
-  });
-
-  it("ignores a matched face that was never recorded for that photo", async () => {
-    const { id } = await approvedPhoto("#1ec864");
-    expect(await searchFor("#1ec864")).toContain(id);
-
-    const ref = adminDb().collection("galleryFaces").doc(id);
-    const recorded = (await ref.get()).get("faceIds") as string[];
-    // The collection still holds the face and it still matches, but it isn't this photo's recorded face.
-    await ref.update({ faceIds: ["not-a-face-we-indexed"] });
-    expect(await searchFor("#1ec864")).not.toContain(id);
-    await ref.delete();
-    expect(await searchFor("#1ec864")).not.toContain(id);
-
-    await ref.set({ faceIds: recorded, indexedAt: new Date() });
-    expect(await searchFor("#1ec864")).toContain(id);
-  });
-
-  it("skips a photo that was not indexed by the current version", async () => {
-    const { id } = await approvedPhoto("#c81e1e");
-    const ref = adminDb().collection("galleryPhotos").doc(id);
-    expect((await ref.get()).get("faceIndexVersion")).toBe(2);
-    expect(await searchFor("#c81e1e")).toContain(id);
-
-    await ref.update({ faceIndexVersion: 1 });
-    expect(await searchFor("#c81e1e")).not.toContain(id);
-    await ref.update({ faceIndexVersion: FieldValue.delete() });
-    expect(await searchFor("#c81e1e")).not.toContain(id);
-
-    await ref.update({ faceIndexVersion: 2 });
-    expect(await searchFor("#c81e1e")).toContain(id);
-  });
-
-  it("backfill re-indexes a photo indexed by an older version, replacing its faces", async () => {
-    const { id } = await approvedPhoto("#1e5050");
-    const ref = adminDb().collection("galleryPhotos").doc(id);
-    const [oldFace] = (await adminDb().collection("galleryFaces").doc(id).get()).get("faceIds") as string[];
-    await ref.update({ faceIndexVersion: 1 });
-
-    // Backfill runs when the switch goes on; flip it off and on.
-    await openSearch({ faceSearchEnabled: false });
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-    await openSearch();
-    const redone = await photoUntil(id, (d) => d.faceStatus === "indexed" && d.faceIndexVersion === 2);
-    expect(redone.faceCount).toBe(1);
-    const [newFace] = (await adminDb().collection("galleryFaces").doc(id).get()).get("faceIds") as string[];
-    expect(newFace).not.toBe(oldFace);
-    expect((await adminDb().collection("_fakeFaceIndex").doc(oldFace).get()).exists).toBe(false);
-    expect(await searchFor("#1e5050")).toContain(id);
-  });
-
-  it("picks up photos a bad AWS key left failed, once a photo indexes again", async () => {
+  it("picks up photos a bad AWS key left failed, once a photo is checked again", async () => {
     // What staging looked like after its first key was wrong: approved photos
     // stuck at "failed", and still stuck after the key was replaced.
     const stranded = await approvedPhoto("#32961e");
@@ -955,15 +997,13 @@ describe("face search", { timeout: 90_000 }, () => {
       faceStatus: "failed",
       faceError: "UnrecognizedClientException",
       faceAttempts: 5,
-      faceIndexVersion: FieldValue.delete(),
     });
     await photos.doc(badImage.id).update({ faceStatus: "failed", faceError: "InvalidImageFormatException" });
 
     await approvedPhoto("#1e3296");
 
-    const recovered = await photoUntil(stranded.id, (d) => d.faceStatus === "indexed");
+    const recovered = await photoUntil(stranded.id, (d) => d.faceStatus === "scanned");
     expect(recovered.faceError).toBeUndefined();
-    expect(await searchFor("#32961e")).toContain(stranded.id);
     // A photo that failed on its own account waits for staff, as before.
     expect((await photos.doc(badImage.id).get()).get("faceStatus")).toBe("failed");
   });
@@ -1068,9 +1108,14 @@ describe("how long the gallery is kept", () => {
     const guest = forgedToken(freshUid("guest"), {
       firebase: { sign_in_provider: "phone", identities: {} },
     });
-    const search = await callFunction("findMyPhotos", { image: "aGVsbG8=" }, guest);
-    expect(search.error?.status).toBe("FAILED_PRECONDITION");
-    expect((search.error as { details?: { reason?: string } }).details?.reason).toBe("paused");
+    for (const [name, data] of [
+      ["getMyFacePhotos", {}],
+      ["enrolFace", { image: "aGVsbG8=" }],
+    ] as const) {
+      const search = await callFunction(name, data, guest);
+      expect(search.error?.status, name).toBe("FAILED_PRECONDITION");
+      expect((search.error as { details?: { reason?: string } }).details?.reason, name).toBe("paused");
+    }
 
     const id = photoId();
     await adminDb().collection("galleryPhotos").doc(id).set({
@@ -1086,5 +1131,130 @@ describe("how long the gallery is kept", () => {
     );
     expect(download.error?.status).toBe("NOT_FOUND");
     await adminDb().collection("galleryPhotos").doc(id).delete();
+  });
+});
+
+/* -------------------------------------------------------------------------
+ * The deletion dates (functions/src/faceSearch.ts runFaceRetention,
+ * functions/src/galleryRetention.ts): face data late on 29 January 2027,
+ * the gallery late on its keep-until date (30 March 2027 by default). The
+ * scheduled bodies run here directly — there's no Pub/Sub emulator. Last in
+ * the file, because each empties what it covers.
+ * ---------------------------------------------------------------------- */
+
+describe("deletion dates", { timeout: 120_000 }, () => {
+  const retentionLib = () =>
+    functionsRequire("./lib/galleryRetention.js") as typeof import("../../functions/src/galleryRetention");
+  const ist = (date: string, time: string) => Date.parse(`${date}T${time}:00+05:30`);
+  const live = () => adminDb().collection("config").doc("live");
+  const count = async (name: string) => (await adminDb().collection(name).count().get()).data().count;
+
+  /** No face check still running, so none can write a match after the purge. */
+  async function faceChecksDrained(timeoutMs = 90_000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const busy = await adminDb()
+        .collection("galleryPhotos")
+        .where("faceStatus", "in", ["pending", "scanning"])
+        .count()
+        .get();
+      if (busy.data().count === 0) return;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    throw new Error("face checks never drained");
+  }
+
+  afterAll(async () => {
+    await adminDb().collection("faceSearchState").doc("purge").delete().catch(() => {});
+    await adminDb().collection("galleryRetention").doc("purge").delete().catch(() => {});
+    await live().delete().catch(() => {});
+  });
+
+  it("deletes every piece of face data late on 29 January 2027, once, and makes none after it starts", async () => {
+    await faceChecksDrained();
+    await adminDb().collection("faceSearchState").doc("purge").delete();
+    await live().set({ galleryOpen: true, faceSearchEnabled: true });
+
+    const uid = freshUid("guest");
+    const face = await adminDb().collection("_fakeFaceIndex").add({ uid, signature: [10, 20, 30] });
+    await adminDb()
+      .collection("faceSearchConsents")
+      .doc(uid)
+      .set({ version: "v3", adult: true, faceId: face.id, enrolled: true });
+    await adminDb().collection("faceMatches").doc(`${uid}__p`).set({ uid, photoId: "p", similarity: 95 });
+    await adminDb().collection("faceSearchQuota").doc(uid).set({ attempts: 1 });
+    await adminDb().collection("faceSearchLog").add({ uid, matches: 1 });
+    await adminDb().collection("faceSearchState").doc("scan").set({ lastEnrolledAt: new Date() });
+    const id = photoId();
+    // Hidden, so no trigger touches it meanwhile.
+    await adminDb().collection("galleryPhotos").doc(id).set({
+      status: "ready",
+      visible: false,
+      faceStatus: "scanned",
+      faceBoxes: [{ left: 0, top: 0, width: 1, height: 1 }],
+      faceBoxesVersion: 3,
+      faceCount: 1,
+      faceMinorsSkipped: 1,
+      faceScanVersion: 3,
+    });
+
+    const lib = faceLib();
+    // From the start of the day, nothing new is made…
+    expect(lib.faceSearchActive({ faceSearchEnabled: true }, ist("2027-01-28", "23:59"))).toBe(true);
+    expect(lib.faceSearchActive({ faceSearchEnabled: true }, ist("2027-01-29", "00:00"))).toBe(false);
+    expect(await lib.runFaceHousekeeping(ist("2027-01-29", "00:15"))).toEqual({ legacy: 0, swept: null, requeued: 0 });
+    // …and late that evening, everything goes.
+    expect(await lib.runFaceRetention(ist("2027-01-28", "23:45"))).toBe(false);
+    expect(await lib.runFaceRetention(ist("2027-01-29", "23:45"))).toBe(true);
+
+    for (const name of ["_fakeFaceIndex", "faceSearchConsents", "faceMatches", "faceSearchQuota", "faceSearchLog"]) {
+      expect(await count(name), name).toBe(0);
+    }
+    expect((await adminDb().collection("faceSearchState").doc("scan").get()).exists).toBe(false);
+    const photo = (await adminDb().collection("galleryPhotos").doc(id).get()).data()!;
+    expect(Object.keys(photo).filter((key) => key.startsWith("face"))).toEqual([]);
+    expect((await live().get()).get("faceSearchEnabled")).toBe(false);
+
+    // Once.
+    expect(await lib.runFaceRetention(ist("2027-01-30", "23:45"))).toBe(false);
+    await adminDb().collection("galleryPhotos").doc(id).delete();
+  });
+
+  it("deletes the gallery late on its keep-until date (30 March 2027 unless an admin moved it), once", async () => {
+    await adminDb().collection("galleryRetention").doc("purge").delete();
+    await live().set({ galleryOpen: true });
+    const owner = freshUid("guest");
+    const id = photoId();
+    await upload(owner, id, await jpeg(null, { width: 320, height: 240 }, "#123456"));
+    const doc = await settled(id);
+    expect(await exists(doc.displayPath)).toBe(true);
+
+    const lib = retentionLib();
+    expect(await lib.runGalleryRetention(ist("2027-03-29", "23:45"), BUCKET)).toEqual({
+      purged: false,
+      keepUntil: "2027-03-30",
+    });
+    // An admin's extension moves the date.
+    await live().set({ galleryOpen: true, galleryKeepUntil: "2027-06-30" });
+    expect(await lib.runGalleryRetention(ist("2027-03-30", "23:45"), BUCKET)).toEqual({
+      purged: false,
+      keepUntil: "2027-06-30",
+    });
+
+    await live().set({ galleryOpen: true });
+    expect(await lib.runGalleryRetention(ist("2027-03-30", "23:45"), BUCKET)).toEqual({
+      purged: true,
+      keepUntil: "2027-03-30",
+    });
+    expect(await count("galleryPhotos")).toBe(0);
+    expect(await exists(`gallery/${owner}/${id}`)).toBe(false);
+    expect(await exists(doc.displayPath)).toBe(false);
+    expect(await exists(doc.thumbPath)).toBe(false);
+
+    // Once.
+    expect(await lib.runGalleryRetention(ist("2027-03-31", "23:45"), BUCKET)).toEqual({
+      purged: false,
+      keepUntil: "2027-03-30",
+    });
   });
 });

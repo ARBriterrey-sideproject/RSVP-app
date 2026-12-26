@@ -1,52 +1,78 @@
 /**
- * The face index behind "Find my photos" — docs/Face_Search_Build.md, built
- * from docs/rekognition-face-search-setup.md.
+ * The face index behind "Your photos" — docs/Face_Search_Build.md (v3, opt-in).
+ *
+ * What the collection holds changed in v3 (the lawyer's advice, 26 Dec 2026):
+ * it now holds **only the faces of adults who opted in**, one face per guest,
+ * made from the selfie they took when they switched face search on.
+ * `ExternalImageId` is the guest's uid. Faces in gallery photos are never
+ * stored: each photo's adult faces are cropped out and compared with the
+ * collection one at a time, and a face that matches nobody leaves nothing
+ * behind.
  *
  * Two implementations of one small interface:
  *
- * - `RekognitionFaceIndex` — Amazon Rekognition. A collection holds face
- *   feature vectors only, never our photos. `ExternalImageId` is our photoId,
- *   so a match maps straight back to a `galleryPhotos` doc.
+ * - `RekognitionFaceIndex` — Amazon Rekognition.
  * - `FakeFaceIndex` — used under the Functions emulator, which must stay
- *   offline (the `demo-` project rule). It is NOT face recognition: each image
- *   gets one "face" whose signature is its average colour, and a search
- *   matches by colour distance. That is enough to exercise every path —
- *   indexing, the two confidence tiers, "no face", deletion — against the
- *   emulator and in tests, with fixtures of plain colours.
+ *   offline (the `demo-` project rule). It is NOT face recognition: an image's
+ *   "face" is its average colour, and a search matches by colour distance.
+ *   That is enough to exercise every path — enrolment, children left out,
+ *   both confidence tiers, "no face", deletion — with plain-colour fixtures.
  *
- * Selfies never pass through anything here except as bytes in memory.
+ * Selfies and photos pass through here only as bytes in memory.
  */
 
 import {
   DeleteFacesCommand,
+  DetectFacesCommand,
   IndexFacesCommand,
   InvalidParameterException,
+  ListFacesCommand,
   RekognitionClient,
   SearchFacesByImageCommand,
 } from "@aws-sdk/client-rekognition";
-import { logger } from "firebase-functions/v2";
 import type { Firestore } from "firebase-admin/firestore";
+import { FieldValue } from "firebase-admin/firestore";
 import sharp from "sharp";
-import { faceMinAge, isMinorFace } from "./faceAge";
+import { faceMinAge, isMinorFace, type AgeRangeLike } from "./faceAge";
 
-export interface IndexedFace {
-  faceId: string;
-  confidence: number;
+/** Where a face sits in a photo, as fractions of its width and height. */
+export interface FaceBox {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
 }
 
-export interface FaceMatchResult {
-  photoId: string;
-  /** The matched face itself, so a caller can check it is one we recorded. */
+export interface DetectResult {
+  /** Adult faces only. A child's face is never returned, so never compared. */
+  adults: FaceBox[];
+  /** How many faces were estimated to be under the minimum age. A count only. */
+  minorsSkipped: number;
+}
+
+export interface EnrolResult {
+  faceId: string;
+  /** Rekognition's age estimate for the selfie, so the caller can refuse a child's. */
+  ageRange: AgeRangeLike | null;
+}
+
+export interface FaceMatch {
+  /** The opted-in guest's uid (the face's ExternalImageId). */
+  uid: string;
+  /** The guest's stored face, so a caller can check it is the one on record. */
   faceId: string;
   similarity: number;
 }
 
+export interface StoredFace {
+  faceId: string;
+  uid: string | null;
+}
+
 /**
- * Some faces could not be confirmed deleted from the collection.
- * `pendingFaceIds` is exactly the set still to be deleted — the caller must
- * persist it (faceDeletionQueue) before giving up, because nothing else
- * remembers those ids: they are biometric pointers (a child's, possibly)
- * that the collection holds and `galleryFaces` does not.
+ * Some faces could not be confirmed deleted. `pendingFaceIds` is exactly the
+ * set still there; the hourly sweep in faceSearch.ts deletes any face that no
+ * opted-in guest's record names, so nothing depends on the caller retrying.
  */
 export class FaceDeletionError extends Error {
   constructor(
@@ -58,38 +84,33 @@ export class FaceDeletionError extends Error {
   }
 }
 
-export interface IndexResult {
-  /** Adult faces kept in the collection. Empty means none were usable. */
-  faces: IndexedFace[];
-  /**
-   * How many faces were estimated to be under the minimum age and deleted
-   * again before this returned. A count only — nothing about them is kept.
-   */
-  minorsSkipped: number;
-}
-
 export interface FaceIndex {
   /**
-   * Indexes one photo's faces, keeping only adults (docs: consent D3). A
-   * child's face is never left in the collection and never returned.
+   * Finds the faces in a gallery photo with an age estimate each, and returns
+   * the adults' positions. Stores nothing. `key` is the photo id, used only by
+   * the emulator's stand-in.
    */
-  index(photoId: string, jpeg: Buffer): Promise<IndexResult>;
+  detect(key: string, jpeg: Buffer): Promise<DetectResult>;
   /**
-   * Photos whose faces match the largest face in `jpeg`, at or above
-   * `threshold` (0–100). `null` when the selfie has no usable face.
+   * Stores the largest face in a selfie as the guest's face. `null` when the
+   * selfie has no usable face.
    */
-  search(jpeg: Buffer, threshold: number): Promise<FaceMatchResult[] | null>;
+  enrol(uid: string, jpeg: Buffer): Promise<EnrolResult | null>;
   /**
-   * Deletes the faces. Throws `FaceDeletionError` naming every id that is not
-   * confirmed gone (a face already absent counts as gone).
+   * Compares the largest face in `crop` (one face cut out of a gallery photo)
+   * with the stored faces. `null` when the crop holds no usable face.
    */
+  searchFace(key: string, crop: Buffer, threshold: number): Promise<FaceMatch[] | null>;
+  /** Throws `FaceDeletionError` naming every id not confirmed gone. */
   deleteFaces(faceIds: string[]): Promise<void>;
+  /** Every face in the collection, for the sweep. */
+  listFaces(): Promise<StoredFace[]>;
+  /** Empties the collection: the retention date, or a test reset. */
+  deleteAll(): Promise<void>;
 }
 
-/** Rekognition's own ceiling per IndexFaces call. */
-const MAX_FACES_PER_PHOTO = 100;
-/** Per SearchFacesByImage call; one guest rarely appears in more. */
-const MAX_MATCHES = 1000;
+/** One gallery face can match more than one guest (relatives who look alike). */
+const MAX_MATCHES_PER_FACE = 5;
 /** DeleteFaces takes at most this many ids per call. */
 const DELETE_BATCH = 4096;
 
@@ -108,76 +129,70 @@ export class RekognitionFaceIndex implements FaceIndex {
         accessKeyId: options.accessKeyId,
         secretAccessKey: options.secretAccessKey,
       },
-      // Adaptive retry backs off on throttling, which is the main failure
-      // mode when hundreds of photos are approved at once.
+      // Adaptive retry backs off on throttling, the main failure mode when
+      // hundreds of photos are checked at once.
       retryMode: "adaptive",
       maxAttempts: 8,
     });
   }
 
-  async index(photoId: string, jpeg: Buffer): Promise<IndexResult> {
+  async detect(_key: string, jpeg: Buffer): Promise<DetectResult> {
+    const result = await this.client.send(
+      new DetectFacesCommand({ Image: { Bytes: jpeg }, Attributes: ["AGE_RANGE"] })
+    );
+    const minAge = faceMinAge();
+    const adults: FaceBox[] = [];
+    let minorsSkipped = 0;
+    for (const face of result.FaceDetails ?? []) {
+      const box = face.BoundingBox;
+      if (!box || box.Width == null || box.Height == null) continue;
+      if (isMinorFace(face.AgeRange, minAge)) {
+        minorsSkipped += 1;
+        continue;
+      }
+      adults.push({
+        left: box.Left ?? 0,
+        top: box.Top ?? 0,
+        width: box.Width,
+        height: box.Height,
+      });
+    }
+    return { adults, minorsSkipped };
+  }
+
+  async enrol(uid: string, jpeg: Buffer): Promise<EnrolResult | null> {
     const result = await this.client.send(
       new IndexFacesCommand({
         CollectionId: this.collectionId,
         Image: { Bytes: jpeg },
-        ExternalImageId: photoId,
-        MaxFaces: MAX_FACES_PER_PHOTO,
+        ExternalImageId: uid,
+        MaxFaces: 1,
         QualityFilter: "AUTO",
-        // IndexFaces can't skip faces, so ask for the age estimate and delete
-        // the children's faces below. (The client retries throttling itself.)
         DetectionAttributes: ["AGE_RANGE"],
       })
     );
-    const minAge = faceMinAge();
-    const faces: IndexedFace[] = [];
-    const minorIds: string[] = [];
-    let noAgeEstimate = 0;
-    for (const record of result.FaceRecords ?? []) {
-      const faceId = record.Face?.FaceId;
-      if (!faceId) continue;
-      const range = record.FaceDetail?.AgeRange;
-      if (range?.Low == null || range?.High == null) noAgeEstimate += 1;
-      if (isMinorFace(range, minAge)) minorIds.push(faceId);
-      else faces.push({ faceId, confidence: record.Face?.Confidence ?? 0 });
-    }
-    if (noAgeEstimate) {
-      // Treated as a child (fail closed) — worth knowing if it ever isn't rare.
-      logger.warn("Rekognition returned faces with no age estimate; treated as minors", {
-        photoId,
-        count: noAgeEstimate,
-      });
-    }
-    if (minorIds.length) {
-      try {
-        await this.deleteFaces(minorIds);
-      } catch (error) {
-        // Whatever was indexed in this call is now unrecorded: the children's
-        // faces that survived, and the adults' too (the caller will discard
-        // this attempt and index again). Hand every one of them back.
-        const stuck = error instanceof FaceDeletionError ? error.pendingFaceIds : minorIds;
-        throw new FaceDeletionError([...stuck, ...faces.map((face) => face.faceId)], error);
-      }
-    }
-    return { faces, minorsSkipped: minorIds.length };
+    const record = result.FaceRecords?.[0];
+    const faceId = record?.Face?.FaceId;
+    if (!faceId) return null;
+    return { faceId, ageRange: record?.FaceDetail?.AgeRange ?? null };
   }
 
-  async search(jpeg: Buffer, threshold: number): Promise<FaceMatchResult[] | null> {
+  async searchFace(_key: string, crop: Buffer, threshold: number): Promise<FaceMatch[] | null> {
     try {
       const result = await this.client.send(
         new SearchFacesByImageCommand({
           CollectionId: this.collectionId,
-          Image: { Bytes: jpeg },
-          MaxFaces: MAX_MATCHES,
+          Image: { Bytes: crop },
+          MaxFaces: MAX_MATCHES_PER_FACE,
           FaceMatchThreshold: threshold,
           QualityFilter: "AUTO",
         })
       );
       return (result.FaceMatches ?? []).flatMap((match) =>
-        match.Face?.ExternalImageId
-          && match.Face.FaceId
+        match.Face?.ExternalImageId && match.Face.FaceId
           ? [
               {
-                photoId: match.Face.ExternalImageId,
+                uid: match.Face.ExternalImageId,
                 faceId: match.Face.FaceId,
                 similarity: match.Similarity ?? 0,
               },
@@ -185,7 +200,7 @@ export class RekognitionFaceIndex implements FaceIndex {
           : []
       );
     } catch (error) {
-      // Rekognition's way of saying "no usable face in that selfie".
+      // Rekognition's way of saying "no usable face in that image".
       if (error instanceof InvalidParameterException) return null;
       throw error;
     }
@@ -221,10 +236,57 @@ export class RekognitionFaceIndex implements FaceIndex {
     }
     if (pending.length) throw new FaceDeletionError(pending, cause);
   }
+
+  async listFaces(): Promise<StoredFace[]> {
+    const out: StoredFace[] = [];
+    let token: string | undefined;
+    do {
+      const page = await this.client.send(
+        new ListFacesCommand({ CollectionId: this.collectionId, MaxResults: 4096, NextToken: token })
+      );
+      for (const face of page.Faces ?? []) {
+        if (face.FaceId) out.push({ faceId: face.FaceId, uid: face.ExternalImageId ?? null });
+      }
+      token = page.NextToken;
+    } while (token);
+    return out;
+  }
+
+  /**
+   * Empties the collection face by face rather than deleting it, so the
+   * runtime identity needs no collection-admin rights (ListFaces and
+   * DeleteFaces only). An empty collection stores nothing and costs nothing;
+   * deleting it afterwards is an admin step (rekognition-collection.mjs).
+   */
+  async deleteAll(): Promise<void> {
+    const faces = await this.listFaces();
+    await this.deleteFaces(faces.map((face) => face.faceId));
+  }
 }
 
 /** Where the emulator's stand-in keeps its "collection". Never deployed to. */
 export const FAKE_FACES_COLLECTION = "_fakeFaceIndex";
+
+/**
+ * Tests and the emulator say who is in a photo (or a selfie): a doc here keyed
+ * by photo id or uid, `{ ages: [32, 7] }`, makes the fake find one face per
+ * age, side by side, all with the image's colour. Absent, there is one adult.
+ */
+export const FAKE_FACE_AGES_COLLECTION = "_fakeFaceAges";
+const FAKE_DEFAULT_AGE = 30;
+
+/**
+ * Every comparison the fake runs, `{ op: "search", key }`, so tests can prove a
+ * child's face was never compared. Emulator only.
+ */
+export const FAKE_FACE_CALLS_COLLECTION = "_fakeFaceCalls";
+
+/**
+ * Emulator-only fault injection: a doc here keyed by uid,
+ * `{ failDeletes: 1, mode }`, fails that guest's next `failDeletes` delete
+ * calls. "throw" deletes nothing; "partial" deletes the first half.
+ */
+export const FAKE_FACE_FAULTS_COLLECTION = "_fakeFaceFaults";
 
 /**
  * An image's stand-in "face": its average colour. A near-white image has no
@@ -243,65 +305,59 @@ function similarity(a: readonly number[], b: readonly number[]): number {
   return Math.max(0, 100 - distance / 2);
 }
 
-/**
- * Tests and the emulator can say who is in a photo: a doc here, keyed by
- * photoId, `{ ages: [32, 7] }`, makes the fake find one face per age (all with
- * the image's colour). Absent, a photo has one adult face. Same age rule as
- * production, so the delete-the-children path is exercised end to end.
- */
-export const FAKE_FACE_AGES_COLLECTION = "_fakeFaceAges";
-const FAKE_DEFAULT_AGE = 30;
-
-/**
- * Emulator-only fault injection, so tests can make a delete fail the way
- * Rekognition can: a doc here keyed by photoId, `{ failDeletes: 1, mode }`,
- * fails that photo's next `failDeletes` delete calls. "throw" deletes
- * nothing and throws; "partial" deletes the first half and reports the rest
- * as refused. Data-driven because the emulator runs in another process.
- */
-export const FAKE_FACE_FAULTS_COLLECTION = "_fakeFaceFaults";
-
 export class FakeFaceIndex implements FaceIndex {
   constructor(private readonly db: Firestore) {}
 
-  async index(photoId: string, jpeg: Buffer): Promise<IndexResult> {
-    const sig = await signature(jpeg);
-    if (!sig) return { faces: [], minorsSkipped: 0 };
-    const hint = await this.db.collection(FAKE_FACE_AGES_COLLECTION).doc(photoId).get();
+  private async ages(key: string): Promise<number[]> {
+    const hint = await this.db.collection(FAKE_FACE_AGES_COLLECTION).doc(key).get();
     const ages: unknown = hint.get("ages");
-    const list = Array.isArray(ages) ? ages.map(Number) : [FAKE_DEFAULT_AGE];
-    const minAge = faceMinAge();
-    const faces: IndexedFace[] = [];
-    const minorIds: string[] = [];
-    // Rekognition's real call indexes everything, then the minors are deleted
-    // in a second step; mirror that so the delete can fail in between.
-    for (const age of list) {
-      const ref = this.db.collection(FAKE_FACES_COLLECTION).doc();
-      await ref.set({ photoId, signature: sig });
-      if (isMinorFace({ Low: age, High: age }, minAge)) minorIds.push(ref.id);
-      else faces.push({ faceId: ref.id, confidence: 99 });
-    }
-    if (minorIds.length) {
-      try {
-        await this.deleteFaces(minorIds);
-      } catch (error) {
-        const stuck = error instanceof FaceDeletionError ? error.pendingFaceIds : minorIds;
-        throw new FaceDeletionError([...stuck, ...faces.map((face) => face.faceId)], error);
-      }
-    }
-    return { faces, minorsSkipped: minorIds.length };
+    return Array.isArray(ages) && ages.length ? ages.map(Number) : [FAKE_DEFAULT_AGE];
   }
 
-  async search(jpeg: Buffer, threshold: number): Promise<FaceMatchResult[] | null> {
+  async detect(key: string, jpeg: Buffer): Promise<DetectResult> {
+    if (!(await signature(jpeg))) return { adults: [], minorsSkipped: 0 };
+    const ages = await this.ages(key);
+    const minAge = faceMinAge();
+    const adults: FaceBox[] = [];
+    let minorsSkipped = 0;
+    ages.forEach((age, i) => {
+      if (isMinorFace({ Low: age, High: age }, minAge)) {
+        minorsSkipped += 1;
+        return;
+      }
+      // Side by side, each a column of the photo.
+      adults.push({ left: i / ages.length, top: 0, width: 1 / ages.length, height: 1 });
+    });
+    return { adults, minorsSkipped };
+  }
+
+  async enrol(uid: string, jpeg: Buffer): Promise<EnrolResult | null> {
     const sig = await signature(jpeg);
     if (!sig) return null;
-    const all = await this.db.collection(FAKE_FACES_COLLECTION).get();
-    return all.docs.flatMap((doc) => {
-      const score = similarity(sig, doc.get("signature") as number[]);
-      return score >= threshold
-        ? [{ photoId: String(doc.get("photoId")), faceId: doc.id, similarity: score }]
-        : [];
+    const [age] = await this.ages(uid);
+    const ref = this.db.collection(FAKE_FACES_COLLECTION).doc();
+    await ref.set({ uid, signature: sig });
+    return { faceId: ref.id, ageRange: { Low: age, High: age } };
+  }
+
+  async searchFace(key: string, crop: Buffer, threshold: number): Promise<FaceMatch[] | null> {
+    await this.db.collection(FAKE_FACE_CALLS_COLLECTION).add({
+      op: "search",
+      key,
+      at: FieldValue.serverTimestamp(),
     });
+    const sig = await signature(crop);
+    if (!sig) return null;
+    const all = await this.db.collection(FAKE_FACES_COLLECTION).get();
+    return all.docs
+      .flatMap((doc) => {
+        const score = similarity(sig, doc.get("signature") as number[]);
+        return score >= threshold
+          ? [{ uid: String(doc.get("uid")), faceId: doc.id, similarity: score }]
+          : [];
+      })
+      .sort((a, b) => b.similarity - a.similarity)
+      .slice(0, MAX_MATCHES_PER_FACE);
   }
 
   async deleteFaces(faceIds: string[]): Promise<void> {
@@ -309,7 +365,7 @@ export class FakeFaceIndex implements FaceIndex {
     const refs = faceIds.map((id) => this.db.collection(FAKE_FACES_COLLECTION).doc(id));
     const docs = await this.db.getAll(...refs);
     const fault = await this.takeFault(
-      docs.flatMap((doc) => (doc.exists ? [String(doc.get("photoId"))] : []))
+      docs.flatMap((doc) => (doc.exists ? [String(doc.get("uid"))] : []))
     );
     let deletable = faceIds;
     if (fault === "throw") deletable = [];
@@ -323,10 +379,22 @@ export class FakeFaceIndex implements FaceIndex {
     }
   }
 
-  /** Consumes one injected failure for any of these photos, if one is set. */
-  private async takeFault(photoIds: string[]): Promise<"throw" | "partial" | null> {
-    for (const photoId of new Set(photoIds)) {
-      const ref = this.db.collection(FAKE_FACE_FAULTS_COLLECTION).doc(photoId);
+  async listFaces(): Promise<StoredFace[]> {
+    const all = await this.db.collection(FAKE_FACES_COLLECTION).get();
+    return all.docs.map((doc) => ({
+      faceId: doc.id,
+      uid: typeof doc.get("uid") === "string" ? (doc.get("uid") as string) : null,
+    }));
+  }
+
+  async deleteAll(): Promise<void> {
+    await this.db.recursiveDelete(this.db.collection(FAKE_FACES_COLLECTION));
+  }
+
+  /** Consumes one injected failure for any of these guests, if one is set. */
+  private async takeFault(uids: string[]): Promise<"throw" | "partial" | null> {
+    for (const uid of new Set(uids)) {
+      const ref = this.db.collection(FAKE_FACE_FAULTS_COLLECTION).doc(uid);
       const mode = await this.db.runTransaction(async (tx) => {
         const snap = await tx.get(ref);
         const remaining = Number(snap.get("failDeletes") ?? 0);
@@ -362,4 +430,32 @@ export async function workingCopy(original: Buffer, longEdge = 3000): Promise<Bu
     if (out.length <= REKOGNITION_MAX_BYTES) return out;
   }
   throw new Error("Could not make a working copy under 5 MB");
+}
+
+/** Faces smaller than this (in the working copy) are too small to compare well. */
+export const MIN_FACE_PX = 40;
+
+/**
+ * Cuts one face out of the working copy, with room around it so the face is
+ * whole and clearly the largest in the crop (SearchFacesByImage compares the
+ * largest face it finds). Small faces are scaled up so Rekognition can find
+ * them; that adds no detail, but it stops a findable face being skipped.
+ */
+export async function cropFace(
+  jpeg: Buffer,
+  size: { width: number; height: number },
+  box: FaceBox
+): Promise<Buffer> {
+  const pad = 0.4;
+  const x0 = Math.max(0, Math.floor((box.left - box.width * pad) * size.width));
+  const y0 = Math.max(0, Math.floor((box.top - box.height * pad) * size.height));
+  const x1 = Math.min(size.width, Math.ceil((box.left + box.width * (1 + pad)) * size.width));
+  const y1 = Math.min(size.height, Math.ceil((box.top + box.height * (1 + pad)) * size.height));
+  const width = Math.max(1, x1 - x0);
+  const height = Math.max(1, y1 - y0);
+  return sharp(jpeg)
+    .extract({ left: x0, top: y0, width, height })
+    .resize({ width: 320, height: 320, fit: "outside", withoutEnlargement: false })
+    .jpeg({ quality: 90 })
+    .toBuffer();
 }

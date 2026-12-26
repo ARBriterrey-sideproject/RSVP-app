@@ -3847,6 +3847,7 @@ export const getGalleryOriginal = onCall(
   }
 );
 export * from "./faceSearch";
+export * from "./galleryRetention";
 
 export * from "./galleryExtras";
 

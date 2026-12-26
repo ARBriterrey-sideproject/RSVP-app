@@ -67,7 +67,7 @@ describe("summariseGalleryActivity", () => {
     photos: [
       photo("p1"),
       photo("p2", { visible: false }),
-      photo("p3", { visible: false, reviewed: false, faceStatus: "indexed" }),
+      photo("p3", { visible: false, reviewed: false, faceStatus: "scanned" }),
       photo("p4", { status: "processing", visible: false, reviewed: false, uploadedAt: at("2026-12-30T11:00:00+05:30") }),
     ],
   });
@@ -112,7 +112,7 @@ describe("summariseGalleryActivity", () => {
       approved: 1,
       awaitingApproval: 1,
       hidden: 1,
-      faceStatus: { indexed: 1 },
+      faceStatus: { scanned: 1 },
     });
     const empty = summariseGalleryActivity({ events: [], searches: [], favourites: [], photos: [photo("x")] });
     expect(empty.pipeline.faceStatus).toBeNull();

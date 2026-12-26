@@ -367,6 +367,13 @@ export interface FaceSearchConfig {
   retainUntil: string;
   /** Who guests contact to have their data removed. Empty: "the couple". */
   contact: string;
+  /**
+   * How parents reach Andhan to have their children recognised — children's
+   * faces are left out of face search, so this is the only way in. A phone
+   * number (tel:), an email (mailto:) or a link. Empty: the notice names
+   * Andhan without a link.
+   */
+  childrenContact?: string;
 }
 
 /* -------------------------------------------------------------------------

@@ -78,11 +78,14 @@ export const weddingConfig: WeddingConfig = {
     // functions/src/shared.ts.
     keepUntil: "2027-03-30",
     // Confirmed 23 Dec 2026. The face-search retention date and contact
-    // also appear on /terms alongside the gallery date.
+    // also appear on /terms alongside the gallery date. v3 (26 Dec 2026, the
+    // lawyer's advice): opt-in, face data only for adults who switch it on.
     faceSearch: {
-      consentVersion: "v2",
+      consentVersion: "v3",
       retainUntil: "2027-01-29",
       contact: "vedha@arbriterrey.com",
+      // TODO(owner): Andhan's contact for parents (phone, email or link).
+      childrenContact: "",
     },
   },
 

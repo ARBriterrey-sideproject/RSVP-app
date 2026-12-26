@@ -56,11 +56,16 @@ export interface GalleryPhoto {
   slideshow: boolean;
   duplicateOf: string | null;
   /**
-   * Face search: set by `indexGalleryFaces` once a photo is shown. `null`
-   * before that (and always, for a photo never shown).
+   * Face search: set by `scanGalleryFaces` once a photo is shown. `null`
+   * before that (and always, for a photo never shown). "scanned" means every
+   * adult face was compared with the opted-in guests' faces; nothing about a
+   * face that matched no one is kept.
    */
-  faceStatus: "pending" | "indexing" | "indexed" | "no_faces" | "failed" | null;
+  faceStatus: "pending" | "scanning" | "scanned" | "no_faces" | "failed" | null;
+  /** Adult faces found, the ones compared. */
   faceCount: number | null;
+  /** Faces that looked under 18, left out before any comparison. */
+  faceMinorsSkipped: number | null;
   /** A guest took it down with "Hide this photo of me". */
   hiddenByGuest: boolean;
   /** "by …" — the sharer's chosen name, or the photographer's. */
@@ -73,7 +78,7 @@ export interface GalleryPhoto {
 
 const STATUSES: readonly GalleryPhotoStatus[] = ["processing", "ready", "failed", "rejected"];
 const REJECTIONS = ["closed", "limit", "too-large"] as const;
-const FACE_STATUSES = ["pending", "indexing", "indexed", "no_faces", "failed"] as const;
+const FACE_STATUSES = ["pending", "scanning", "scanned", "no_faces", "failed"] as const;
 
 function asDate(value: unknown): Date | null {
   const ts = value as Timestamp | null | undefined;
@@ -113,6 +118,7 @@ function photoFromDoc(doc: QueryDocumentSnapshot<DocumentData>): GalleryPhoto {
     duplicateOf: asString(d.duplicateOf),
     faceStatus: (FACE_STATUSES as readonly string[]).includes(d.faceStatus) ? d.faceStatus : null,
     faceCount: typeof d.faceCount === "number" ? d.faceCount : null,
+    faceMinorsSkipped: typeof d.faceMinorsSkipped === "number" ? d.faceMinorsSkipped : null,
     hiddenByGuest: typeof d.hiddenByGuest === "string",
     credit: asString(d.credit),
     thumbUrl: asString(d.thumbUrl),

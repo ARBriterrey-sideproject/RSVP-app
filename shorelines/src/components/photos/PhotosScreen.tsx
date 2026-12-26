@@ -228,9 +228,9 @@ export function PhotosScreen({
                     <FindMe
                       tier={effectiveTier}
                       downloads={downloads}
-                      consentVersion={config.photos?.faceSearch?.consentVersion ?? "v2"}
+                      consentVersion={config.photos?.faceSearch?.consentVersion ?? "v3"}
                       retainUntil={config.photos?.faceSearch?.retainUntil ?? ""}
-                      contact={config.photos?.faceSearch?.contact ?? ""}
+                      childrenContact={config.photos?.faceSearch?.childrenContact ?? ""}
                     />
                   ) : undefined
                 }

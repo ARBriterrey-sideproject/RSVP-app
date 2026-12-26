@@ -29,7 +29,7 @@ import {
   type GalleryPhoto,
 } from "@/lib/firebase/gallery";
 import { updateWeddingLive } from "@/lib/firebase/liveConfig";
-import { reindexGalleryFaces } from "@/lib/firebase/faceSearch";
+import { rescanGalleryFaces } from "@/lib/firebase/faceSearch";
 import { eventAt, groupIntoSections, placeOf, UNCATEGORIZED } from "@/lib/gallery/sections";
 import { joinInstant, splitInstant } from "@/lib/wedding/instant";
 import { Field, PanelNote, SaveBar } from "./panelKit";
@@ -399,18 +399,25 @@ function statusNote(photo: GalleryPhoto): string | null {
   return null;
 }
 
-/** Face search's view of a shown photo, for the card's small print. */
+/**
+ * Face search's view of a shown photo, for the card's small print. Only adult
+ * faces are compared with opted-in guests; faces that look under 18 are left
+ * out first, and the count of those is shown so staff can see it working.
+ */
 function faceNote(photo: GalleryPhoto): string | null {
+  const children = photo.faceMinorsSkipped
+    ? ` · ${photo.faceMinorsSkipped} ${photo.faceMinorsSkipped === 1 ? "child" : "children"} left out`
+    : "";
   switch (photo.faceStatus) {
     case "pending":
-    case "indexing":
-      return "Faces: indexing…";
-    case "indexed":
-      return `Faces: ${photo.faceCount ?? 0} searchable`;
+    case "scanning":
+      return "Faces: checking…";
+    case "scanned":
+      return `Faces: ${photo.faceCount ?? 0} adult${photo.faceCount === 1 ? "" : "s"} checked${children}`;
     case "no_faces":
-      return "Faces: none found";
+      return `Faces: no adult faces${children}`;
     case "failed":
-      return "Faces: indexing failed";
+      return "Faces: check failed";
     default:
       return null;
   }
@@ -432,7 +439,7 @@ function PhotoCard({
   caption: string;
   hint: string | null;
 }) {
-  const [busy, setBusy] = useState<GalleryAction | "original" | "reindex" | null>(null);
+  const [busy, setBusy] = useState<GalleryAction | "original" | "rescan" | null>(null);
   const [error, setError] = useState<string | null>(null);
   // "" means "go by the camera time".
   const [pick, setPick] = useState<string>(photo.eventOverride ?? "");
@@ -455,11 +462,11 @@ function PhotoCard({
     }
   }
 
-  async function reindex() {
-    setBusy("reindex");
+  async function rescan() {
+    setBusy("rescan");
     setError(null);
     try {
-      await reindexGalleryFaces(photo.id);
+      await rescanGalleryFaces(photo.id);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "That didn't work.");
     } finally {
@@ -529,7 +536,7 @@ function PhotoCard({
                 <button
                   type="button"
                   disabled={busy !== null}
-                  onClick={() => void reindex()}
+                  onClick={() => void rescan()}
                   className="font-medium text-deeptide underline underline-offset-2 disabled:opacity-40"
                 >
                   Retry

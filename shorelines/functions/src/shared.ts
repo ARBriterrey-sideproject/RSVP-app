@@ -57,6 +57,18 @@ export const DEFAULT_HIDDEN_EVENT_IDS: readonly string[] = ["mehendi"];
  */
 export const DEFAULT_GALLERY_KEEP_UNTIL = "2027-03-30";
 
+/**
+ * The day face-search data is deleted (lawyer-confirmed, 23 Dec 2026). Not
+ * movable from the dashboard: unlike the gallery, it is never extended.
+ * Mirrors `photos.faceSearch.retainUntil` in src/content/wedding.config.ts.
+ */
+export const DEFAULT_FACE_RETAIN_UNTIL = "2027-01-29";
+
+/** Today's date in India, `YYYY-MM-DD`. */
+export function indiaDate(now = Date.now()): string {
+  return new Date(now + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
 /** `config/live`'s keep-until date when valid, else the compiled default. */
 export function galleryKeepUntil(live: Record<string, unknown>): string {
   const saved = live.galleryKeepUntil;

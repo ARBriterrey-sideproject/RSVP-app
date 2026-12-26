@@ -1,8 +1,52 @@
 # Find my photos with a selfie — as built
 
-How [rekognition-face-search-setup.md](rekognition-face-search-setup.md) (the setup doc) was built on this app's stack. The setup doc assumes Postgres, FastAPI and a Python worker. This app runs on Firestore, TypeScript Cloud Functions and Firebase Storage, so every piece moved; the design (Amazon Rekognition, 90/80 thresholds, consent v1, selfie never stored) did not.
+**Current model: opt-in only (v3) — read §0 first.** How [rekognition-face-search-setup.md](rekognition-face-search-setup.md) (the setup doc) was built on this app's stack. The setup doc assumes Postgres, FastAPI and a Python worker. This app runs on Firestore, TypeScript Cloud Functions and Firebase Storage, so every piece moved; the design (Amazon Rekognition, 90/80 thresholds, consent v1, selfie never stored) did not.
 
 Built on `feat/face-search`, on top of the approval-first gallery (`feat/single-gallery`, [Single_Gallery_Plan.md](Single_Gallery_Plan.md)). Local only: nothing is deployed, and no AWS account is wired.
+
+## 0. v3: opt-in only (26 Dec 2026), which supersedes the sections below where they disagree
+
+The lawyer's review (26 Dec) changed the model. v2 indexed every adult face in every shown photo and searched the gallery with a selfie. v3 stores face data **only for adults who opt in**, and compares gallery faces with theirs.
+
+**The lawyer's five points, and where each one landed**
+
+| Point | Built as |
+|---|---|
+| 1. Children: skip faces under 18; say so; parents contact Andhan | Gallery photos go through `DetectFaces` with `AGE_RANGE`. A face whose estimated age-range midpoint is under `FACE_MIN_AGE` (18) is dropped before any comparison or storage, so only its count is kept (`faceMinorsSkipped`). A face with no age estimate counts as a child. A selfie that looks under 18 is refused (`minor_face`) and its face is deleted at once. The notice has a "Children's faces are left out" item and a link to Andhan (`photos.faceSearch.childrenContact` in `wedding.config.ts`, **still empty**). |
+| 2. Opt-in / opt-out; store recognition data only for those who opt in | The Rekognition collection holds one face per opted-in adult: `ExternalImageId` = uid, enrolled from a selfie by `enrolFace`. Gallery faces are cropped and compared (`SearchFacesByImage`) but never stored. A non-match leaves nothing behind. |
+| 3. Deletion dates | `purgeFaceSearchData` runs daily at 23:45 IST and does everything on/after 2027-01-29. No new face data is made from the start of that day (`faceSearchActive`). `purgeExpiredGallery` (new, `galleryRetention.ts`) does the same for the gallery on `galleryKeepUntil` (2027-03-30 by default). **The gallery purge used to be a hand-run script; it is now automatic: export the albums before 30 March.** |
+| 4. DPDP: separate notice; opt in and "Delete my data", no email | `FindMe` shows a standalone notice (what, why, how, children, how long, who handles it, your choice) with an 18+ checkbox, **Opt in**, and **Delete my data**, which is also under every later screen. Delete calls `acceptFaceSearchConsent { withdraw: true }`: the consent record goes first, then the face, matches, quota and log rows. |
+| 5. Terms paragraph 3 | `terms.gallery.b3` in all four catalogues. Nothing else on the terms page changed. |
+
+**Flow**
+
+1. Opt in: `acceptFaceSearchConsent { version: "v3", adult: true }` writes the consent record and stores no face.
+2. Selfie: `enrolFace` calls `IndexFaces` with `MaxFaces` 1, refuses minors, and records `faceId` on the consent. A retake replaces the face and drops the old matches.
+3. Each shown photo: `scanGalleryFaces` runs DetectFaces and drops minors. For each adult face it crops and calls SearchFacesByImage against the opted-in faces, then writes `faceMatches/{uid}__{photoId}` (uid, photoId, similarity, matchedAt). A match counts only if the guest's current consent names that very `faceId`. Adult face boxes (relative coordinates, no biometrics) are kept on the photo so a re-check never looks for faces again.
+4. Later opt-ins: `faceSearchHousekeeping` runs every 15 minutes and re-checks photos compared before the newest enrolment, at most every `FACE_RESCAN_MIN_MINUTES` (120). Each re-check costs one SearchFacesByImage call per adult face in the gallery.
+5. "Your photos": `getMyFacePhotos` returns the matches in two tiers (90/80), only for visible photos in a visible event. It also sets `checking` while photos are queued or a catch-up is pending.
+6. Sweep (hourly, inside housekeeping): it deletes every face that no valid consent names, and every match for a guest with no face or a missing photo. Failed deletes, interrupted selfies and v2 leftovers all end here.
+7. v2 retirement (automatic, first housekeeping run after deploy): it empties `galleryFaces` and `faceDeletionQueue`, deletes v2 consents and queues v2-indexed photos for a fresh check. The sweep then deletes v2's gallery faces from the collection.
+
+**Removed callables and triggers:** `findMyPhotos`, `indexGalleryFaces`, `reindexGalleryFaces` (replaced by `rescanGalleryFaces`). These must be deleted from each Firebase project when v3 is deployed there.
+
+**IAM for the runtime user (changed):**
+- `rekognition:DetectFaces` on `*`. DetectFaces takes no collection, so it can't be scoped to one.
+- `IndexFaces`, `SearchFacesByImage`, `DeleteFaces`, `ListFaces` and `DescribeCollection` on the one collection.
+- No `DeleteCollection`/`CreateCollection`: the 29 Jan purge lists and deletes every face instead.
+
+**Cost (ap-south-1, about $0.001 per call):**
+- DetectFaces once per shown photo.
+- One SearchFacesByImage per adult face per check.
+- One IndexFaces per selfie.
+- A catch-up re-check repeats the searches for the whole gallery, which is why it is batched.
+
+**Tests:**
+- `tests/functions/gallery.test.ts`:
+  - "face search" (17 cases): opt-in, enrolment refusals, the tiers, children never compared, consent-face binding, catch-up, Delete my data, the sweep, v2 retirement, re-check, and setup-failure recovery.
+  - "deletion dates": both purges, on the real dates.
+- `tests/unit/faceIndex.test.ts`: the Rekognition calls.
+- `tests/rules/firestore.test.ts`: the new collections are sealed.
 
 ## 1. The mapping
 

@@ -2,11 +2,14 @@
 /**
  * Deletes the whole gallery once the time the couple paid for has run out:
  * every original, display copy, thumbnail and official preview, plus the
- * `galleryPhotos`, `galleryFaces`, `galleryFavourites`, `galleryCredits` and
- * `officialShots` documents.
+ * `galleryPhotos`, `galleryFaces`, `galleryFavourites`, `galleryCredits`,
+ * `officialShots` and `faceMatches` documents.
  *
- * Nothing runs this by itself. Hand the albums over first
- * (export-gallery.mjs), then run it by hand.
+ * Since 26 Dec 2026 the scheduled `purgeExpiredGallery` function
+ * (functions/src/galleryRetention.ts) does this by itself, late on the
+ * keep-until date, India time. This script stays as the manual fallback (a
+ * dry run to see what would go, or a run if the job ever fails). Hand the
+ * albums over first (export-gallery.mjs) either way.
  *
  *   node functions/scripts/purge-gallery.mjs --bucket <name> [--delete]
  *
@@ -14,8 +17,9 @@
  * keep-until date in `config/live.galleryKeepUntil` (India time). To delete
  * earlier, an admin changes that date in the dashboard first.
  *
- * Not touched here: the Rekognition face collection
- * (rekognition-collection.mjs delete --yes), the activity log
+ * Not touched here: the Rekognition face collection (emptied on 29 Jan 2027
+ * by the scheduled `purgeFaceSearchData`; by hand, rekognition-collection.mjs
+ * delete --yes), the activity log
  * (purge-gallery-activity.mjs) and voice memories.
  *
  * Production needs Application Default Credentials and GCLOUD_PROJECT. Against
@@ -39,6 +43,7 @@ const COLLECTIONS = [
   "galleryFavourites",
   "galleryCredits",
   "officialShots",
+  "faceMatches",
 ];
 
 function args() {

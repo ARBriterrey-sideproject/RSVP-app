@@ -227,7 +227,7 @@ function Activity({ data }: { data: GalleryAnalytics }) {
         />
         {pipeline.faceStatus ? (
           <Table
-            head={["Face indexing", "Photos"]}
+            head={["Face checks", "Photos"]}
             rows={Object.entries(pipeline.faceStatus)
               .sort((a, b) => b[1] - a[1])
               .map(([status, count]) => [status, count])}

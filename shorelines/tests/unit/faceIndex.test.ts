@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { InvalidParameterException } from "../../functions/node_modules/@aws-sdk/client-rekognition";
 import { FaceDeletionError, RekognitionFaceIndex } from "../../functions/src/faceIndex";
 
 /**
@@ -25,11 +26,6 @@ function indexWith(reply: Reply) {
   );
   return { index, calls };
 }
-
-const face = (id: string, low: number | null, high: number | null) => ({
-  Face: { FaceId: id, Confidence: 99 },
-  FaceDetail: low == null || high == null ? {} : { AgeRange: { Low: low, High: high } },
-});
 
 describe("RekognitionFaceIndex.deleteFaces", () => {
   it("resolves when every face is reported deleted", async () => {
@@ -73,49 +69,105 @@ describe("RekognitionFaceIndex.deleteFaces", () => {
   });
 });
 
-describe("RekognitionFaceIndex.index", () => {
-  const reply =
-    (records: unknown[], onDelete: Reply): Reply =>
-    (command) =>
-      command.constructor.name === "IndexFacesCommand" ? { FaceRecords: records } : onDelete(command);
-
-  it("keeps adults, deletes children, and treats a face with no age estimate as a child", async () => {
-    const { index, calls } = indexWith(
-      reply([face("adult", 28, 36), face("child", 4, 9), face("unknown", null, null)], (command) => ({
-        DeletedFaces: command.input.FaceIds,
-      }))
-    );
-    const result = await index.index("photo-1", Buffer.from("x"));
-    expect(result.faces.map((f) => f.faceId)).toEqual(["adult"]);
-    expect(result.minorsSkipped).toBe(2);
-    const deletion = calls.find((c) => c.constructor.name === "DeleteFacesCommand")!;
-    expect(deletion.input.FaceIds).toEqual(["child", "unknown"]);
+describe("RekognitionFaceIndex.detect", () => {
+  const detail = (low: number | null, high: number | null, box = true) => ({
+    ...(box ? { BoundingBox: { Left: 0.1, Top: 0.2, Width: 0.3, Height: 0.4 } } : {}),
+    ...(low == null || high == null ? {} : { AgeRange: { Low: low, High: high } }),
   });
 
-  it("when a child's face can't be deleted, hands back that id and the adults' for the queue", async () => {
-    const { index } = indexWith(
-      reply([face("adult", 30, 40), face("kid-1", 5, 8), face("kid-2", 6, 9)], () => ({
-        DeletedFaces: ["kid-1"],
-        UnsuccessfulFaceDeletions: [{ FaceId: "kid-2", Reasons: ["PROVISIONED_THROUGHPUT_EXCEEDED"] }],
-      }))
-    );
-    const error = (await index.index("photo-1", Buffer.from("x")).catch((e) => e)) as FaceDeletionError;
-    expect(error).toBeInstanceOf(FaceDeletionError);
-    expect([...error.pendingFaceIds].sort()).toEqual(["adult", "kid-2"]);
+  it("asks for ages, keeps adults' boxes only, and treats a face with no age estimate as a child", async () => {
+    const { index, calls } = indexWith(() => ({
+      FaceDetails: [detail(28, 36), detail(4, 9), detail(null, null), detail(30, 40, false)],
+    }));
+    const result = await index.detect("photo-1", Buffer.from("x"));
+    expect(result.adults).toEqual([{ left: 0.1, top: 0.2, width: 0.3, height: 0.4 }]);
+    expect(result.minorsSkipped).toBe(2);
+    // Detection only: nothing is stored, so there is nothing to delete.
+    expect(calls.map((c) => c.constructor.name)).toEqual(["DetectFacesCommand"]);
+    expect(calls[0].input.Attributes).toEqual(["AGE_RANGE"]);
+    expect(calls[0].input).not.toHaveProperty("CollectionId");
   });
 });
 
-describe("RekognitionFaceIndex.search", () => {
-  it("returns the matched face id alongside the photo, and skips matches missing either", async () => {
-    const { index } = indexWith(() => ({
+describe("RekognitionFaceIndex.enrol", () => {
+  it("stores one face under the guest's uid and reports its estimated age", async () => {
+    const { index, calls } = indexWith(() => ({
+      FaceRecords: [{ Face: { FaceId: "f1" }, FaceDetail: { AgeRange: { Low: 25, High: 31 } } }],
+    }));
+    expect(await index.enrol("guest-1", Buffer.from("x"))).toEqual({
+      faceId: "f1",
+      ageRange: { Low: 25, High: 31 },
+    });
+    expect(calls[0].constructor.name).toBe("IndexFacesCommand");
+    expect(calls[0].input).toMatchObject({
+      CollectionId: "col",
+      ExternalImageId: "guest-1",
+      MaxFaces: 1,
+      DetectionAttributes: ["AGE_RANGE"],
+    });
+  });
+
+  it("returns null when the selfie has no usable face", async () => {
+    const { index } = indexWith(() => ({ FaceRecords: [] }));
+    expect(await index.enrol("guest-1", Buffer.from("x"))).toBeNull();
+  });
+});
+
+describe("RekognitionFaceIndex.searchFace", () => {
+  it("returns the matched guest and face, and skips matches missing either", async () => {
+    const { index, calls } = indexWith(() => ({
       FaceMatches: [
-        { Similarity: 97, Face: { FaceId: "f1", ExternalImageId: "photo-1" } },
-        { Similarity: 91, Face: { ExternalImageId: "photo-2" } },
+        { Similarity: 97, Face: { FaceId: "f1", ExternalImageId: "guest-1" } },
+        { Similarity: 91, Face: { ExternalImageId: "guest-2" } },
         { Similarity: 90, Face: { FaceId: "f3" } },
       ],
     }));
-    expect(await index.search(Buffer.from("x"), 80)).toEqual([
-      { photoId: "photo-1", faceId: "f1", similarity: 97 },
+    expect(await index.searchFace("photo-1", Buffer.from("x"), 80)).toEqual([
+      { uid: "guest-1", faceId: "f1", similarity: 97 },
     ]);
+    expect(calls[0].input).toMatchObject({ CollectionId: "col", FaceMatchThreshold: 80 });
+  });
+
+  it("reads Rekognition's 'no face in that image' as no comparison, and rethrows anything else", async () => {
+    const noFace = indexWith(() => {
+      throw new InvalidParameterException({ message: "no face", $metadata: {} });
+    });
+    expect(await noFace.index.searchFace("photo-1", Buffer.from("x"), 80)).toBeNull();
+    const boom = new Error("throttled");
+    const failing = indexWith(() => {
+      throw boom;
+    });
+    await expect(failing.index.searchFace("photo-1", Buffer.from("x"), 80)).rejects.toBe(boom);
+  });
+});
+
+describe("RekognitionFaceIndex.listFaces", () => {
+  it("pages through the whole collection, with each face's guest", async () => {
+    const { index } = indexWith((command) =>
+      command.input.NextToken
+        ? { Faces: [{ FaceId: "f3", ExternalImageId: "guest-3" }] }
+        : {
+            Faces: [{ FaceId: "f1", ExternalImageId: "guest-1" }, { FaceId: "f2" }],
+            NextToken: "more",
+          }
+    );
+    expect(await index.listFaces()).toEqual([
+      { faceId: "f1", uid: "guest-1" },
+      { faceId: "f2", uid: null },
+      { faceId: "f3", uid: "guest-3" },
+    ]);
+  });
+});
+
+describe("RekognitionFaceIndex.deleteAll", () => {
+  it("empties the collection face by face, needing no collection-admin rights", async () => {
+    const { index, calls } = indexWith((command) =>
+      command.constructor.name === "ListFacesCommand"
+        ? { Faces: [{ FaceId: "f1", ExternalImageId: "guest-1" }, { FaceId: "f2" }] }
+        : { DeletedFaces: command.input.FaceIds }
+    );
+    await index.deleteAll();
+    expect(calls.map((c) => c.constructor.name)).toEqual(["ListFacesCommand", "DeleteFacesCommand"]);
+    expect(calls[1].input.FaceIds).toEqual(["f1", "f2"]);
   });
 });

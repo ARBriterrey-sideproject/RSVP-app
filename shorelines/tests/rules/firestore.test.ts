@@ -1053,14 +1053,18 @@ describe("catch-all", () => {
 
 describe("face search collections", () => {
   const SEALED = [
-    "galleryFaces",
     "faceSearchConsents",
+    "faceMatches",
+    "faceSearchState",
     "faceSearchQuota",
     "faceSearchLog",
+    "galleryRetention",
+    "galleryFaces",
     "faceDeletionQueue",
     "_fakeFaceIndex",
     "_fakeFaceAges",
     "_fakeFaceFaults",
+    "_fakeFaceCalls",
   ];
 
   beforeEach(async () => {
@@ -1088,10 +1092,11 @@ describe("face search collections", () => {
     }
   });
 
-  /** faceDeletionQueue holds the ids of faces that must be deleted from the
-   * index; a client that could read it would hold biometric pointers, and one
-   * that could write it could empty it. Couple and coordinator are no exception. */
-  it("keeps faceDeletionQueue closed to every role, for read, list and write", async () => {
+  /** faceMatches says which opted-in guest appears in which photo; a client
+   * that could read it could look anyone up, and one that could write it
+   * could put a stranger's photos in a guest's "photos of you". Couple and
+   * coordinator are no exception. */
+  it("keeps faceMatches closed to every role, for read, list and write", async () => {
     const contexts = [
       testEnv.unauthenticatedContext(),
       testEnv.authenticatedContext("guest-2"),
@@ -1101,11 +1106,11 @@ describe("face search collections", () => {
     ];
     for (const ctx of contexts) {
       const db = ctx.firestore();
-      await assertFails(getDoc(doc(db, "faceDeletionQueue", "guest-1")));
-      await assertFails(getDocs(collection(db, "faceDeletionQueue")));
-      await assertFails(setDoc(doc(db, "faceDeletionQueue", "new-photo"), { faceIds: ["x"], createdAt: new Date() }));
-      await assertFails(updateDoc(doc(db, "faceDeletionQueue", "guest-1"), { faceIds: [] }));
-      await assertFails(deleteDoc(doc(db, "faceDeletionQueue", "guest-1")));
+      await assertFails(getDoc(doc(db, "faceMatches", "guest-1")));
+      await assertFails(getDocs(collection(db, "faceMatches")));
+      await assertFails(setDoc(doc(db, "faceMatches", "p1_guest-2"), { uid: "guest-2", photoId: "p1", similarity: 99 }));
+      await assertFails(updateDoc(doc(db, "faceMatches", "guest-1"), { similarity: 99 }));
+      await assertFails(deleteDoc(doc(db, "faceMatches", "guest-1")));
     }
   });
 });

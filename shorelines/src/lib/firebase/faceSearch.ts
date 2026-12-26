@@ -1,12 +1,14 @@
 "use client";
 
 /**
- * "Find my photos with a selfie", client side — docs/Face_Search_Build.md.
- * Everything that matters happens in functions/src/faceSearch.ts; this file
- * shrinks the selfie and calls it.
+ * "Your photos" (face search, v3: opt-in), client side —
+ * docs/Face_Search_Build.md. Everything that matters happens in
+ * functions/src/faceSearch.ts; this file shrinks the selfie and calls it.
  *
  * The selfie is downscaled here (1280 px, JPEG) and sent as base64 inside the
- * callable — it is never uploaded to Storage and never written anywhere.
+ * callable. It is never uploaded to Storage and never written anywhere: the
+ * server keeps only the face data Rekognition makes from it, for guests who
+ * opted in.
  */
 
 import { FirebaseError } from "firebase/app";
@@ -24,7 +26,11 @@ export interface FoundPhoto {
   credit: string | null;
 }
 
-export interface FaceSearchResult {
+export interface MyFacePhotos {
+  /** Whether the guest has taken their selfie since opting in. */
+  enrolled: boolean;
+  /** The gallery is still being checked for them (new or catch-up). */
+  checking: boolean;
   /** Similarity at or above the server's confident threshold. */
   confident: FoundPhoto[];
   /** Between the floor and the confident threshold: "might be you". */
@@ -38,6 +44,7 @@ export type FaceSearchRefusal =
   | "adult_required"
   | "paused"
   | "no_face"
+  | "minor_face"
   | "unreadable"
   | "rate_limited";
 
@@ -47,6 +54,7 @@ const REFUSALS: readonly FaceSearchRefusal[] = [
   "adult_required",
   "paused",
   "no_face",
+  "minor_face",
   "unreadable",
   "rate_limited",
 ];
@@ -79,26 +87,41 @@ export async function prepareSelfie(file: File): Promise<string> {
   return dataUrl.slice(dataUrl.indexOf(",") + 1);
 }
 
-export async function findMyPhotos(image: string): Promise<FaceSearchResult> {
+/** Opts in to `version` of the notice, with the guest's 18-or-over confirmation. */
+export async function optInToFaceSearch(version: string): Promise<void> {
   const { functions } = getFirebase();
-  const result = await httpsCallable<{ image: string }, FaceSearchResult>(
-    functions,
-    "findMyPhotos",
-    { timeout: 60_000 }
-  )({ image });
-  return result.data;
+  await httpsCallable(functions, "acceptFaceSearchConsent")({ version, adult: true });
 }
 
 /**
- * Records agreement to `version` of the consent text, with the guest's
- * confirmation that they are 18 or over (the server refuses without it), or
- * withdraws it.
+ * "Delete my data": withdraws consent and deletes the guest's face data,
+ * matches and records at once. Resolves with whether there was anything.
  */
-export async function setFaceSearchConsent(
-  consent: { version: string; adult: true } | { withdraw: true }
-): Promise<void> {
+export async function deleteMyFaceData(): Promise<boolean> {
   const { functions } = getFirebase();
-  await httpsCallable(functions, "acceptFaceSearchConsent")(consent);
+  const result = await httpsCallable<{ withdraw: true }, { deleted?: boolean }>(
+    functions,
+    "acceptFaceSearchConsent"
+  )({ withdraw: true });
+  return result.data.deleted === true;
+}
+
+/** Stores the opted-in guest's face from one selfie (replacing any earlier one). */
+export async function enrolFace(image: string): Promise<void> {
+  const { functions } = getFirebase();
+  await httpsCallable<{ image: string }, { ok: true }>(functions, "enrolFace", {
+    timeout: 60_000,
+  })({ image });
+}
+
+/** The photos the guest has been matched in so far. */
+export async function getMyFacePhotos(): Promise<MyFacePhotos> {
+  const { functions } = getFirebase();
+  const result = await httpsCallable<Record<string, never>, MyFacePhotos>(
+    functions,
+    "getMyFacePhotos"
+  )({});
+  return result.data;
 }
 
 /** Takes a photo the guest is in out of the gallery, straight away. */
@@ -107,33 +130,8 @@ export async function hidePhotoOfMe(photoId: string): Promise<void> {
   await httpsCallable(functions, "hidePhotoOfMe")({ photoId });
 }
 
-/** Staff's retry for a photo whose face indexing failed. Couple rank. */
-export async function reindexGalleryFaces(photoId: string): Promise<void> {
+/** Staff's "check again" for a photo. Couple rank. */
+export async function rescanGalleryFaces(photoId: string): Promise<void> {
   const { functions } = getFirebase();
-  await httpsCallable(functions, "reindexGalleryFaces")({ photoId });
-}
-
-/**
- * Whether this browser already agreed, for this uid and version — only to
- * skip showing the consent screen twice. The server's record is the one that
- * counts: if it disagrees, the search answers `consent_required` and the
- * screen comes back.
- */
-const CONSENT_KEY = "shorelines_face_consent";
-
-export function rememberedConsent(uid: string, version: string): boolean {
-  try {
-    return localStorage.getItem(CONSENT_KEY) === `${version}:${uid}`;
-  } catch {
-    return false;
-  }
-}
-
-export function rememberConsent(uid: string, version: string | null): void {
-  try {
-    if (version) localStorage.setItem(CONSENT_KEY, `${version}:${uid}`);
-    else localStorage.removeItem(CONSENT_KEY);
-  } catch {
-    // Private mode: the consent screen just shows again next time.
-  }
+  await httpsCallable(functions, "rescanGalleryFaces")({ photoId });
 }

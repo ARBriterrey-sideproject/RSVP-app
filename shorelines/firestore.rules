@@ -595,21 +595,26 @@ service cloud.firestore {
 
     // ---- Face search (docs/Face_Search_Build.md) ---------------------------
     // All sealed: functions/src/faceSearch.ts is the only reader and writer.
-    // `galleryFaces` maps a photo to its Rekognition face ids (biometric
-    // pointers, never shown to anyone); `faceSearchConsents` and
-    // `faceSearchQuota` are per guest, and a client that could write either
-    // could skip the consent screen or its own rate limit; `faceSearchLog`
-    // holds counts only and is read through `getGalleryAnalytics`.
-    // `faceDeletionQueue` holds face ids a failed Rekognition delete left
-    // behind (ids and a timestamp, nothing else); the functions drain it, and
-    // no client — staff included — has any business reading or editing it.
-    // `_fakeFaceIndex`, `_fakeFaceAges` and `_fakeFaceFaults` are the
-    // emulator's stand-ins and never exist in production. Spelled out, though the catch-all below would
-    // deny them anyway, so nobody "opens" one by accident later.
-    match /galleryFaces/{photoId} {
+    // Face search is opt-in (v3): only adults who switch it on have a face
+    // stored, and their consent record (`faceSearchConsents`) carries the
+    // Rekognition face id — a biometric pointer, never shown to anyone. A
+    // client that could write a consent or a quota could skip the notice or
+    // its own rate limit. `faceMatches` records which opted-in guest a gallery
+    // photo matched (guest, photo, similarity); `faceSearchState` is the
+    // scheduler's bookkeeping; `faceSearchLog` holds counts only and is read
+    // through `getGalleryAnalytics`; `galleryRetention` marks the gallery's
+    // automatic deletion. `galleryFaces` and `faceDeletionQueue` are v2's,
+    // emptied by the housekeeping and kept sealed until they're gone.
+    // `_fakeFace*` are the emulator's stand-ins and never exist in
+    // production. Spelled out, though the catch-all below would deny them
+    // anyway, so nobody "opens" one by accident later.
+    match /faceSearchConsents/{uid} {
       allow read, write: if false;
     }
-    match /faceSearchConsents/{uid} {
+    match /faceMatches/{matchId} {
+      allow read, write: if false;
+    }
+    match /faceSearchState/{stateId} {
       allow read, write: if false;
     }
     match /faceSearchQuota/{uid} {
@@ -618,16 +623,25 @@ service cloud.firestore {
     match /faceSearchLog/{entry} {
       allow read, write: if false;
     }
+    match /galleryRetention/{markerId} {
+      allow read, write: if false;
+    }
+    match /galleryFaces/{photoId} {
+      allow read, write: if false;
+    }
     match /faceDeletionQueue/{photoId} {
       allow read, write: if false;
     }
     match /_fakeFaceIndex/{face} {
       allow read, write: if false;
     }
-    match /_fakeFaceAges/{photoId} {
+    match /_fakeFaceAges/{key} {
       allow read, write: if false;
     }
-    match /_fakeFaceFaults/{photoId} {
+    match /_fakeFaceFaults/{key} {
+      allow read, write: if false;
+    }
+    match /_fakeFaceCalls/{callId} {
       allow read, write: if false;
     }
 
