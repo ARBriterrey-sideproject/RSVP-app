@@ -41,6 +41,11 @@ import { useStaffAuth } from "./StaffAuthProvider";
  * callable. Starting a song marks whatever was playing as played, server-side,
  * so "Play next" is one call, not two.
  *
+ * There is no event picker: the display follows the clock (the event on now,
+ * else the next one, via `defaultEventId`), so the booth can't be left on the
+ * wrong event's queue. The Song requests panel keeps its event tabs for staff
+ * looking ahead.
+ *
  * Open to `viewSongRequests` (the DJ and up). The buttons need `runSongQueue`,
  * which the DJ also holds. The cutoff and the per-event on/off switch stay on
  * the dashboard — admin-only, and not something to fat-finger mid-set.
@@ -108,10 +113,13 @@ export function DjDisplay({
   const now = useNow(15_000);
   useWakeLock();
 
-  const [eventId, setEventId] = useState<EventId | null>(() =>
-    defaultEventId(config, Date.now())
-  );
-  const [songs, setSongs] = useState<QueuedSong[] | null>(null);
+  // Re-derived on every clock tick, so the queue moves on by itself when one
+  // event ends and the next begins.
+  const eventId = defaultEventId(config, now);
+  // Tagged with its event, so a queue still loaded from the event that just
+  // ended is never shown under the next one's name.
+  const [loaded, setLoaded] = useState<{ eventId: EventId; songs: QueuedSong[] } | null>(null);
+  const songs = loaded && loaded.eventId === eventId ? loaded.songs : null;
   const [requests, setRequests] = useState<SongRequest[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -134,7 +142,7 @@ export function DjDisplay({
     return onSnapshot(
       staffSongQueueQuery(db, eventId),
       (snap) => {
-        setSongs(snap.docs.map(queuedSongFromDoc));
+        setLoaded({ eventId, songs: snap.docs.map(queuedSongFromDoc) });
         setLoadError(null);
       },
       (cause) => setLoadError(cause.message)
@@ -236,7 +244,7 @@ export function DjDisplay({
   return (
     <main className="min-h-dvh bg-tideline text-foam">
       <div className="mx-auto flex w-full max-w-[1200px] flex-col gap-6 px-4 py-5 sm:px-8 sm:py-7">
-        {/* ── Header: event switcher, clock, exits ─────────────────────── */}
+        {/* ── Header: clock, exits ─────────────────────────────────────── */}
         <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
           <div className="flex min-w-0 items-baseline gap-4">
             <h1 className="font-sans text-[13px] font-semibold uppercase tracking-[0.3em] text-shallows">
@@ -267,37 +275,12 @@ export function DjDisplay({
           </div>
         </header>
 
-        <nav className="flex flex-wrap gap-2" role="tablist" aria-label="Event">
-          {config.events.map((e) => {
-            const selected = e.id === eventId;
-            const off = (overlay?.songQueueOffEventIds ?? []).includes(e.id);
-            return (
-              <button
-                key={e.id}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                onClick={() => {
-                  if (selected) return;
-                  setSongs(null);
-                  setShowDone(false);
-                  setEventId(e.id);
-                }}
-                className={`rounded-pill px-4 py-2 font-sans text-[14px] font-medium transition-colors ${
-                  selected
-                    ? "bg-foam text-tideline"
-                    : "text-foam/70 ring-1 ring-foam/20 hover:text-foam hover:ring-foam/40"
-                }`}
-              >
-                {e.name}
-                {off ? " · off" : ""}
-              </button>
-            );
-          })}
-        </nav>
-
-        {requestsLine ? (
-          <p className="-mt-2 font-sans text-[13px] text-foam/60">{requestsLine}</p>
+        {event ? (
+          <p className="font-sans text-[13px] text-foam/60">
+            <span className="text-[16px] font-medium text-foam/90">{event.name}</span>
+            {" · "}
+            {requestsLine}
+          </p>
         ) : null}
 
         {loadError ? <ErrorLine>{loadError}</ErrorLine> : null}
