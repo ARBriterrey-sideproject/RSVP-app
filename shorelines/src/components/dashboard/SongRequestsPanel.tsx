@@ -103,17 +103,12 @@ function SongCard({
   const actions: { label: string; status: SongStatus; primary?: boolean }[] =
     song.status === "queued"
       ? [
-          { label: "Play", status: "playing", primary: true },
+          // No Now playing: the DJ also plays songs nobody requested, so the
+          // app can't know what's on. Played just takes it off the list.
+          { label: "Played", status: "played", primary: true },
           { label: "Remove", status: "removed" },
         ]
-      : song.status === "playing"
-        ? [
-            // Marks it played and empties Now playing — for when the DJ
-            // moves on to something nobody requested.
-            { label: "Stop · playing something else", status: "played", primary: true },
-            { label: "Back to queue", status: "queued" },
-          ]
-        : [{ label: "Back to queue", status: "queued" }];
+      : [{ label: "Back to queue", status: "queued" }];
 
   return (
     <div className="rounded-card bg-white p-3.5 ring-1 ring-hairline/50">
@@ -288,12 +283,12 @@ export function SongRequestsPanel({
     [requests, eventId]
   );
 
-  const { playing, upNext, done } = useMemo(() => {
+  const { upNext, done } = useMemo(() => {
     const list = songs ?? [];
     return {
-      playing: list.filter((s) => s.status === "playing"),
       upNext: list.filter((s) => s.status === "queued").sort(byVotes),
-      done: list.filter((s) => s.status === "played" || s.status === "removed"),
+      // A leftover "playing" entry, from before Now playing was dropped, counts as played.
+      done: list.filter((s) => s.status !== "queued"),
     };
   }, [songs]);
 
@@ -469,19 +464,6 @@ export function SongRequestsPanel({
         <p className="mt-4 font-sans text-[13px] text-driftwood-faint">Loading the queue…</p>
       ) : (
         <div className="mt-4 flex flex-col gap-5">
-          <section>
-            <p className={sectionLabel}>Now playing</p>
-            <div className="mt-2 flex flex-col gap-2">
-              {playing.length ? (
-                playing.map((song) => card(song))
-              ) : (
-                <p className="rounded-card border border-dashed border-hairline-dashed px-3.5 py-3 font-sans text-[13px] text-driftwood-faint">
-                  Nothing playing.{canRun ? " Tap Play on a song below." : ""}
-                </p>
-              )}
-            </div>
-          </section>
-
           <section>
             <p className={sectionLabel}>Up next · {upNext.length}</p>
             <div className="mt-2 flex flex-col gap-2">

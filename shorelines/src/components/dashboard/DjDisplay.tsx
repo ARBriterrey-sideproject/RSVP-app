@@ -33,13 +33,18 @@ import { useStaffAuth } from "./StaffAuthProvider";
  *
  * A full-screen version of the Song requests panel for the laptop or tablet in
  * the DJ booth: dark (it's read in a dim room, next to a lit mixer), big type
- * (read from an arm's length away, mid-mix), and one obvious button — "Play
- * next" — for the thing the DJ does all night.
+ * (read from an arm's length away, mid-mix), and one obvious button — the top
+ * request, tapped once it has been played.
  *
  * Same data and same writes as the panel: two live listeners (the event's
  * songQueue, and songRequests for guests' notes) and the `setSongStatus`
- * callable. Starting a song marks whatever was playing as played, server-side,
- * so "Play next" is one call, not two.
+ * callable.
+ *
+ * There is no Now playing, here or on guests' phones (dropped 27 Dec 2026): the
+ * DJ also plays songs nobody requested, so the app can't know what's on, and a
+ * card naming the wrong song is worse than none. "Played" just takes a request
+ * off the list; a mis-tap can be undone for a few seconds, and "Back to queue"
+ * in Played & removed after that.
  *
  * There is no event picker: the display follows the clock (the event on now,
  * else the next one, via `defaultEventId`), so the booth can't be left on the
@@ -125,8 +130,10 @@ export function DjDisplay({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [showDone, setShowDone] = useState(false);
-  /** The last song swiped away, offered back for ~5 s in case it was a mis-swipe. */
-  const [undo, setUndo] = useState<QueuedSong | null>(null);
+  /** The last song marked played or removed, offered back for ~5 s in case it was a mis-tap. */
+  const [undo, setUndo] = useState<{ song: QueuedSong; status: "played" | "removed" } | null>(
+    null
+  );
   const undoTimer = useRef<number | null>(null);
 
   useEffect(
@@ -167,14 +174,12 @@ export function DjDisplay({
     return map;
   }, [requests]);
 
-  const { playing, upNext, done } = useMemo(() => {
+  const { upNext, done } = useMemo(() => {
     const list = songs ?? [];
     return {
-      playing: list.find((s) => s.status === "playing") ?? null,
       upNext: list.filter((s) => s.status === "queued").sort(byVotes),
-      done: list
-        .filter((s) => s.status === "played" || s.status === "removed")
-        .reverse(),
+      // A leftover "playing" entry, from before Now playing was dropped, counts as played.
+      done: list.filter((s) => s.status !== "queued").reverse(),
     };
   }, [songs]);
 
@@ -212,18 +217,18 @@ export function DjDisplay({
     }
   }
 
-  /** Remove (by swipe or button), then offer it back for a few seconds. */
-  async function removeWithUndo(song: QueuedSong) {
-    if (!(await changeStatus(song, "removed"))) return;
+  /** Played or removed (by swipe or button), then offer it back for a few seconds. */
+  async function finishWithUndo(song: QueuedSong, status: "played" | "removed") {
+    if (!(await changeStatus(song, status))) return;
     if (undoTimer.current) window.clearTimeout(undoTimer.current);
-    setUndo(song);
+    setUndo({ song, status });
     undoTimer.current = window.setTimeout(() => setUndo(null), 5000);
   }
 
-  function undoRemove() {
+  function undoFinish() {
     if (!undo) return;
     if (undoTimer.current) window.clearTimeout(undoTimer.current);
-    const song = undo;
+    const { song } = undo;
     setUndo(null);
     void changeStatus(song, "queued");
   }
@@ -290,71 +295,28 @@ export function DjDisplay({
           <p className="py-16 text-center font-sans text-[16px] text-foam/60">Loading the queue…</p>
         ) : (
           <div className="grid gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
-            {/* ── Left: now playing + the one big button ─────────────────── */}
+            {/* ── Left: the top request, tapped once played ──────────────── */}
             <section className="flex flex-col gap-4">
-              <div
-                className="rounded-[20px] bg-deeptide-deep/60 p-6 ring-1 ring-foam/10 sm:p-8"
-                aria-live="polite"
-              >
-                <Eyebrow>Now playing</Eyebrow>
-                {playing ? (
-                  <>
-                    <p className="mt-3 font-sans text-[34px] font-semibold leading-[1.1] sm:text-[44px]">
-                      {playing.title}
-                    </p>
-                    {playing.artist ? (
-                      <p className="mt-2 font-sans text-[20px] text-foam/70">{playing.artist}</p>
-                    ) : null}
-                    <p className="mt-3 font-sans text-[14px] text-foam/50">
-                      {votesLabel(playing.votes)} · {askedLabel(playing.requestCount)}
-                    </p>
-                    {canRun ? (
-                      <div className="mt-5 flex flex-wrap gap-2.5">
-                        {/*
-                          For when the DJ moves on to something nobody asked
-                          for: this marks the request played and empties Now
-                          playing, so guests' phones show no song at all
-                          rather than one that finished ten minutes ago.
-                        */}
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void changeStatus(playing, "played")}
-                          className="rounded-pill bg-foam px-4.5 py-2.5 font-sans text-[14px] font-medium text-tideline transition-colors hover:bg-foam/90 disabled:opacity-40"
-                        >
-                          Stop · playing something else
-                        </button>
-                        <GhostButton disabled={busy} onClick={() => void changeStatus(playing, "queued")}>
-                          Back to queue
-                        </GhostButton>
-                      </div>
-                    ) : null}
-                  </>
-                ) : (
-                  <>
-                    <p className="mt-3 font-sans text-[24px] text-foam/50">Nothing playing</p>
-                    <p className="mt-1.5 font-sans text-[13px] text-foam/40">
-                      Guests don&apos;t see a Now playing card until you play a request.
-                    </p>
-                  </>
-                )}
-              </div>
-
               {canRun ? (
                 <button
                   type="button"
                   disabled={!next || busy}
-                  onClick={() => next && void changeStatus(next, "playing")}
+                  onClick={() => next && void finishWithUndo(next, "played")}
                   className="rounded-[20px] bg-coral px-6 py-6 text-left text-tideline transition-colors hover:bg-coral-deep disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <span className="block font-sans text-[12px] font-semibold uppercase tracking-[0.28em] opacity-80">
-                    {playing ? "Play next" : "Start with"}
+                    Top request
                   </span>
                   <span className="mt-1.5 block font-sans text-[26px] font-semibold leading-tight sm:text-[30px]">
                     {next ? next.title : "Queue is empty"}
                   </span>
                   {next?.artist ? (
                     <span className="mt-0.5 block font-sans text-[16px] opacity-80">{next.artist}</span>
+                  ) : null}
+                  {next ? (
+                    <span className="mt-4 block font-sans text-[13px] font-medium opacity-75">
+                      Tap once it&apos;s played ✓
+                    </span>
                   ) : null}
                 </button>
               ) : null}
@@ -430,8 +392,8 @@ export function DjDisplay({
                           <SwipeRow
                             enabled={canRun && !busy}
                             reduceMotion={Boolean(reduceMotion)}
-                            onPlay={() => void changeStatus(song, "playing")}
-                            onRemove={() => void removeWithUndo(song)}
+                            onPlayed={() => void finishWithUndo(song, "played")}
+                            onRemove={() => void finishWithUndo(song, "removed")}
                             className={`flex items-center gap-4 rounded-[16px] px-4 py-3.5 ring-1 sm:px-5 ${
                               i === 0
                                 ? "bg-foam/[0.09] ring-coral/50"
@@ -464,10 +426,10 @@ export function DjDisplay({
                           </div>
                           {canRun ? (
                             <div className="flex flex-none flex-col gap-1.5 sm:flex-row">
-                              <GhostButton small disabled={busy} onClick={() => void changeStatus(song, "playing")}>
-                                Play
+                              <GhostButton small disabled={busy} onClick={() => void finishWithUndo(song, "played")}>
+                                Played
                               </GhostButton>
-                              <GhostButton small disabled={busy} onClick={() => void removeWithUndo(song)}>
+                              <GhostButton small disabled={busy} onClick={() => void finishWithUndo(song, "removed")}>
                                 Remove
                               </GhostButton>
                             </div>
@@ -481,7 +443,7 @@ export function DjDisplay({
               )}
               {canRun && upNext.length ? (
                 <p className="mt-3 font-sans text-[12px] text-foam/35">
-                  Swipe a song right to play it, left to remove it.
+                  Swipe a song right once it&apos;s played, left to remove it.
                 </p>
               ) : null}
             </section>
@@ -489,11 +451,11 @@ export function DjDisplay({
         )}
       </div>
 
-      {/* Undo for a remove — mis-swipes happen mid-set. */}
+      {/* Undo for Played or Remove — mis-taps happen mid-set. */}
       <AnimatePresence>
         {undo ? (
           <motion.div
-            key={undo.id}
+            key={undo.song.id}
             role="status"
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
@@ -502,11 +464,12 @@ export function DjDisplay({
             className="fixed inset-x-4 bottom-5 z-20 mx-auto flex max-w-[420px] items-center justify-between gap-4 rounded-pill bg-foam py-2.5 pl-5 pr-2.5 text-tideline shadow-lg"
           >
             <span className="min-w-0 truncate font-sans text-[14px]">
-              Removed · <span className="font-medium">{undo.title}</span>
+              {undo.status === "played" ? "Played" : "Removed"} ·{" "}
+              <span className="font-medium">{undo.song.title}</span>
             </span>
             <button
               type="button"
-              onClick={undoRemove}
+              onClick={undoFinish}
               className="flex-none rounded-pill bg-tideline px-4 py-1.5 font-sans text-[13.5px] font-medium text-foam"
             >
               Undo
@@ -524,10 +487,11 @@ const SWIPE_FRACTION = 0.35;
 const SWIPE_VELOCITY = 650;
 
 /**
- * A queue row that can be swiped: right to play, left to remove. Behind the
- * row, the action it would take is revealed as you drag — coral "Play" from
- * the left, muted red "Remove" from the right. Short of the threshold, it
- * springs back. The Play / Remove buttons stay for mouse and keyboard users.
+ * A queue row that can be swiped: right once it's played, left to remove.
+ * Behind the row, the action it would take is revealed as you drag — coral
+ * "Played" from the left, muted red "Remove" from the right. Short of the
+ * threshold, it springs back. The Played / Remove buttons stay for mouse and
+ * keyboard users.
  *
  * The drag lives on this inner element and the reorder (`layout`) animation
  * on the parent <li>, so a swipe and a reorder never fight over one
@@ -537,21 +501,21 @@ const SWIPE_VELOCITY = 650;
 function SwipeRow({
   enabled,
   reduceMotion,
-  onPlay,
+  onPlayed,
   onRemove,
   className,
   children,
 }: {
   enabled: boolean;
   reduceMotion: boolean;
-  onPlay: () => void;
+  onPlayed: () => void;
   onRemove: () => void;
   className: string;
   children: React.ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const x = useMotionValue(0);
-  const playOpacity = useTransform(x, [0, 60], [0, 1]);
+  const playedOpacity = useTransform(x, [0, 60], [0, 1]);
   const removeOpacity = useTransform(x, [-60, 0], [1, 0]);
 
   function onDragEnd(_: unknown, info: PanInfo) {
@@ -569,7 +533,7 @@ function SwipeRow({
       return;
     }
 
-    const act = direction > 0 ? onPlay : onRemove;
+    const act = direction > 0 ? onPlayed : onRemove;
     if (reduceMotion) {
       x.set(0);
       act();
@@ -588,10 +552,10 @@ function SwipeRow({
     <div className="relative">
       <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-[16px]" aria-hidden>
         <motion.div
-          style={{ opacity: playOpacity }}
+          style={{ opacity: playedOpacity }}
           className="absolute inset-0 flex items-center bg-coral pl-6 font-sans text-[15px] font-semibold uppercase tracking-[0.2em] text-tideline"
         >
-          ▶ Play
+          ✓ Played
         </motion.div>
         <motion.div
           style={{ opacity: removeOpacity }}
@@ -615,14 +579,6 @@ function SwipeRow({
       </motion.div>
     </div>
   );
-}
-
-function votesLabel(n: number) {
-  return `${n} ${n === 1 ? "vote" : "votes"}`;
-}
-
-function askedLabel(n: number) {
-  return `asked by ${n} ${n === 1 ? "guest" : "guests"}`;
 }
 
 function Eyebrow({ children }: { children: React.ReactNode }) {

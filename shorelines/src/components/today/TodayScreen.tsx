@@ -32,7 +32,7 @@ import {
   pollsQuery,
   type Poll,
 } from "@/lib/firebase/polls";
-import { NowPlaying, SongQueue } from "@/components/today/SongQueue";
+import { SongQueue } from "@/components/today/SongQueue";
 import {
   Card,
   GROUP_GAP,
@@ -751,12 +751,8 @@ export function TodayScreen({
 
         <section className={`px-6 ${GROUP_GAP}`}>
           <SectionHeading>{t("sections.joinIn")}</SectionHeading>
-          {(currentEvent?.id === "sangeet" && !songQueueOffEventIds.includes(currentEvent.id)) ||
-          (songEvent && songRequestsOpen) ? (
+          {songEvent && songRequestsOpen ? (
             <div className={`mb-4 flex flex-col ${WITHIN_GAP}`}>
-              {currentEvent?.id === "sangeet" && !songQueueOffEventIds.includes(currentEvent.id) && (
-                <NowPlaying event={currentEvent} t={t} />
-              )}
               {songEvent && songRequestsOpen && (
                 <div id={SONG_SECTION_ID} className="scroll-mt-4">
                   {verified ? (

@@ -29,12 +29,11 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { onAuthStateChanged } from "firebase/auth";
 import { onSnapshot } from "firebase/firestore";
-import { ChevronUp, Music2 } from "lucide-react";
+import { ChevronUp } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { getFirebase } from "@/lib/firebase/client";
 import {
   myVotesQuery,
-  nowPlayingQuery,
   queuedSongFromDoc,
   setSongVote,
   songQueueQuery,
@@ -289,66 +288,6 @@ export function SongQueue({
           </div>
         </div>
       ) : null}
-    </div>
-  );
-}
-
-/**
- * "Now playing" for the event that's running right now. Renders nothing
- * until the DJ taps Play on something, so it costs guests no attention when
- * there's nothing to show — and it's read-only, deliberately: once the queue
- * closes 30 minutes before the event, phones are for glancing, not voting.
- *
- * Hidden once a song has been "playing" for longer than any song runs
- * (NOW_PLAYING_STALE_MS): the DJ moving on to something nobody requested and
- * forgetting to tap Stop shouldn't leave the wrong title on every phone.
- */
-const NOW_PLAYING_STALE_MS = 10 * 60 * 1000;
-
-export function NowPlaying({ event, t }: { event: WeddingEvent; t: Lookup }) {
-  const [song, setSong] = useState<QueuedSong | null>(null);
-  const [now, setNow] = useState(() => Date.now());
-
-  // Re-check staleness while the screen sits open, not only on new snapshots.
-  useEffect(() => {
-    if (!song) return;
-    const id = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(id);
-  }, [song]);
-
-  useEffect(() => {
-    const { db } = getFirebase();
-    return onSnapshot(
-      nowPlayingQuery(db, event.id),
-      (snap) => {
-        setNow(Date.now());
-        setSong(snap.docs[0] ? queuedSongFromDoc(snap.docs[0]) : null);
-      },
-      () => setSong(null)
-    );
-  }, [event.id]);
-
-  if (!song) return null;
-  // No timestamp yet means the write is still landing — it just started.
-  const startedAt = song.statusUpdatedAt?.toMillis();
-  if (startedAt !== undefined && now - startedAt > NOW_PLAYING_STALE_MS) return null;
-  return (
-    <div
-      className={`flex items-center gap-3 rounded-card bg-card ${CARD_SHADOW} px-5 py-3.5`}
-      aria-live="polite"
-    >
-      <Music2 aria-hidden className="size-4.5 flex-none text-coral-ink" />
-      <div className="min-w-0">
-        <p className="font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-faint">
-          {t("songRequests.nowPlaying")}
-        </p>
-        <p className="mt-0.5 truncate font-sans text-[14px] font-medium text-driftwood">
-          {song.title}
-          {song.artist ? (
-            <span className="font-normal text-driftwood-soft"> · {song.artist}</span>
-          ) : null}
-        </p>
-      </div>
     </div>
   );
 }

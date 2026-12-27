@@ -100,7 +100,15 @@ export async function submitSongRequest(
   return result.data;
 }
 
-/** Mirrors a `songQueue/{songId}` doc — the public, upvotable entry. */
+/**
+ * Mirrors a `songQueue/{songId}` doc — the public, upvotable entry.
+ *
+ * "playing" is still a status the server accepts, but no screen sets or shows
+ * it any more: Now playing was dropped on 27 Dec 2026 because the DJ also plays
+ * songs nobody requested, so the card would show the wrong song. The DJ marks a
+ * request "played" once it has been played. A leftover "playing" entry is
+ * treated as played.
+ */
 export type SongStatus = "queued" | "playing" | "played" | "removed";
 
 export interface QueuedSong {
@@ -116,8 +124,7 @@ export interface QueuedSong {
   requestCount: number;
   createdAt: Timestamp | null;
   /**
-   * When the DJ last changed its status (set by setSongStatus). For a
-   * "playing" song, that's when it started — used to hide a stale Now playing.
+   * When the DJ last changed its status (set by setSongStatus).
    */
   statusUpdatedAt: Timestamp | null;
 }
@@ -188,15 +195,6 @@ export async function setSongVote(
   );
   const result = await call({ songId, voted });
   return result.data;
-}
-
-/** The song currently playing at one event, if any (at most one, see setSongStatus). */
-export function nowPlayingQuery(db: Firestore, eventId: EventId) {
-  return query(
-    collection(db, "songQueue"),
-    where("eventId", "==", eventId),
-    where("status", "==", "playing")
-  );
 }
 
 /**
