@@ -31,7 +31,7 @@ const ICON = "/icons/icon-192.png";
 // /join is the venue-QR sign-in: it must always hit the network, since a cached
 // copy would replay a stale sign-in state. /__/auth is Firebase's own redirect
 // helper (relevant if the auth domain is ever this origin).
-const EXCLUDED_PATH_PREFIXES = ["/dashboard", "/manifest", "/join", "/__/auth"];
+const EXCLUDED_PATH_PREFIXES = ["/dashboard", "/manifest", "/join", "/__/auth", "/__/firebase"];
 
 self.addEventListener("install", () => {
   self.skipWaiting();
