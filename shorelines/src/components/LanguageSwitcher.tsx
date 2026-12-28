@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { AnimatePresence, motion } from "motion/react";
+import { Languages } from "lucide-react";
 import { useLocale, useTranslations } from "next-intl";
 import { setUserLocale } from "@/i18n/locale";
 import {
@@ -13,7 +14,7 @@ import {
 } from "@/i18n/locales";
 
 /**
- * A single round trigger, not a row of four pills — the row wrapped awkwardly
+ * A single small trigger (a language icon plus a short label), not a row of four pills — the row wrapped awkwardly
  * wherever space was tight (the hero corner, the identity step) because
  * "English" is a much wider label than the other three.
  *
@@ -25,8 +26,8 @@ import {
  * only has to glance at it for a few seconds, not already know which control
  * to tap. Tapping it freezes on the current language and opens the full list.
  *
- * `tone` still exists for the same reason as before: sand everywhere, ocean
- * on the teal hero.
+ * `tone` still exists for the same reason as before: sand in the page, ocean
+ * on the teal hero, float for the top-right corner of every AppShell screen.
  */
 const TONES = {
   sand: {
@@ -38,6 +39,15 @@ const TONES = {
   },
   ocean: {
     trigger: "bg-[rgba(255,249,240,0.92)] text-deeptide",
+    optionHover: "hover:bg-card-hover",
+    optionActive: "bg-deeptide text-foam",
+    badgeIdle: "bg-driftwood/8",
+    badgeActive: "bg-foam/20",
+  },
+  /** Floating over any screen, beside the notifications bell (AppShell). */
+  float: {
+    trigger:
+      "bg-[rgba(255,249,240,0.92)] text-deeptide shadow-[0_1px_2px_rgba(51,48,43,0.08),0_6px_16px_-8px_rgba(51,48,43,0.35)]",
     optionHover: "hover:bg-card-hover",
     optionActive: "bg-deeptide text-foam",
     badgeIdle: "bg-driftwood/8",
@@ -111,20 +121,25 @@ export function LanguageSwitcher({
         aria-expanded={open}
         aria-label={t("change")}
         disabled={pending}
-        className={`flex size-9 flex-none items-center justify-center overflow-hidden rounded-full font-sans text-[12px] font-semibold transition-colors active:scale-95 ${TONES[tone].trigger} ${pending ? "opacity-60" : ""}`}
+        className={`flex h-9 flex-none items-center gap-1 overflow-hidden rounded-full pl-2.5 pr-2 font-sans text-[12px] font-semibold transition-colors active:scale-95 ${TONES[tone].trigger} ${pending ? "opacity-60" : ""}`}
       >
-        <AnimatePresence initial={false}>
-          <motion.span
-            key={shownLocale}
-            lang={shownLocale}
-            initial={{ opacity: 0, y: 5 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -5, position: "absolute" }}
-            transition={{ duration: 0.22 }}
-          >
-            {LOCALE_SHORT[shownLocale]}
-          </motion.span>
-        </AnimatePresence>
+        {/* The universal "language" glyph, so the control reads as one before
+            the guest has to recognise any script in the cycling label. */}
+        <Languages aria-hidden className="size-[15px] flex-none" strokeWidth={1.8} />
+        <span className="relative flex h-full w-[28px] items-center justify-center">
+          <AnimatePresence initial={false}>
+            <motion.span
+              key={shownLocale}
+              lang={shownLocale}
+              initial={{ opacity: 0, y: 5 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -5, position: "absolute" }}
+              transition={{ duration: 0.22 }}
+            >
+              {LOCALE_SHORT[shownLocale]}
+            </motion.span>
+          </AnimatePresence>
+        </span>
       </button>
 
       <AnimatePresence>
