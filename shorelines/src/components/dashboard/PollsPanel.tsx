@@ -25,6 +25,7 @@ import type { EventId, WeddingConfig, WeddingOverlay } from "@/content/schema";
 import { updateWeddingLive } from "@/lib/firebase/liveConfig";
 import { useStaffAuth } from "./StaffAuthProvider";
 import { Field, PanelNote } from "./panelKit";
+import { PollSuggestionsQueue } from "./PollSuggestionsQueue";
 
 /**
  * Staff run polls from here: write a question and its choices for one event,
@@ -456,6 +457,8 @@ export function PollsPanel({
           save={(on) => updateWeddingLive({ venueRsvpCheckOff: !on })}
         />
       </div>
+
+      <PollSuggestionsQueue config={config} />
 
       <div className="mt-4 rounded-card bg-white p-3.5 ring-1 ring-hairline/50">
         <p className="font-sans text-[10px] uppercase tracking-[0.16em] text-driftwood-faint">

@@ -226,6 +226,20 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Guest-suggested polls, waiting for staff. Written only by the
+    // suggestPoll / decidePollSuggestion callables. A guest reads back their
+    // own (a list must filter on authorUid == their uid); staff read them all.
+    match /pollSuggestions/{suggestionId} {
+      allow read: if isStaff()
+        || (isSignedIn() && resource.data.authorUid == request.auth.uid);
+      allow write: if false;
+    }
+
+    // Per-guest suggestion count and cooldown. Server only.
+    match /pollSuggesters/{uid} {
+      allow read, write: if false;
+    }
+
     // Which venue Google sign-ins answered "did you RSVP?". Server only.
     match /venueCheckIns/{uid} {
       allow read, write: if false;
