@@ -14,7 +14,7 @@
  * there is one, never from the URL alone, exactly as the old screen did.
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { doc, getDoc } from "firebase/firestore";
 import { Upload } from "lucide-react";
@@ -22,6 +22,7 @@ import { BOTTOM_TAB_BAR_HEIGHT } from "@/components/nav/BottomTabBar";
 import { AppShell } from "@/components/layout/AppShell";
 import { CARD_SHADOW, SectionHeading } from "@/components/levels";
 import { getFirebase } from "@/lib/firebase/client";
+import { detectIOS } from "@/lib/guest/platform";
 import { watchGuestSession } from "@/lib/firebase/guestSession";
 import {
   getGalleryCredit,
@@ -47,10 +48,11 @@ import { useTermsGate } from "./TermsGate";
 import { UploadOnboarding } from "./UploadOnboarding";
 
 /**
- * One scrolling page, in the order a guest meets it: Upload, then the photos
- * they just shared (with their optional name above them), then everyone's
- * photos to heart. "Mine" — the selfie face search — is the gallery's third
- * chip, next to Everyone's and Favourites (GalleryView).
+ * One scrolling page, in the order a guest meets it: Upload, then everyone's
+ * photos to heart. The gallery's chips are Everyone's, Favourites, "Mine" —
+ * the selfie face search — and "Uploaded by me", the photos they shared (with
+ * their optional name above them) (GalleryView). Before the couple open the
+ * gallery there are no chips, so their uploads sit in a section of their own.
  */
 
 export function PhotosScreen({
@@ -158,6 +160,22 @@ export function PhotosScreen({
 
   const hasMine = (mine?.length ?? 0) > 0 || queue.items.length > 0;
 
+  const myUploads = hasMine ? (
+    <div data-testid="my-photos">
+      {uid && uploadsOpen ? (
+        <div className="mb-3">
+          <CreditPrompt
+            key={uid}
+            credit={credit}
+            suggested={rsvpName}
+            onSaved={setCredit}
+          />
+        </div>
+      ) : null}
+      <MyPhotos mine={mine ?? []} favourites={favourites} />
+    </div>
+  ) : null;
+
   return (
     <AppShell tab="photos" tier={effectiveTier} live={live} photosTab>
       <header className="flex-none px-6 pt-8 pb-3">
@@ -192,20 +210,10 @@ export function PhotosScreen({
             </p>
           )}
 
-          {hasMine ? (
-            <section data-testid="my-photos" className="pt-9">
+          {myUploads && !galleryOpen ? (
+            <section className="pt-9">
               <SectionHeading>{t("mine.title")}</SectionHeading>
-              {uid && uploadsOpen ? (
-                <div className="mb-3">
-                  <CreditPrompt
-                    key={uid}
-                    credit={credit}
-                    suggested={rsvpName}
-                    onSaved={setCredit}
-                  />
-                </div>
-              ) : null}
-              <MyPhotos mine={mine ?? []} favourites={favourites} />
+              {myUploads}
             </section>
           ) : null}
 
@@ -234,6 +242,7 @@ export function PhotosScreen({
                     />
                   ) : undefined
                 }
+                uploads={myUploads ?? undefined}
               />
             </section>
           ) : (
@@ -244,6 +253,22 @@ export function PhotosScreen({
         </>
       </div>
     </AppShell>
+  );
+}
+
+/**
+ * iPhone and iPad only. Safari's photo menu is the system's: Photo Library,
+ * Take Photo, Choose Files (plus a recent Files provider such as Google
+ * Drive). Google Photos for iOS is not a Files provider, so no web page can
+ * offer it there, and guests whose pictures live only in Google Photos look
+ * for it in vain. Android's own picker already lists Google Photos.
+ */
+const noSubscribe = () => () => {};
+function useIsIOS(): boolean {
+  return useSyncExternalStore(
+    noSubscribe,
+    () => detectIOS(navigator.userAgent, navigator.maxTouchPoints),
+    () => false
   );
 }
 
@@ -264,6 +289,7 @@ function UploadCard({
   const { items, add, retryFailed, clearFinished, online, pending, counts } = queue;
   const inputRef = useRef<HTMLInputElement>(null);
   const [onboarding, setOnboarding] = useState(false);
+  const ios = useIsIOS();
 
   return (
     <div className={`rounded-card bg-card px-5 py-5 ${CARD_SHADOW}`}>
@@ -282,6 +308,14 @@ function UploadCard({
       <p className="mt-2.5 text-center font-sans text-[12px] leading-snug text-driftwood-faint">
         {t("share.hint")}
       </p>
+      {ios ? (
+        <p
+          data-testid="ios-google-photos"
+          className="mt-2 text-center font-sans text-[12px] leading-snug text-driftwood-soft"
+        >
+          {t("share.iosGooglePhotos")}
+        </p>
+      ) : null}
       <input
         ref={inputRef}
         type="file"

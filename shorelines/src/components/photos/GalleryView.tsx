@@ -15,6 +15,10 @@
  *
  * Favourites (docs/face-search/Gallery_Extras.md) filter the same feed, so a
  * hearted photo the couple later hide drops out of the list by itself.
+ *
+ * "Uploaded by me" holds the guest's own uploads, with their review status
+ * (PhotosScreen builds it). It was a section above the gallery, and a guest who
+ * shared fifty photos had to scroll past all fifty to reach anyone else's.
  */
 
 import { useMemo, useState, type ReactNode } from "react";
@@ -26,7 +30,7 @@ import { Lightbox } from "./Lightbox";
 import { HeartButton, type DownloadPolicy } from "./PhotoActions";
 import type { Favourites } from "./useFavourites";
 
-type Filter = "all" | "favourites" | "mine";
+type Filter = "all" | "favourites" | "mine" | "uploads";
 
 export function GalleryView({
   photos,
@@ -37,6 +41,7 @@ export function GalleryView({
   favourites,
   downloads,
   mine,
+  uploads,
 }: {
   /** Visible, processed photos — the guest feed. `null` while loading. */
   photos: GalleryPhoto[] | null;
@@ -53,14 +58,24 @@ export function GalleryView({
    * grid. Left out when face search is off, which drops the chip with it.
    */
   mine?: ReactNode;
+  /**
+   * The "Uploaded by me" tab: the guest's own uploads, rendered in place of
+   * the grid. Left out when they have none, which drops the chip with it.
+   */
+  uploads?: ReactNode;
 }) {
   const t = useTranslations("photos");
   const tExtras = useTranslations("galleryExtras");
   // "Your uploads" used to be a filter here; the guest's own photos now sit
   // in their own section above the gallery (PhotosScreen), so it's gone.
   const [filter, setFilter] = useState<Filter>("all");
-  const options: Filter[] = mine ? ["all", "favourites", "mine"] : ["all", "favourites"];
-  const active: Filter = filter === "mine" && !mine ? "all" : filter;
+  const options: Filter[] = [
+    "all",
+    "favourites",
+    ...(mine ? (["mine"] as const) : []),
+    ...(uploads ? (["uploads"] as const) : []),
+  ];
+  const active: Filter = options.includes(filter) ? filter : "all";
   const [open, setOpen] = useState<number | null>(null);
 
   const feed = useMemo(() => {
@@ -94,7 +109,7 @@ export function GalleryView({
         </a>
       ) : null}
 
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         {options.map((option) => (
           <button
             key={option}
@@ -111,7 +126,9 @@ export function GalleryView({
               ? tExtras("filterFavourites")
               : option === "mine"
                 ? tExtras("filterMine")
-                : t("gallery.filterAll")}
+                : option === "uploads"
+                  ? t("gallery.filterUploads")
+                  : t("gallery.filterAll")}
           </button>
         ))}
       </div>
@@ -119,6 +136,10 @@ export function GalleryView({
       {active === "mine" ? (
         <div data-testid="gallery-mine" className="mt-4">
           {mine}
+        </div>
+      ) : active === "uploads" ? (
+        <div data-testid="gallery-uploads" className="mt-4">
+          {uploads}
         </div>
       ) : error ? (
         <p className="pt-8 text-center font-sans text-sm text-coral-ink">

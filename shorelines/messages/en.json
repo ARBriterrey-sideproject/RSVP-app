@@ -146,6 +146,7 @@
     "share": {
       "upload": "Upload photos",
       "hint": "Pick as many as you like. They’re sorted by when they were taken.",
+      "iosGooglePhotos": "Photos in Google Photos? iPhone can’t open it from here. In the Google Photos app, select them, tap Share, then Save to device. Then upload them from Photo Library.",
       "offline": "You're offline. Sending carries on when you're back.",
       "progress": "{done} of {total} sent",
       "keepOpen": "Keep this page open while your photos send.",
@@ -180,6 +181,7 @@
       "title": "Everyone’s photos",
       "heartHint": "Tap the heart on any photo you love.",
       "filterAll": "Everyone's",
+      "filterUploads": "Uploaded by me",
       "count": "{count, plural, =1 {1 photo} other {# photos}}",
       "loading": "Loading photos…",
       "empty": "No photos yet.",
