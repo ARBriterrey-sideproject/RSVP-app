@@ -255,7 +255,7 @@ export function JoinScreen({ next, tier }: { next: string; tier: Tier }) {
   }
 
   return (
-    <AppShell tier={tier}>
+    <AppShell tier={tier} language={false}>
       <div className="flex-1 overflow-y-auto px-6 pb-10 pt-6">
         <LanguageSwitcher className="justify-center pb-4" />
 

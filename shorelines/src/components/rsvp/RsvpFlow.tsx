@@ -444,28 +444,41 @@ export function RsvpFlow({
   })();
 
   return (
-    <AppShell tab={screen === "done" ? "rsvp" : undefined} tier={effectiveTier} live={live} photosTab={photosTab}>
+    <AppShell
+      tab={screen === "done" ? "rsvp" : undefined}
+      tier={effectiveTier}
+      live={live}
+      photosTab={photosTab}
+      // The wizard's own header carries the switcher (beside the step count);
+      // the phone gate carries one too. Only the done screen uses the shell's.
+      language={screen === "done" || screen === "loading"}
+    >
       {screen !== "done" && screen !== "loading" && screen !== "phone" && (
         <header className="flex-none px-6 pt-4 pb-4">
           <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={back}
-              aria-label={t("back")}
-              className={`w-8 text-left font-sans text-[22px] leading-none text-driftwood-soft ${
-                canGoBack ? "" : "pointer-events-none opacity-0"
-              }`}
-            >
-              ‹
-            </button>
+            <div className="w-[104px]">
+              <button
+                type="button"
+                onClick={back}
+                aria-label={t("back")}
+                className={`w-8 text-left font-sans text-[22px] leading-none text-driftwood-soft ${
+                  canGoBack ? "" : "pointer-events-none opacity-0"
+                }`}
+              >
+                ‹
+              </button>
+            </div>
 
             <span className="font-sans text-[9.5px] font-medium uppercase tracking-[0.3em] text-driftwood-faint">
               {t("title")}
             </span>
 
-            <span className="w-8 text-right font-sans text-xs tabular-nums text-driftwood-faint">
-              {inFlow ? `${stepIndex + 1}/${STEPS.length}` : ""}
-            </span>
+            <div className="flex w-[104px] items-center justify-end gap-2.5">
+              <span className="font-sans text-xs tabular-nums text-driftwood-faint">
+                {inFlow ? `${stepIndex + 1}/${STEPS.length}` : ""}
+              </span>
+              <LanguageSwitcher />
+            </div>
           </div>
 
           <div
@@ -511,13 +524,6 @@ export function RsvpFlow({
 
         {screen === "days" && (
           <>
-            {/* Repeated from the phone gate on purpose: a guest whose session
-                persisted but who never finished the wizard reaches "days"
-                without passing the gate, and this is their only chance to
-                switch. Past this point they've already chosen, and a language
-                control beside the form fields is one more thing to mis-tap. */}
-            <LanguageSwitcher className="justify-center pb-5" />
-
             <div className="pb-6 text-center">
               <p className="font-sans text-[10px] uppercase tracking-[0.28em] text-driftwood-faint">
                 {override(

@@ -31,6 +31,7 @@ import {
 } from "@/components/today/useFamilyVisit";
 import { useGuestRsvp } from "@/components/today/useGuestRsvp";
 import { PushBell } from "@/components/push/PushBell";
+import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import type { Tier } from "@/content/wedding";
 
 type TabBarProps = {
@@ -74,6 +75,7 @@ export function AppShell({
   photosTab,
   hideRsvp,
   bell,
+  language = true,
 }: {
   children: ReactNode;
   /** `"none"` shows the tab bar with no tab highlighted (see BottomTabBar). */
@@ -89,8 +91,15 @@ export function AppShell({
    * (a guest who is in the app, not mid-form); /polls opts in too.
    */
   bell?: boolean;
+  /**
+   * The language switcher, top right on every guest screen so it is always
+   * in the same place. Off only where the screen carries its own in its
+   * header (the RSVP wizard, the venue sign-in).
+   */
+  language?: boolean;
 }) {
   const showTabs = Boolean(tab && tier);
+  const showBell = bell ?? showTabs;
   return (
     <div className="relative flex h-dvh w-full flex-col overflow-hidden bg-sand">
       {/* Ahead of the capped wrapper: BottomTabBar's mobile nav is `fixed`, so
@@ -106,12 +115,13 @@ export function AppShell({
           hideRsvp={hideRsvp}
         />
       ) : null}
-      {/* Over the screen's own header, clear of the notch; on desktop it sits
-          at the right end of the top nav. Renders nothing until push is
-          configured (NEXT_PUBLIC_FIREBASE_VAPID_KEY). */}
-      {(bell ?? showTabs) ? (
-        <div className="absolute right-4 top-[max(12px,env(safe-area-inset-top))] z-30 md:top-2.5">
-          <PushBell />
+      {/* Over the screen's own header, clear of the notch; on desktop they sit
+          at the right end of the top nav. The bell renders nothing until push
+          is configured (NEXT_PUBLIC_FIREBASE_VAPID_KEY). */}
+      {showBell || language ? (
+        <div className="absolute right-4 top-[max(12px,env(safe-area-inset-top))] z-30 flex items-center gap-2 md:top-2.5">
+          {language ? <LanguageSwitcher tone="float" /> : null}
+          {showBell ? <PushBell /> : null}
         </div>
       ) : null}
       <div className="mx-auto flex min-h-0 w-full max-w-content flex-1 flex-col">
