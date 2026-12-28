@@ -539,6 +539,10 @@
     "sections": {
       "conditions": "ಹವಾಮಾನ ಮತ್ತು ಉಡುಗೆ",
       "joinIn": "ಭಾಗವಹಿಸಿ"
+    },
+    "contacts": {
+      "title": "ಸಹಾಯ ಬೇಕೇ?",
+      "call": "ಕರೆ ಮಾಡಿ"
     }
   },
   "upcoming": {

@@ -539,6 +539,10 @@
     "sections": {
       "conditions": "ପାଣିପାଗ ଓ ପୋଷାକ",
       "joinIn": "ଯୋଗ ଦିଅନ୍ତୁ"
+    },
+    "contacts": {
+      "title": "ସାହାଯ୍ୟ ଦରକାର କି?",
+      "call": "କଲ୍ କରନ୍ତୁ"
     }
   },
   "upcoming": {

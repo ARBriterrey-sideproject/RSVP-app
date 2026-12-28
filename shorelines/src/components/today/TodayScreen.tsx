@@ -54,6 +54,7 @@ import {
   mealsForEvents,
   scheduleTimeline,
   tierCode,
+  type EmergencyContact,
   type Tier,
   type TimelineEntry,
   type WeddingConfig,
@@ -243,6 +244,28 @@ function PlainLinkRow({
   );
 }
 
+/**
+ * One emergency contact as a tap-to-call row. The name and role are typed into
+ * the dashboard in English, so they show as typed in every locale; the phone
+ * keeps its spaces on screen and loses them in the `tel:` link.
+ */
+function ContactRow({ contact, cta }: { contact: EmergencyContact; cta: string }) {
+  return (
+    <a
+      href={`tel:${contact.phone.replace(/[^\d+]/g, "")}`}
+      className="flex items-center justify-between gap-3 py-3.5"
+    >
+      <div className="min-w-0">
+        <p className="font-sans text-[14px] leading-[1.3] text-driftwood">{contact.name}</p>
+        <p className="mt-0.5 font-sans text-[12.5px] leading-[1.5] text-driftwood-soft">
+          {contact.role} · {contact.phone}
+        </p>
+      </div>
+      <span className="flex-none font-sans text-[11.5px] font-medium text-coral-ink">{cta}</span>
+    </a>
+  );
+}
+
 export function TodayScreen({
   tier,
   config,
@@ -250,6 +273,7 @@ export function TodayScreen({
   songRequestsOverride,
   hasStream = false,
   songQueueOffEventIds = [],
+  contacts = [],
 }: {
   tier: Tier;
   /** Live config — literal plus the couple's runtime overrides — from the server wrapper. */
@@ -266,6 +290,8 @@ export function TodayScreen({
   hasStream?: boolean;
   /** Events whose song queue the admin switched off — no banner, no now-playing. */
   songQueueOffEventIds?: string[];
+  /** The people to ring for help — `config/live`'s emergency contacts, edited from the dashboard. */
+  contacts?: EmergencyContact[];
 }) {
   const t = useTranslations("today");
   const tLive = useTranslations("live");
@@ -817,6 +843,17 @@ export function TodayScreen({
             />
           </PlainList>
         </section>
+
+        {contacts.length > 0 && (
+          <section className={`px-6 ${GROUP_GAP}`}>
+            <SectionHeading>{t("contacts.title")}</SectionHeading>
+            <PlainList>
+              {contacts.map((contact) => (
+                <ContactRow key={contact.id} contact={contact} cta={t("contacts.call")} />
+              ))}
+            </PlainList>
+          </section>
+        )}
 
         <div className="flex flex-col items-center gap-2 px-6 pb-6 pt-7 text-center">
           <p className="font-display text-[19px] leading-none text-driftwood-faint">

@@ -425,6 +425,10 @@
     "sections": {
       "conditions": "Weather & dress",
       "joinIn": "Join in"
+    },
+    "contacts": {
+      "title": "Need a hand?",
+      "call": "Call"
     }
   },
   "upcoming": {
