@@ -268,15 +268,15 @@ export function ChatScreen({
   return (
     <AppShell tab="chat" tier={tier}>
       <header className="flex-none px-6 pt-8 pb-3">
-        <div className="flex items-baseline justify-between gap-3">
-          <h1 className="font-serif text-2xl text-deeptide">{t("title")}</h1>
-          <Link
-            href={termsHref(tierCode(tier), "chat")}
-            className="font-sans text-[12px] text-driftwood-faint underline underline-offset-4"
-          >
-            {tTerms("linkLabel")}
-          </Link>
-        </div>
+        <h1 className="font-serif text-2xl text-deeptide">{t("title")}</h1>
+        {/* Under the title, not beside it: the top-right corner belongs to
+            the language switcher and the bell (AppShell). */}
+        <Link
+          href={termsHref(tierCode(tier), "chat")}
+          className="mt-1 inline-block font-sans text-[12px] text-driftwood-faint underline underline-offset-4"
+        >
+          {tTerms("linkLabel")}
+        </Link>
         {remote ? (
           <p className="mt-1 font-sans text-[12.5px] text-driftwood-faint">
             {t("remoteLabel")}

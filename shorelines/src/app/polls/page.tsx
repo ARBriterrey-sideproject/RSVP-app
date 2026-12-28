@@ -16,6 +16,6 @@ export default async function PollsPage({ searchParams }: PageProps<"/polls">) {
 
   // Hidden events are already gone from the live config; the tier filter
   // keeps an invite from seeing polls for ceremonies it isn't invited to.
-  const events = eventsForTier(tier, config).map(({ id, name }) => ({ id, name }));
+  const events = eventsForTier(tier, config).map(({ id, name, endsAt }) => ({ id, name, endsAt }));
   return <PollsScreen tier={tier} events={events} />;
 }

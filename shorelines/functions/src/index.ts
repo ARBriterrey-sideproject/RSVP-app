@@ -2243,6 +2243,181 @@ export const setPollState = onCall(
   }
 );
 
+/*
+ * ---- Guest poll suggestions ---------------------------------------------------
+ *
+ * A guest can't write a poll: polls go straight to every guest's screen. They
+ * can suggest one instead. `suggestPoll` files it in `pollSuggestions/{id}` as
+ * "pending"; staff read the queue in the dashboard's Polls panel and either
+ * add it (`decidePollSuggestion` writes a normal "scheduled" poll, which opens
+ * by itself when its event starts, like any other) or decline it. Nothing a
+ * guest suggests reaches another guest without a coordinator choosing it.
+ *
+ * The guest may read back their own suggestions (to see whether one was
+ * added); staff read them all. The rules allow no client writes at all.
+ */
+
+const MAX_POLL_QUESTION_LEN = 200;
+const MAX_POLL_OPTION_LEN = 80;
+const MIN_POLL_OPTIONS = 2;
+const MAX_POLL_OPTIONS = 4;
+/** Per guest, ever. Generous for a wedding weekend; caps a spam run. */
+const MAX_SUGGESTIONS_PER_GUEST = 5;
+const SUGGESTION_COOLDOWN_MS = 30_000;
+
+function parsePollQuestion(value: unknown): string {
+  return cleanString(value, MAX_POLL_QUESTION_LEN, "question");
+}
+
+function parsePollOptionLabels(value: unknown): string[] {
+  assert(Array.isArray(value), "options must be a list");
+  const labels = (value as unknown[])
+    .map((option, i) => optionalString(option, MAX_POLL_OPTION_LEN, `options[${i}]`))
+    .filter((label): label is string => label !== null);
+  assert(
+    labels.length >= MIN_POLL_OPTIONS && labels.length <= MAX_POLL_OPTIONS,
+    `A poll needs ${MIN_POLL_OPTIONS} to ${MAX_POLL_OPTIONS} choices`
+  );
+  const folded = labels.map((label) => label.toLocaleLowerCase());
+  assert(new Set(folded).size === folded.length, "Each choice must be different");
+  return labels;
+}
+
+function eventEndMs(
+  overlaySnap: FirebaseFirestore.DocumentSnapshot,
+  eventId: string
+): number {
+  return Date.parse(
+    (overlaySnap.get(`events.${eventId}.endsAt`) as string | undefined) ??
+      EVENT_START_TIMES[eventId].endsAt
+  );
+}
+
+export const suggestPoll = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const uid = request.auth?.uid;
+    if (!uid || isAnonymous(request.auth)) {
+      throw new HttpsError("unauthenticated", "Sign in before suggesting a poll.");
+    }
+    rejectPhotographer(request.auth);
+    await rejectDjIfGuestOff(request.auth);
+
+    const { question, options, eventId } = (request.data ?? {}) as {
+      question?: unknown;
+      options?: unknown;
+      eventId?: unknown;
+    };
+    assert(isKnownEvent(eventId), "eventId is not a recognised event");
+    // Lengths first: the profanity regexes must never run over unbounded text.
+    const cleanQuestion = parsePollQuestion(question);
+    const labels = parsePollOptionLabels(options);
+    if ([cleanQuestion, ...labels].some((text) => isProfane(text))) {
+      throw new HttpsError("invalid-argument", "profanity");
+    }
+
+    const overlaySnap = await db.collection("config").doc("live").get();
+    if (effectiveHiddenIds(overlaySnap.get("hiddenEventIds")).includes(eventId)) {
+      throw new HttpsError("failed-precondition", "event_hidden");
+    }
+    if (Date.now() > eventEndMs(overlaySnap, eventId)) {
+      throw new HttpsError("failed-precondition", "event_over");
+    }
+
+    // Shown to staff beside the suggestion, never to other guests.
+    const rsvp = await db.collection("rsvps").doc(uid).get();
+    const party = rsvp.get("party") as { name?: unknown }[] | undefined;
+    const rawName = party?.[0]?.name ?? request.auth?.token.name;
+    const authorName =
+      typeof rawName === "string" && rawName.trim() && !looksLikeContact(rawName)
+        ? rawName.trim().slice(0, MAX_NAME_LEN)
+        : null;
+
+    const counterRef = db.collection("pollSuggesters").doc(uid);
+    const suggestionRef = db.collection("pollSuggestions").doc();
+    await db.runTransaction(async (tx) => {
+      const counter = await tx.get(counterRef);
+      const count = (counter.get("count") as number | undefined) ?? 0;
+      const lastAt = counter.get("lastAt") as FirebaseFirestore.Timestamp | undefined;
+      if (count >= MAX_SUGGESTIONS_PER_GUEST) {
+        throw new HttpsError("resource-exhausted", "limit");
+      }
+      if (lastAt && Date.now() - lastAt.toMillis() < SUGGESTION_COOLDOWN_MS) {
+        throw new HttpsError("resource-exhausted", "slow_down");
+      }
+      tx.set(counterRef, { count: count + 1, lastAt: FieldValue.serverTimestamp() });
+      tx.create(suggestionRef, {
+        question: cleanQuestion,
+        options: labels,
+        eventId,
+        authorUid: uid,
+        authorName,
+        status: "pending",
+        createdAt: FieldValue.serverTimestamp(),
+      });
+    });
+    return { ok: true, id: suggestionRef.id };
+  }
+);
+
+/**
+ * Staff: add a guest's suggestion as a poll, optionally after tidying the
+ * wording or moving it to another event, or decline it. Coordinator and up,
+ * the same rank that writes polls (`managePolls`).
+ */
+export const decidePollSuggestion = onCall(
+  { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
+  async (request) => {
+    const staffUid = request.auth?.uid;
+    if (!staffUid || rankOf(request.auth?.token.role) < RANK.coordinator) {
+      throw new HttpsError("permission-denied", "Staff only.");
+    }
+    const { id, decision, question, options, eventId } = (request.data ?? {}) as {
+      id?: unknown;
+      decision?: unknown;
+      question?: unknown;
+      options?: unknown;
+      eventId?: unknown;
+    };
+    assert(typeof id === "string" && /^[A-Za-z0-9]{1,64}$/.test(id), "id is required");
+    assert(decision === "approve" || decision === "decline", "decision must be approve or decline");
+
+    const suggestionRef = db.collection("pollSuggestions").doc(id);
+    return db.runTransaction(async (tx) => {
+      const suggestion = await tx.get(suggestionRef);
+      assert(suggestion.exists, "That suggestion doesn't exist.");
+      if (suggestion.get("status") !== "pending") {
+        throw new HttpsError("failed-precondition", "That suggestion has already been decided.");
+      }
+      const decided = { decidedAt: FieldValue.serverTimestamp(), decidedBy: staffUid };
+      if (decision === "decline") {
+        tx.update(suggestionRef, { status: "declined", ...decided });
+        return { ok: true, pollId: null };
+      }
+
+      // `null` counts as absent: the callable SDK sends an `undefined` field as null.
+      const finalEventId = eventId ?? suggestion.get("eventId");
+      assert(isKnownEvent(finalEventId), "eventId is not a recognised event");
+      const finalQuestion = parsePollQuestion(question ?? suggestion.get("question"));
+      const labels = parsePollOptionLabels(options ?? suggestion.get("options"));
+
+      // The same shape the dashboard's own "New poll" form writes.
+      const pollRef = db.collection("polls").doc();
+      tx.create(pollRef, {
+        question: finalQuestion,
+        options: labels.map((label, i) => ({ id: `option-${i + 1}`, label })),
+        eventId: finalEventId,
+        settings: parsePollSettings(undefined),
+        status: "scheduled",
+        createdAt: FieldValue.serverTimestamp(),
+        createdBy: staffUid,
+      });
+      tx.update(suggestionRef, { status: "approved", pollId: pollRef.id, ...decided });
+      return { ok: true, pollId: pollRef.id };
+    });
+  }
+);
+
 /**
  * Re-check one open poll against the clock and the current pool size, and
  * close it if a rule now trips (a time limit ran out, or the pool changed).

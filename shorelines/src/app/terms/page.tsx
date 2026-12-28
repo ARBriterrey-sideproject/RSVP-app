@@ -3,6 +3,7 @@ import { getLocale, getTranslations } from "next-intl/server";
 import { COUPLE, resolveTier, tierCode } from "@/content/wedding";
 import { resolveTermsFrom } from "@/lib/terms";
 import { getLiveWeddingConfig } from "@/lib/wedding/live";
+import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 
 /**
  * The terms a guest accepts on /photos. A plain scrolling document, not an
@@ -48,12 +49,15 @@ export default async function TermsPage({ searchParams }: PageProps<"/terms">) {
   return (
     <main className="min-h-dvh w-full bg-sand">
       <div className="mx-auto w-full max-w-content px-6 pt-8 pb-16">
-        <Link
-          href={`/${from}?tier=${code}`}
-          className="font-sans text-[13px] font-medium text-deeptide"
-        >
-          {t("back")}
-        </Link>
+        <div className="flex items-center justify-between">
+          <Link
+            href={`/${from}?tier=${code}`}
+            className="font-sans text-[13px] font-medium text-deeptide"
+          >
+            {t("back")}
+          </Link>
+          <LanguageSwitcher tone="float" />
+        </div>
 
         <h1 className="mt-5 font-serif text-3xl text-deeptide">{t("title")}</h1>
         <p className="mt-2 font-sans text-[13.5px] leading-relaxed text-driftwood-soft">
