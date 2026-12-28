@@ -2,10 +2,11 @@
 
 /**
  * GUEST CHAT — one open group room everyone (attending or watching from afar,
- * plus staff) can read, and one private concierge thread per guest talking to
- * the coordinators. No guest-to-guest DMs: the room a guest may address is
- * either "group" or their own `dm_{uid}`, enforced server-side in
- * sendChatMessage — this screen only ever renders those two.
+ * plus staff) can read, and a coordinators tab. On 28 Dec 2026 the couple
+ * replaced the private concierge thread with the coordinators' phone numbers
+ * (`config/live`'s emergency contacts, tap to call): a call reaches someone at
+ * the venue faster than a message staff might not see. The server still
+ * accepts `dm_{uid}` sends; this screen no longer offers them.
  *
  * Who may do what in the group room, mirrored from the server so the UI never
  * offers something it will refuse:
@@ -14,8 +15,8 @@
  * - Posting and reporting need a verified phone (`isVerified`). An anonymous
  *   session sees a "Verify your number to join" link to /rsvp's phone gate
  *   instead of the composer.
- * - `chatOpen === false` pauses the group room for everyone. The concierge
- *   thread is exempt — it is how a guest reaches staff when something is wrong.
+ * - `chatOpen === false` pauses the group room for everyone. The coordinators'
+ *   numbers stay on their tab regardless.
  *
  * - A verified guest may also post as "Anonymous" in the group room (unless
  *   the coordinators have switched that off). It hides them from other
@@ -45,7 +46,6 @@ import { getFirebase } from "@/lib/firebase/client";
 import { isVerified, watchGuestSession } from "@/lib/firebase/guestSession";
 import {
   chatMessagesQuery,
-  conciergeRoomId,
   newChatMessageId,
   reportChatMessage,
   sendChatMessage,
@@ -53,10 +53,12 @@ import {
 } from "@/lib/firebase/chat";
 import { firstEffect, segmentMessage } from "@/lib/chat/keywords";
 import { useKeywordBursts, type FireBurst } from "./KeywordBursts";
+import { ContactRow } from "@/components/contacts/ContactRow";
+import { PlainList } from "@/components/levels";
 import { isRemoteGuest } from "@/lib/guest/remote";
-import { rsvpHref, tierCode, type Tier } from "@/content/wedding";
+import { rsvpHref, tierCode, type EmergencyContact, type Tier } from "@/content/wedding";
 
-type RoomTab = "group" | "concierge";
+type RoomTab = "group" | "coordinators";
 
 const MAX_CHAT_LEN = 500;
 
@@ -142,13 +144,17 @@ export function ChatScreen({
   tier,
   chatOpen,
   anonymousAllowed = true,
+  contacts = [],
 }: {
   tier: Tier;
   chatOpen: boolean;
   anonymousAllowed?: boolean;
+  /** The coordinators' numbers — `config/live`'s emergency contacts. */
+  contacts?: EmergencyContact[];
 }) {
   const t = useTranslations("chat");
   const tTerms = useTranslations("terms");
+  const tToday = useTranslations("today");
   const { fire, layer } = useKeywordBursts();
 
   const [user, setUser] = useState<User | null>(null);
@@ -205,7 +211,7 @@ export function ChatScreen({
 
   // No query until there's a session: the rules refuse a signed-out read, and
   // a refused listener stays dead rather than retrying after sign-in.
-  const roomId = !uid ? null : activeTab === "group" ? "group" : conciergeRoomId(uid);
+  const roomId = uid && activeTab === "group" ? "group" : null;
   // Anonymous to other guests, never to staff: only a verified number may hide
   // its name, so there is always someone behind the post for staff to find.
   const canPostAnonymously =
@@ -254,9 +260,7 @@ export function ChatScreen({
     }
   }
 
-  const showComposer =
-    roomId !== null &&
-    (activeTab === "concierge" || (!groupPaused && verified));
+  const showComposer = roomId !== null && !groupPaused && verified;
 
   // Everything covering the bottom of the list, plus a little air.
   const bottomInset = BOTTOM_TAB_BAR_HEIGHT + composerHeight + 12;
@@ -297,22 +301,35 @@ export function ChatScreen({
           <button
             type="button"
             onClick={() => {
-              setActiveTab("concierge");
+              setActiveTab("coordinators");
               setClosedByServer(false);
               setError(null);
             }}
             className={`flex-1 rounded-full py-2 text-sm font-medium transition-colors ${
-              activeTab === "concierge"
+              activeTab === "coordinators"
                 ? "bg-sand text-deeptide shadow-sm"
                 : "text-driftwood-faint"
             }`}
           >
-            {t("tabConcierge")}
+            {t("tabCoordinators")}
           </button>
         </div>
       </header>
 
-      {roomId ? (
+      {activeTab === "coordinators" ? (
+        <div className="flex-1 overflow-y-auto px-6 pt-2" style={{ paddingBottom: bottomInset }}>
+          <p className="font-sans text-[13px] leading-[1.5] text-driftwood-soft">
+            {contacts.length > 0 ? t("contactsIntro") : t("contactsEmpty")}
+          </p>
+          {contacts.length > 0 ? (
+            <PlainList>
+              {contacts.map((contact) => (
+                <ContactRow key={contact.id} contact={contact} cta={tToday("contacts.call")} />
+              ))}
+            </PlainList>
+          ) : null}
+        </div>
+      ) : roomId ? (
         <ChatMessageList
           key={roomId}
           roomId={roomId}
@@ -320,7 +337,7 @@ export function ChatScreen({
           canReport={activeTab === "group" && verified}
           myAnonIds={myAnonIds}
           onBurst={fire}
-          emptyLabel={activeTab === "group" ? t("emptyGroup") : t("emptyConcierge")}
+          emptyLabel={t("emptyGroup")}
           staffLabel={t("staffBadge")}
           anonymousName={t("anonymousName")}
           youAnonymouslyLabel={t("youAnonymously")}
@@ -403,11 +420,7 @@ export function ChatScreen({
               }}
               rows={1}
               placeholder={
-                activeTab !== "group"
-                  ? t("placeholderConcierge")
-                  : postingAnonymously
-                    ? t("placeholderAnonymous")
-                    : t("placeholderGroup")
+                postingAnonymously ? t("placeholderAnonymous") : t("placeholderGroup")
               }
               className="max-h-24 flex-1 resize-none rounded-2xl border border-driftwood/[0.14] bg-sand px-4 py-2.5 text-sm text-driftwood outline-none focus:border-deeptide/40"
             />

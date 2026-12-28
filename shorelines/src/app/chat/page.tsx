@@ -1,6 +1,6 @@
 import { ChatScreen } from "@/components/chat/ChatScreen";
 import { EventModeLocked } from "@/components/nav/EventModeLocked";
-import { chatAnonymousAllowed } from "@/content/overlay";
+import { chatAnonymousAllowed, emergencyContacts } from "@/content/overlay";
 import { isWeddingLive, resolveTier } from "@/content/wedding";
 import { resolveAsOf } from "@/lib/wedding/asOf";
 import { getLiveWeddingSnapshot } from "@/lib/wedding/live";
@@ -31,6 +31,7 @@ export default async function ChatPage({ searchParams }: PageProps<"/chat">) {
       tier={tier}
       chatOpen={overlay?.chatOpen !== false}
       anonymousAllowed={chatAnonymousAllowed(overlay)}
+      contacts={emergencyContacts(overlay)}
     />
   );
 }

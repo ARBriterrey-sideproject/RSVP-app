@@ -44,12 +44,9 @@
   "chat": {
     "title": "Chat",
     "tabEveryone": "Everyone",
-    "tabConcierge": "Message the coordinators",
     "emptyGroup": "No messages yet — say hello.",
-    "emptyConcierge": "Message the coordinators directly — only they can see this.",
     "staffBadge": "Wedding team",
     "placeholderGroup": "Message everyone",
-    "placeholderConcierge": "Message the coordinators",
     "send": "Send",
     "sendFailed": "That didn’t send. Try again.",
     "remoteLabel": "You’re watching from afar",
@@ -80,7 +77,10 @@
     "anonymousHint": "others see “Anonymous”. The coordinators can still see it’s you.",
     "anonymousName": "Anonymous",
     "youAnonymously": "You, anonymously",
-    "placeholderAnonymous": "Message everyone anonymously"
+    "placeholderAnonymous": "Message everyone anonymously",
+    "tabCoordinators": "Call the coordinators",
+    "contactsIntro": "Need anything? Ring one of the coordinators.",
+    "contactsEmpty": "The coordinators’ numbers will appear here soon."
   },
   "memories": {
     "back": "Back",

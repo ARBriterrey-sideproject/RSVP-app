@@ -158,12 +158,9 @@
   "chat": {
     "title": "चैट",
     "tabEveryone": "सभी",
-    "tabConcierge": "समन्वयकों को संदेश भेजें",
     "emptyGroup": "अभी तक कोई संदेश नहीं — नमस्ते कहें।",
-    "emptyConcierge": "समन्वयकों को सीधे संदेश भेजें — केवल वे इसे देख सकते हैं।",
     "staffBadge": "शादी की टीम",
     "placeholderGroup": "सभी को संदेश भेजें",
-    "placeholderConcierge": "समन्वयकों को संदेश भेजें",
     "send": "भेजें",
     "sendFailed": "भेजा नहीं जा सका। दोबारा कोशिश करें।",
     "remoteLabel": "आप दूर से देख रहे हैं",
@@ -194,7 +191,10 @@
     "anonymousHint": "बाकी सबको “गुमनाम” दिखेगा। समन्वयक फिर भी देख सकते हैं कि यह आप हैं।",
     "anonymousName": "गुमनाम",
     "youAnonymously": "आप, गुमनाम रूप से",
-    "placeholderAnonymous": "सबको गुमनाम रूप से संदेश भेजें"
+    "placeholderAnonymous": "सबको गुमनाम रूप से संदेश भेजें",
+    "tabCoordinators": "समन्वयकों को कॉल करें",
+    "contactsIntro": "कुछ चाहिए? किसी समन्वयक को कॉल करें।",
+    "contactsEmpty": "समन्वयकों के नंबर जल्द ही यहाँ दिखेंगे।"
   },
   "memories": {
     "back": "पीछे",
