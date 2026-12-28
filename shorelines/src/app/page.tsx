@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { InviteLanding } from "@/components/invite/InviteLanding";
 import { TodayScreen } from "@/components/today/TodayScreen";
 import {
+  emergencyContacts,
   liveStreamId,
   songQueueOffEventIds,
   songRequestsOverride as readSongRequestsOverride,
@@ -52,6 +53,7 @@ export default async function Home({ searchParams }: PageProps<"/">) {
         songRequestsOverride={songRequestsOverride}
         hasStream={liveStreamId(overlay) !== null}
         songQueueOffEventIds={songQueueOffEventIds(overlay)}
+        contacts={emergencyContacts(overlay)}
       />
     );
   }

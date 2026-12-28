@@ -1,6 +1,7 @@
 import { TodayScreen } from "@/components/today/TodayScreen";
 import { UpcomingScreen } from "@/components/today/UpcomingScreen";
 import {
+  emergencyContacts,
   liveStreamId,
   songQueueOffEventIds,
   songRequestsOverride as readSongRequestsOverride,
@@ -38,6 +39,7 @@ export default async function Today({ searchParams }: PageProps<"/today">) {
         songRequestsOverride={readSongRequestsOverride(overlay)}
         hasStream={liveStreamId(overlay) !== null}
         songQueueOffEventIds={songQueueOffEventIds(overlay)}
+        contacts={emergencyContacts(overlay)}
       />
     );
   }

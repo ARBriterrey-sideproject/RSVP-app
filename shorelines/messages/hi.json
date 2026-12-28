@@ -158,12 +158,9 @@
   "chat": {
     "title": "चैट",
     "tabEveryone": "सभी",
-    "tabConcierge": "समन्वयकों को संदेश भेजें",
     "emptyGroup": "अभी तक कोई संदेश नहीं — नमस्ते कहें।",
-    "emptyConcierge": "समन्वयकों को सीधे संदेश भेजें — केवल वे इसे देख सकते हैं।",
     "staffBadge": "शादी की टीम",
     "placeholderGroup": "सभी को संदेश भेजें",
-    "placeholderConcierge": "समन्वयकों को संदेश भेजें",
     "send": "भेजें",
     "sendFailed": "भेजा नहीं जा सका। दोबारा कोशिश करें।",
     "remoteLabel": "आप दूर से देख रहे हैं",
@@ -194,7 +191,10 @@
     "anonymousHint": "बाकी सबको “गुमनाम” दिखेगा। समन्वयक फिर भी देख सकते हैं कि यह आप हैं।",
     "anonymousName": "गुमनाम",
     "youAnonymously": "आप, गुमनाम रूप से",
-    "placeholderAnonymous": "सबको गुमनाम रूप से संदेश भेजें"
+    "placeholderAnonymous": "सबको गुमनाम रूप से संदेश भेजें",
+    "tabCoordinators": "समन्वयकों को कॉल करें",
+    "contactsIntro": "कुछ चाहिए? किसी समन्वयक को कॉल करें।",
+    "contactsEmpty": "समन्वयकों के नंबर जल्द ही यहाँ दिखेंगे।"
   },
   "memories": {
     "back": "पीछे",
@@ -539,6 +539,10 @@
     "sections": {
       "conditions": "मौसम और पहनावा",
       "joinIn": "शामिल हों"
+    },
+    "contacts": {
+      "title": "मदद चाहिए?",
+      "call": "कॉल करें"
     }
   },
   "upcoming": {
@@ -766,8 +770,8 @@
     "continue": "आगे बढ़ें",
     "rsvpCheckTitle": "क्या आपने RSVP किया था?",
     "rsvpCheckBody": "अगर आपने निमंत्रण का जवाब अपने फ़ोन नंबर से दिया था, तो उसी नंबर से साइन इन करें ताकि आपका वोट एक ही बार गिना जाए।",
-    "rsvpCheckYes": "हाँ, मेरा RSVP नंबर इस्तेमाल करें",
-    "rsvpCheckNo": "नहीं, मैंने RSVP नहीं किया",
+    "rsvpCheckYes": "मेरे RSVP नंबर से लॉग इन करें",
+    "rsvpCheckNo": "कार्यक्रम में शामिल हों",
     "rsvpCheckNumberHint": "वही नंबर जिससे आपने RSVP किया था। हम आपको कोड भेजेंगे।",
     "rsvpCheckBack": "वापस",
     "switching": "आपका RSVP ढूँढ रहे हैं…",
