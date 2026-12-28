@@ -2,7 +2,11 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { InviteLanding } from "@/components/invite/InviteLanding";
 import { TodayScreen } from "@/components/today/TodayScreen";
-import { liveStreamId, songRequestsOverride as readSongRequestsOverride } from "@/content/overlay";
+import {
+  liveStreamId,
+  songQueueOffEventIds,
+  songRequestsOverride as readSongRequestsOverride,
+} from "@/content/overlay";
 import { isWeddingLive, resolveTier } from "@/content/wedding";
 import { resolveAsOf } from "@/lib/wedding/asOf";
 import { getLiveWeddingSnapshot } from "@/lib/wedding/live";
@@ -47,6 +51,7 @@ export default async function Home({ searchParams }: PageProps<"/">) {
         initialNow={asOf}
         songRequestsOverride={songRequestsOverride}
         hasStream={liveStreamId(overlay) !== null}
+        songQueueOffEventIds={songQueueOffEventIds(overlay)}
       />
     );
   }

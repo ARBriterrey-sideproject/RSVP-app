@@ -13,6 +13,7 @@ import { dietaryCopy, override, transportCopy } from "@/i18n/weddingCopy";
 import { useLocaleTag } from "@/i18n/useLocaleTag";
 import { FamilyShare } from "../FamilyShare";
 import { InstallPrompt } from "../InstallPrompt";
+import { PushOptInCard } from "@/components/push/PushOptInCard";
 import { RecoveryLink } from "../RecoveryLink";
 import type { PartyMember, Travel } from "../types";
 import { Eyebrow, ScallopEdge } from "../ui";
@@ -202,11 +203,13 @@ export function StepDone({
           and the one that still works from a number they've since lost. */}
       {recoveryCode && <RecoveryLink recoveryCode={recoveryCode} tier={tier} />}
       {recoveryCode && <InstallPrompt recoveryCode={recoveryCode} />}
+      {/* Poll results and the song queue are for guests at the venue. */}
+      {!declined && <PushOptInCard className="mt-2.5" />}
 
       <button
         type="button"
         onClick={onEdit}
-        className="mt-[22px] font-sans text-xs font-medium uppercase tracking-[0.14em] text-coral-ink"
+        className="mx-auto mt-[22px] block font-sans text-xs font-medium uppercase tracking-[0.14em] text-coral-ink"
       >
         {t("changeReply")}
       </button>
@@ -241,7 +244,7 @@ export function StepDone({
           <button
             type="button"
             onClick={() => setConfirmingWithdraw(true)}
-            className="mt-3.5 font-sans text-xs font-medium uppercase tracking-[0.14em] text-driftwood-faint"
+            className="mx-auto mt-3.5 block font-sans text-xs font-medium uppercase tracking-[0.14em] text-driftwood-faint"
           >
             {t("withdraw")}
           </button>

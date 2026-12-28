@@ -1,5 +1,6 @@
 import { ChatScreen } from "@/components/chat/ChatScreen";
 import { EventModeLocked } from "@/components/nav/EventModeLocked";
+import { chatAnonymousAllowed } from "@/content/overlay";
 import { isWeddingLive, resolveTier } from "@/content/wedding";
 import { resolveAsOf } from "@/lib/wedding/asOf";
 import { getLiveWeddingSnapshot } from "@/lib/wedding/live";
@@ -25,5 +26,11 @@ export default async function ChatPage({ searchParams }: PageProps<"/chat">) {
     return <EventModeLocked tier={tier} activeTab="chat" />;
   }
 
-  return <ChatScreen tier={tier} chatOpen={overlay?.chatOpen !== false} />;
+  return (
+    <ChatScreen
+      tier={tier}
+      chatOpen={overlay?.chatOpen !== false}
+      anonymousAllowed={chatAnonymousAllowed(overlay)}
+    />
+  );
 }

@@ -25,20 +25,57 @@ import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { rsvpHref, type Tier } from "@/content/wedding";
 import { useGuestRsvp } from "@/components/today/useGuestRsvp";
+import {
+  useFamilyCode,
+  useLookupSettled,
+  useValidateFamilyCode,
+} from "@/components/today/useFamilyVisit";
+import { FamilyReplyCard } from "@/components/invite/FamilyReplyCard";
+import { landingCta } from "@/lib/guest/familyVisit";
 
 const CTA_CLASS =
   "rounded-pill bg-coral p-4 font-sans text-[14.5px] font-medium leading-none tracking-[0.04em] text-foam shadow-[0_8px_22px_rgba(226,138,118,0.4)] transition-colors hover:bg-coral-deep";
 
 export function InviteCta({ tier }: { tier: Tier }) {
   const t = useTranslations("landing");
-  const { storedTier, guestName, partySize, perEventAttendance, loaded } =
-    useGuestRsvp();
+  const guest = useGuestRsvp();
+  const { storedTier, guestName, partySize, perEventAttendance, loaded } = guest;
 
   // The tier rides along in the href. Without it the RSVP falls back to `full`
   // and a narrow invite quietly widens itself. A guest who has replied gets
   // their *stored* tier, which is the one the server fixed at first submission
   // and cannot be widened by editing the address bar.
   const href = rsvpHref(storedTier ?? tier);
+
+  // A device that opened a family invite and has no reply of its own is shown
+  // the family's reply, not a way into the form — see `familyVisit.ts`.
+  const familyCode = useFamilyCode();
+  // The remembered invite may have been deleted since: ask the server, and let
+  // the code go if it's gone, so the landing falls back to the normal button
+  // rather than showing a family whose page now says "not found". A failed read
+  // keeps the code — see `useValidateFamilyCode`.
+  useValidateFamilyCode(familyCode);
+  // A lookup that failed or went quiet must not leave the placeholder up for
+  // good — see `lookupSettled`.
+  const settled = useLookupSettled(guest);
+  const mode = landingCta({
+    code: familyCode,
+    loaded: settled,
+    hasReply: perEventAttendance !== null,
+  });
+
+  if (mode === "wait") {
+    // Same footprint as the button, so nothing jumps when the card lands.
+    return <div aria-hidden className="h-[46px]" />;
+  }
+
+  if (mode === "family" && familyCode) {
+    return (
+      <div className="animate-fade-in rounded-card border border-driftwood/[0.08] bg-foam px-5 py-4.5 text-center">
+        <FamilyReplyCard code={familyCode} />
+      </div>
+    );
+  }
 
   if (!loaded || !perEventAttendance) {
     return (

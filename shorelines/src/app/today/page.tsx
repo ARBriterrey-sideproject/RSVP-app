@@ -1,6 +1,10 @@
 import { TodayScreen } from "@/components/today/TodayScreen";
 import { UpcomingScreen } from "@/components/today/UpcomingScreen";
-import { liveStreamId, songRequestsOverride as readSongRequestsOverride } from "@/content/overlay";
+import {
+  liveStreamId,
+  songQueueOffEventIds,
+  songRequestsOverride as readSongRequestsOverride,
+} from "@/content/overlay";
 import { isWeddingLive, resolveTier } from "@/content/wedding";
 import { resolveAsOf } from "@/lib/wedding/asOf";
 import { getLiveWeddingSnapshot } from "@/lib/wedding/live";
@@ -33,6 +37,7 @@ export default async function Today({ searchParams }: PageProps<"/today">) {
         initialNow={asOf}
         songRequestsOverride={readSongRequestsOverride(overlay)}
         hasStream={liveStreamId(overlay) !== null}
+        songQueueOffEventIds={songQueueOffEventIds(overlay)}
       />
     );
   }

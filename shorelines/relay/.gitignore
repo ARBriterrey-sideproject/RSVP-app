@@ -1,0 +1,10 @@
+# Python and PyInstaller outputs: never committed (binaries come from the
+# relay-desktop workflow's artifacts).
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
+build/
+dist/
+package/
+*.zip

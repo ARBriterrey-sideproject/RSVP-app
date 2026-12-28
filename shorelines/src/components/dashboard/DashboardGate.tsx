@@ -1,5 +1,6 @@
 "use client";
 
+import { useVisiblePoll } from "./useVisiblePoll";
 import { useState } from "react";
 import { ROLE_COPY } from "@/lib/auth/roles";
 import { resendVerification } from "@/lib/firebase/staffAuth";
@@ -120,6 +121,7 @@ function NoAccess({
   // `approved` reaching this screen would mean the row says yes but the token
   // carries no claim — a refresh away from resolving, so it reads as pending.
   const waiting = asked || access === "pending" || access === "approved";
+  useVisiblePoll(refresh, waiting);
   const denied = !asked && access === "denied";
 
   return (
@@ -133,8 +135,7 @@ function NoAccess({
       {waiting ? (
         <Body>
           Your request is with {ROLE_COPY.admin.label.toLowerCase()}. Once
-          it&apos;s approved, check again here — there&apos;s nothing else you
-          need to do.
+          it&apos;s approved, this page will update automatically.
         </Body>
       ) : denied ? (
         <Body>
@@ -166,6 +167,8 @@ function NoAccess({
               try {
                 await requestStaffAccess();
                 setAsked(true);
+                await refresh();
+                setAsked(false);
               } catch (cause) {
                 setError(
                   cause instanceof Error

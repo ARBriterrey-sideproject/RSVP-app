@@ -12,6 +12,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { getLocale, getTranslations } from "next-intl/server";
 import { COUPLE } from "@/content/wedding";
 import { LOCALE_TAGS, isLocale } from "@/i18n/locales";
+import { SITE_URL } from "@/lib/site";
 import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
 import { AppManifestLink } from "@/components/AppManifestLink";
 import "./globals.css";
@@ -62,8 +63,6 @@ const notoOriya = Noto_Sans_Oriya({
   variable: "--font-indic-or",
   display: "swap",
 });
-
-const SITE_URL = "https://amrutashubham.com";
 
 /**
  * Generated rather than static so the share preview a guest gets when they

@@ -41,17 +41,55 @@ const config = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY ?? "demo-api-key",
   authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN ?? "localhost",
   projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ?? "demo-shorelines",
+  /*
+   * The fallback is the Storage emulator's *default* bucket name, not the bare
+   * project id: Storage triggers (processGalleryPhoto) listen on the default
+   * bucket, and an upload to "demo-shorelines" landed in a bucket nothing was
+   * watching. `||` rather than `??` so an empty value copied from
+   * .env.example falls back too. Production sets the real bucket explicitly.
+   */
   storageBucket:
-    process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET ?? "demo-shorelines",
+    process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET ||
+    `${process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ?? "demo-shorelines"}.appspot.com`,
   messagingSenderId:
     process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID ?? "000000000000",
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID ?? "demo-app-id",
 };
 
+/**
+ * Hosts that run Google sign-in on their own domain instead of on
+ * `<project>.firebaseapp.com`. Comma-separated, e.g. "rsvp-staging.arbriterrey.com".
+ *
+ * Why: with the default auth domain, sign-in relies on a firebaseapp.com
+ * iframe inside our page keeping its own storage. Safari (always in private
+ * mode, and with ITP) and current Chrome partition or block that storage, so
+ * the popup or redirect comes back and the guest is still signed out, with no
+ * error. Firebase's fix ("redirect best practices", option 3) is to serve its
+ * sign-in pages from the site's own domain, which next.config.ts does by
+ * proxying /__/auth/* and /__/firebase/*.
+ *
+ * A host goes on this list only once https://<host>/__/auth/handler is an
+ * authorised redirect URI on the project's OAuth web client (Google Cloud
+ * console, APIs & Services, Credentials). Listed without that, Google refuses
+ * the sign-in with redirect_uri_mismatch. Hosts not listed, such as one-off
+ * Vercel preview URLs, keep the default auth domain, so an unset variable
+ * changes nothing.
+ */
+const SAME_SITE_AUTH_HOSTS = (process.env.NEXT_PUBLIC_FIREBASE_AUTH_PROXY_HOSTS ?? "")
+  .split(",")
+  .map((host) => host.trim().toLowerCase())
+  .filter(Boolean);
+
+function authDomain(): string {
+  if (USE_EMULATOR || typeof window === "undefined") return config.authDomain;
+  const host = window.location.host.toLowerCase();
+  return SAME_SITE_AUTH_HOSTS.includes(host) ? host : config.authDomain;
+}
+
 let emulatorsConnected = false;
 
 function app(): FirebaseApp {
-  return getApps().length ? getApp() : initializeApp(config);
+  return getApps().length ? getApp() : initializeApp({ ...config, authDomain: authDomain() });
 }
 
 /**
