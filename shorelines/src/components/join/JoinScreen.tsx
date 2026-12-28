@@ -305,6 +305,17 @@ export function JoinScreen({ next, tier }: { next: string; tier: Tier }) {
 
         {status === "rsvpCheck" && !linking && (
           <div className="mx-auto mt-6 flex max-w-sm flex-col gap-3">
+            {/* Joining is the main action (most people at the venue just want
+                in); signing in with the RSVP number is the smaller second
+                option. Order set by the couple on 28 Dec 2026. */}
+            <button
+              type="button"
+              onClick={() => void declineRsvp()}
+              disabled={busy !== null}
+              className="w-full rounded-pill bg-coral py-4 font-sans text-[15px] font-medium leading-none tracking-[0.03em] text-foam shadow-[0_8px_22px_rgba(226,138,118,0.38)] transition-colors hover:bg-coral-deep disabled:opacity-60"
+            >
+              {t("rsvpCheckNo")}
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -313,17 +324,9 @@ export function JoinScreen({ next, tier }: { next: string; tier: Tier }) {
                 setShowPhone(true);
               }}
               disabled={busy !== null}
-              className="w-full rounded-pill bg-coral py-4 font-sans text-[15px] font-medium leading-none tracking-[0.03em] text-foam shadow-[0_8px_22px_rgba(226,138,118,0.38)] transition-colors hover:bg-coral-deep disabled:opacity-60"
-            >
-              {t("rsvpCheckYes")}
-            </button>
-            <button
-              type="button"
-              onClick={() => void declineRsvp()}
-              disabled={busy !== null}
               className="w-full rounded-pill bg-card py-3.5 font-sans text-[14px] font-medium text-deeptide transition-colors hover:bg-card-hover disabled:opacity-60"
             >
-              {t("rsvpCheckNo")}
+              {t("rsvpCheckYes")}
             </button>
             {error && (
               <p

@@ -44,12 +44,9 @@
   "chat": {
     "title": "Chat",
     "tabEveryone": "Everyone",
-    "tabConcierge": "Message the coordinators",
     "emptyGroup": "No messages yet — say hello.",
-    "emptyConcierge": "Message the coordinators directly — only they can see this.",
     "staffBadge": "Wedding team",
     "placeholderGroup": "Message everyone",
-    "placeholderConcierge": "Message the coordinators",
     "send": "Send",
     "sendFailed": "That didn’t send. Try again.",
     "remoteLabel": "You’re watching from afar",
@@ -80,7 +77,10 @@
     "anonymousHint": "others see “Anonymous”. The coordinators can still see it’s you.",
     "anonymousName": "Anonymous",
     "youAnonymously": "You, anonymously",
-    "placeholderAnonymous": "Message everyone anonymously"
+    "placeholderAnonymous": "Message everyone anonymously",
+    "tabCoordinators": "Call the coordinators",
+    "contactsIntro": "Need anything? Ring one of the coordinators.",
+    "contactsEmpty": "The coordinators’ numbers will appear here soon."
   },
   "memories": {
     "back": "Back",
@@ -425,6 +425,10 @@
     "sections": {
       "conditions": "Weather & dress",
       "joinIn": "Join in"
+    },
+    "contacts": {
+      "title": "Need a hand?",
+      "call": "Call"
     }
   },
   "upcoming": {
@@ -652,8 +656,8 @@
     "continue": "Continue",
     "rsvpCheckTitle": "Did you RSVP?",
     "rsvpCheckBody": "If you replied to the invitation with your phone number, sign in with that number so your votes are only counted once.",
-    "rsvpCheckYes": "Yes, use my RSVP number",
-    "rsvpCheckNo": "No, I didn't RSVP",
+    "rsvpCheckYes": "Log in with my RSVP number",
+    "rsvpCheckNo": "Join the event",
     "rsvpCheckNumberHint": "The number you RSVP'd with. We'll text you a code.",
     "rsvpCheckBack": "Back",
     "switching": "Finding your RSVP…",

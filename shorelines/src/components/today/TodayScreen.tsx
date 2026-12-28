@@ -33,6 +33,7 @@ import {
   type Poll,
 } from "@/lib/firebase/polls";
 import { SongQueue } from "@/components/today/SongQueue";
+import { ContactRow } from "@/components/contacts/ContactRow";
 import {
   Card,
   GROUP_GAP,
@@ -54,6 +55,7 @@ import {
   mealsForEvents,
   scheduleTimeline,
   tierCode,
+  type EmergencyContact,
   type Tier,
   type TimelineEntry,
   type WeddingConfig,
@@ -250,6 +252,7 @@ export function TodayScreen({
   songRequestsOverride,
   hasStream = false,
   songQueueOffEventIds = [],
+  contacts = [],
 }: {
   tier: Tier;
   /** Live config — literal plus the couple's runtime overrides — from the server wrapper. */
@@ -266,6 +269,8 @@ export function TodayScreen({
   hasStream?: boolean;
   /** Events whose song queue the admin switched off — no banner, no now-playing. */
   songQueueOffEventIds?: string[];
+  /** The people to ring for help — `config/live`'s emergency contacts, edited from the dashboard. */
+  contacts?: EmergencyContact[];
 }) {
   const t = useTranslations("today");
   const tLive = useTranslations("live");
@@ -817,6 +822,17 @@ export function TodayScreen({
             />
           </PlainList>
         </section>
+
+        {contacts.length > 0 && (
+          <section className={`px-6 ${GROUP_GAP}`}>
+            <SectionHeading>{t("contacts.title")}</SectionHeading>
+            <PlainList>
+              {contacts.map((contact) => (
+                <ContactRow key={contact.id} contact={contact} cta={t("contacts.call")} />
+              ))}
+            </PlainList>
+          </section>
+        )}
 
         <div className="flex flex-col items-center gap-2 px-6 pb-6 pt-7 text-center">
           <p className="font-display text-[19px] leading-none text-driftwood-faint">

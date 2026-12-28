@@ -1,6 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
 import { getApps, initializeApp } from "firebase-admin/app";
-import { getAuth } from "firebase-admin/auth";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
 import { freshPhone, verifyPhone } from "./helpers";
 
@@ -51,13 +50,6 @@ async function seedGuestMessage(text: string): Promise<string> {
       reportCount: 0,
     });
   return ref.id;
-}
-
-/** The phone's uid in the Auth emulator — what its concierge thread is keyed by. */
-async function uidFor(phone: string): Promise<string> {
-  process.env.FIREBASE_AUTH_EMULATOR_HOST = "127.0.0.1:9099";
-  db(); // initialises the Admin app
-  return (await getAuth(getApps()[0]).getUserByPhoneNumber(phone)).uid;
 }
 
 /** The newest bubble must end above the top of the fixed composer. */
@@ -206,24 +198,12 @@ test.describe("/chat", () => {
       ).toBeVisible({ timeout: 15_000 });
       await expectClearOfComposer(page, newest);
 
-      const uid = await uidFor(phone);
-      const thread = db().collection("chats").doc(`dm_${uid}`).collection("messages");
-      let last = "";
-      for (let i = 0; i < 13; i++) {
-        last = `Concierge ${i} ${tag()}`;
-        await thread.add({
-          ownerUid: uid,
-          authorRole: "guest",
-          name: "Guest",
-          text: last,
-          createdAt: FieldValue.serverTimestamp(),
-          flagged: false,
-          hidden: false,
-          reportCount: 0,
-        });
-      }
-      await page.getByRole("button", { name: "Message the coordinators" }).click();
-      await expectClearOfComposer(page, last);
+      // The coordinators tab is a list of numbers to ring, not a chat thread.
+      await page.getByRole("button", { name: "Call the coordinators" }).click();
+      await expect(page.getByPlaceholder("Message everyone")).toHaveCount(0);
+      await expect(
+        page.getByText("The coordinators’ numbers will appear here soon.")
+      ).toBeVisible();
     });
   }
 
