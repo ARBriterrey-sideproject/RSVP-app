@@ -370,8 +370,18 @@ export function scheduleTimeline(
 const WEDDING_WINDOW_GRACE_MS = 6 * 60 * 60 * 1000;
 
 /**
- * The stretch of real time the "Today" companion screen covers, bounded by the
- * earliest event start and the latest event end.
+ * How long before the first event the app goes live: the Today screen, Chat,
+ * Photos and Polls. Set on the morning of 28 Dec 2026 at the couple's request,
+ * so guests arriving at the venue that day get the whole app, not the
+ * pre-wedding invite, while the first event is still hours away. Twelve hours
+ * before a 5 pm start is 5 am that day.
+ */
+const WEDDING_WINDOW_LEAD_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * The stretch of real time the "Today" companion screen covers: from
+ * `WEDDING_WINDOW_LEAD_MS` before the earliest event start to
+ * `WEDDING_WINDOW_GRACE_MS` after the latest event end.
  *
  * `Date.parse`/millisecond arithmetic only, deliberately: every stored instant
  * already carries its own UTC offset, so comparing timestamps needs no zone
@@ -383,7 +393,7 @@ export function weddingWindow(config: WeddingConfig = weddingConfig): {
 } {
   const events = config.events;
   const startsAt = new Date(
-    Math.min(...events.map((e) => Date.parse(e.startsAt)))
+    Math.min(...events.map((e) => Date.parse(e.startsAt))) - WEDDING_WINDOW_LEAD_MS
   );
   const latestEnd = Math.max(...events.map((e) => Date.parse(e.endsAt)));
   return { startsAt, endsAt: new Date(latestEnd + WEDDING_WINDOW_GRACE_MS) };
