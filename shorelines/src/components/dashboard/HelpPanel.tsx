@@ -104,6 +104,7 @@ const SECTIONS: Section[] = [
 const LIMITS = [
   "An unlisted link can be passed on by anyone who has it. The app doesn't hide the video ID from someone who opens developer tools. It keeps the stream out of search and out of YouTube's own pages, nothing more.",
   "Chat is moderated, not pre-approved. A profanity filter catches obvious words, and two reports hide a message automatically. A moderator should still be watching.",
+  "Photos can appear automatically when the camera time matches just one event and it isn’t hidden. Photographers and coordinators can hide shown photos. The couple can bring them back.",
   "Remote guests can't see polls, by design.",
 ];
 

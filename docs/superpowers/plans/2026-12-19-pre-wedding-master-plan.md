@@ -138,6 +138,25 @@ Track B = event cultural briefing sheet; Track A = Today screen cleanup. `feat/t
 - [ ] **Step 5: Verify** `npm run lint`, `npm run build`, `npx playwright test tests/e2e/today.spec.ts tests/e2e/rsvp.spec.ts`; then eyeball `/`, `/schedule`, `/today` in en and or at 390 px wide with the Playwright MCP.
 - [ ] **Step 6: Commit** the merge (`merge: tracks A and B onto current production`), no trailer. Ask before PR into `preview`.
 
+### Task 3b: Terms & conditions page + photos accept toggle
+
+The couple asked for a `/terms` page and an "I accept the terms" toggle on `/photos` for this event. Built on a fresh worktree off `origin/production` (independent of Task 3), before gallery G6, which also edits `src/app/photos/page.tsx`. Terms text is a **draft** for the couple and counsel (D3); hi/kn/or need a native-speaker read.
+
+**Files:**
+- Create: `shorelines/src/app/terms/page.tsx` (server-rendered, `AppShell`-free or plain shell, tier-aware back link), `shorelines/src/lib/terms.ts` (`TERMS_VERSION = 1`, `termsStorageKey`), `shorelines/tests/rules/terms.test.ts`, `shorelines/tests/functions/terms.test.ts`, `shorelines/tests/e2e/terms.spec.ts`
+- Modify: `shorelines/src/components/photos/PhotoUploadScreen.tsx`, `shorelines/functions/src/index.ts` (callable `acceptEventTerms`), `shorelines/firestore.rules` (`termsAcceptances/{uid}`), `shorelines/messages/{en,hi,kn,or}.json` (`terms.*`, `photos.terms*`), `shorelines/src/app/sitemap.ts`
+
+**Interfaces:**
+- Produces: callable `acceptEventTerms({version:number}) -> {ok:true}` (signed-in, anonymous allowed; rejects a version != `TERMS_VERSION`); doc `termsAcceptances/{uid}` = `{version, acceptedAt}`; rules: owner `get` only, no `list`, no client writes (admin included).
+- Consumes: `signInAnonymously` session already used by `PhotoUploadScreen`; `ENFORCE_APP_CHECK`/`REGION` pattern of the other callables.
+
+- [ ] **Step 1: Failing tests first.** Rules: owner can `get` own `termsAcceptances/{uid}`, cannot `get` another's, cannot `list`, cannot write (even couple/admin). Functions: `acceptEventTerms` writes `{version:1, acceptedAt}`; a second call is idempotent; version 99 is `invalid-argument`; unauthenticated is refused. E2E: on `/photos?tier=f&asOf=<inside window>` the "Choose a photo" control is disabled until the toggle is on; ticking it calls the callable and enables the input; reload keeps it ticked (localStorage + server doc); the terms link opens `/terms` in en and hi with no console errors.
+- [ ] **Step 2: Implement** the callable, rule and `lib/terms.ts`. Keep `TERMS_VERSION` independent of the future `FACE_CONSENT_VERSION`.
+- [ ] **Step 3: `/terms` page** with sections: uploading photos (only what you took or may share; nobody's private moments; the couple may use shared photos; you keep ownership and grant a licence; removal on request), gallery visibility and face search (points to the separate face-search consent; retention to a placeholder date, 29 Jan 2027, to be confirmed), children's images, phone-number privacy, conduct in chat/memories, contact route. All strings via `next-intl` in four locales.
+- [ ] **Step 4: Toggle in `PhotoUploadScreen`** above the picker: a labelled switch ("I accept the terms", with a link to `/terms`); picker `disabled` and `handleFiles` early-returns until accepted; on tick call `acceptEventTerms` and store `terms:v1` in localStorage; if the callable fails, keep the toggle off with an inline error. Document in a code comment that Storage rules do not enforce acceptance.
+- [ ] **Step 5: Verify** `npm run lint`, `npm run build`, `npm run test:emulators`, `npx playwright test tests/e2e/terms.spec.ts`; eyeball `/photos` and `/terms` at 390 px in en and or.
+- [ ] **Step 6: Commit** (no trailer). Callable + rules deploy before the client merge. Ask before any PR into `preview`.
+
 ### Task 4: Visual check of song, DJ, chat and polls (dev mode)
 
 Read-only. Produces a findings list that gates Task 5; it changes no code.

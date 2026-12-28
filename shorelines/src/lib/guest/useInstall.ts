@@ -11,6 +11,11 @@
  */
 
 import { useCallback, useEffect, useSyncExternalStore } from "react";
+import {
+  detectAndroid as detectAndroidFrom,
+  detectIOS as detectIOSFrom,
+  isStandaloneDisplay,
+} from "./platform";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -41,23 +46,18 @@ const subscribe = (cb: () => void) => {
 };
 
 function isStandalone() {
-  return (
-    window.matchMedia("(display-mode: standalone)").matches ||
-    (navigator as { standalone?: boolean }).standalone === true
+  return isStandaloneDisplay(
+    window.matchMedia("(display-mode: standalone)").matches,
+    (navigator as { standalone?: boolean }).standalone
   );
 }
 
 function detectIOS() {
-  const ua = window.navigator.userAgent;
-  return (
-    /iphone|ipad|ipod/i.test(ua) ||
-    // iPadOS 13+ reports as "Macintosh"; touch points is what tells them apart.
-    (/macintosh/i.test(ua) && navigator.maxTouchPoints > 1)
-  );
+  return detectIOSFrom(window.navigator.userAgent, navigator.maxTouchPoints);
 }
 
 function detectAndroid() {
-  return /android/i.test(window.navigator.userAgent);
+  return detectAndroidFrom(window.navigator.userAgent);
 }
 
 export function useInstall(recoveryCode: string | null) {

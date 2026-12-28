@@ -1,30 +1,34 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
 import { doc, getDoc } from "firebase/firestore";
 import {
-  ACCENT_FILL,
-  COUPLE,
   DESTINATION,
   LOGISTICS,
-  eventDayNumber,
-  eventsForTier,
   formatEventWhen,
   isTier,
   mapsUrl,
-  mealsForEvents,
   weddingDateRangeLabel,
-  type ScheduleItem,
   type Tier,
   type WeddingConfig,
-  type WeddingEvent,
 } from "@/content/wedding";
 import { getFirebase } from "@/lib/firebase/client";
-import { eventCopy, override, scheduleCopy } from "@/i18n/weddingCopy";
+import { eventCopy, override } from "@/i18n/weddingCopy";
 import { useLocaleTag } from "@/i18n/useLocaleTag";
-import { ScallopEdge } from "@/components/rsvp/ui";
+import {
+  isShareCode,
+  rememberFamilyCode,
+  settleFamilyCode,
+} from "@/lib/guest/familyVisit";
+import { inferTier } from "@/lib/wedding/inferTier";
+import { inviteDays } from "@/lib/wedding/inviteDays";
+import { AppShell } from "@/components/layout/AppShell";
+import { BOTTOM_TAB_BAR_HEIGHT } from "@/components/nav/BottomTabBar";
+import { Card, GROUP_GAP, PlainList, SectionHeading } from "@/components/levels";
+import { DayList } from "@/components/schedule/ScheduleDays";
+import { FamilyInviteOnboarding } from "@/components/invite/FamilyInviteOnboarding";
 
 /**
  * The read-only invitation behind a family QR.
@@ -36,6 +40,12 @@ import { ScallopEdge } from "@/components/rsvp/ui";
  * dress codes, where to go — is here; the reply itself is shown as settled
  * fact, in someone else's name.
  *
+ * It sits inside the same `AppShell` as Schedule and Today, so a relative who
+ * arrived by QR can reach the rest of the app from the tab bar ("one app, one
+ * link"). No tab is highlighted: this page isn't one of them, and the RSVP tab
+ * is left out (`hideRsvp`) — a bar that links to the form would undo the point
+ * of a page that has none.
+ *
  * Read client-side rather than on the server because there is no Admin SDK in
  * the Next app; the open `get` rule on `invites/{code}` is what makes it work,
  * and the code being unguessable is what makes that safe.
@@ -43,6 +53,8 @@ import { ScallopEdge } from "@/components/rsvp/ui";
 export function SharedInvite({
   shareCode,
   config,
+  live,
+  photosTab,
 }: {
   shareCode: string;
   /**
@@ -52,26 +64,36 @@ export function SharedInvite({
    * current ones, merged before this component ever renders.
    */
   config: WeddingConfig;
+  /** Tab-bar phase flags, resolved on the server like every other screen's. */
+  live: boolean;
+  photosTab: boolean;
 }) {
   const t = useTranslations("shared");
-  const tWedding = useTranslations("wedding");
-  const tCommon = useTranslations("common");
-  const tag = useLocaleTag();
-  const invite = useInvite(shareCode);
+  const invite = useInvite(shareCode, config);
 
+  // This device has now been handed a family's reply: remember which, so the
+  // rest of the app stops offering it a form of its own. Only once the invite
+  // really resolved — a mistyped code must not plant one. See familyVisit.ts.
+  const resolved = invite !== "loading" && invite !== "missing";
+  useEffect(() => {
+    if (resolved && isShareCode(shareCode)) rememberFamilyCode(shareCode);
+  }, [resolved, shareCode]);
+
+  // No tier yet (loading, or nothing found) means no tab bar: AppShell only
+  // draws it once it has a tier to build the links from.
   if (invite === "loading") {
     return (
-      <Frame>
-        <p className="mx-auto w-full max-w-content py-20 text-center font-sans text-sm text-driftwood-soft">
+      <AppShell tab="none" live={live} photosTab={photosTab}>
+        <p className="px-6 py-20 text-center font-sans text-sm text-driftwood-soft">
           {t("loading")}
         </p>
-      </Frame>
+      </AppShell>
     );
   }
 
   if (invite === "missing") {
     return (
-      <Frame>
+      <AppShell tab="none" live={live} photosTab={photosTab}>
         <div className="mx-auto w-full max-w-content px-6 py-20 text-center">
           <h1 className="font-display text-[38px] leading-none text-deeptide">
             {t("missingTitle")}
@@ -86,48 +108,58 @@ export function SharedInvite({
             {t("goToInvitation")}
           </Link>
         </div>
-      </Frame>
+      </AppShell>
     );
   }
 
-  const events = eventsForTier(invite.tier, config);
-  const attending = events.filter((e) => invite.perEventAttendance[e.id]);
+  return (
+    <AppShell
+      tab="none"
+      tier={invite.tier}
+      live={live}
+      photosTab={photosTab}
+      hideRsvp
+    >
+      <InviteBody invite={invite} config={config} />
+    </AppShell>
+  );
+}
+
+function InviteBody({ invite, config }: { invite: Invite; config: WeddingConfig }) {
+  const t = useTranslations("shared");
+  const tWedding = useTranslations("wedding");
+  const tSchedule = useTranslations("schedule");
+  const tCommon = useTranslations("common");
+  const tag = useLocaleTag();
+
+  const { events, attending, notOnReply, days } = useMemo(
+    () => inviteDays(invite.tier, invite.perEventAttendance, config),
+    [invite.tier, invite.perEventAttendance, config]
+  );
+
   const named = invite.party.filter((m) => m.name.trim().length > 0);
   const host = named[0]?.name.trim();
-  // Meals scoped to the days this family is actually here for — a reception-only
-  // party has no use for the breakfast that morning.
-  const meals = mealsForEvents(attending, config);
 
   return (
-    <Frame>
-      <header className="relative bg-[linear-gradient(170deg,var(--color-deeptide)_0%,var(--color-shallows-bright)_55%,var(--color-shallows)_100%)] px-6 pt-12 pb-14 text-center">
-        <p className="font-sans text-[9.5px] font-medium uppercase tracking-[0.42em] text-[rgba(251,246,238,0.8)]">
-          {t("eyebrow")}
-        </p>
-        {/* Stacked, like the landing hero. Side by side, a script face at this
-            size runs off a 360px phone before the second name even starts. */}
-        <p className="mt-4 font-display text-[46px] leading-[0.95] text-[#fff9f0] [text-shadow:0_3px_26px_rgba(15,62,64,0.35)]">
-          {COUPLE.partnerA}
-        </p>
-        <p className="my-1 font-serif text-base font-light italic leading-none text-[#f6d9a8]">
-          {tCommon("and")}
-        </p>
-        <p className="font-display text-[46px] leading-[0.95] text-[#fff9f0] [text-shadow:0_3px_26px_rgba(15,62,64,0.35)]">
-          {COUPLE.partnerB}
-        </p>
-        <p className="mt-4 font-sans text-[12px] uppercase leading-[1.6] tracking-[0.2em] text-[#fff9f0]">
-          {weddingDateRangeLabel(tag)}
-        </p>
-        <p className="mt-1 font-serif text-[14px] font-light leading-[1.5] tracking-[0.06em] text-[rgba(255,249,240,0.9)]">
+    <>
+      {/* Same header treatment as Schedule / Today / Upcoming. */}
+      <header className="flex-none px-6 pb-4 pt-[max(28px,env(safe-area-inset-top))]">
+        <h1 className="font-display text-[36px] leading-none text-deeptide">
+          {t("title")}
+        </h1>
+        <p className="mt-1.5 font-sans text-[13px] text-driftwood-soft">
+          {weddingDateRangeLabel(tag)} ·{" "}
           {override(tWedding, "destination.label", DESTINATION.label)}
         </p>
-
-        <ScallopEdge className="text-sand" />
       </header>
 
-      <section className="mx-auto w-full max-w-content px-6 pt-7">
-        <div className="rounded-card bg-card p-4">
-          <p className="font-sans text-[13.5px] leading-[1.6] text-driftwood">
+      <div
+        className="flex-1 scroll-smooth overflow-y-auto px-6 pt-1.5"
+        style={{ paddingBottom: BOTTOM_TAB_BAR_HEIGHT + 24 }}
+      >
+        <Card>
+          <SectionHeading className="mb-2">{t("eyebrow")}</SectionHeading>
+          <p className="font-sans text-[14px] leading-[1.6] text-driftwood">
             {host
               ? /* Keyed off the party size, not how many names were typed —
                    unnamed seats are still people this reply covers. The name
@@ -136,9 +168,7 @@ export function SharedInvite({
                 t.rich("repliedByHost", {
                   name: host,
                   count: invite.partySize,
-                  strong: (chunks) => (
-                    <span className="font-medium">{chunks}</span>
-                  ),
+                  strong: (chunks) => <span className="font-medium">{chunks}</span>,
                 })
               : t("repliedAnonymous")}{" "}
             <span className="text-driftwood-soft">{t("nothingToFill")}</span>
@@ -155,180 +185,103 @@ export function SharedInvite({
               })}
             </p>
           )}
-        </div>
-      </section>
+        </Card>
 
-      <section className="mx-auto w-full max-w-content px-6 pt-7">
-        <h2 className="mb-4 text-center font-sans text-[9.5px] font-medium uppercase tracking-[0.3em] text-driftwood-faint">
-          {attending.length === events.length ? t("theDays") : t("yourDays")}
-        </h2>
-
-        <ul className="flex flex-col gap-2.5">
-          {events.map((event) => (
-            <li key={event.id}>
-              <DayCard
-                event={event}
-                coming={invite.perEventAttendance[event.id] === true}
-              />
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      {meals.length > 0 && (
-        <section className="mx-auto w-full max-w-content px-6 pt-7">
-          <h2 className="mb-4 text-center font-sans text-[9.5px] font-medium uppercase tracking-[0.3em] text-driftwood-faint">
-            {t("meals")}
-          </h2>
-          <ul className="flex flex-col gap-2">
-            {meals.map((item) => (
-              <li key={item.id}>
-                <MealRow item={item} />
-              </li>
-            ))}
-          </ul>
+        <section className={GROUP_GAP}>
+          <SectionHeading>
+            {attending.length === events.length ? t("theDays") : t("yourDays")}
+          </SectionHeading>
+          <DayList
+            days={days}
+            timeZone={config.dates.timeZone}
+            mainEventLabel={tSchedule("mainEvent")}
+          />
         </section>
-      )}
 
-      <section className="mx-auto w-full max-w-content px-6 pt-7 pb-12">
-        <h2 className="mb-4 text-center font-sans text-[9.5px] font-medium uppercase tracking-[0.3em] text-driftwood-faint">
-          {t("gettingThere")}
-        </h2>
-
-        {/* Station and airport names stay Latin, same as the landing: a guest
-            matches them against a ticket or a signboard. */}
-        <div className="flex flex-col gap-2.5">
-          <InfoRow
-            title={t("trainTo", { station: LOGISTICS.station.name })}
-            description={override(
-              tWedding,
-              "logistics.station.note",
-              LOGISTICS.station.note
-            )}
-          />
-          <InfoRow
-            title={t("flyInto", {
-              code: LOGISTICS.airport.code,
-              city: LOGISTICS.airport.name,
-            })}
-            description={override(
-              tWedding,
-              "logistics.airport.note",
-              LOGISTICS.airport.note
-            )}
-          />
-        </div>
-
-        {events[0] && (
-          <a
-            href={mapsUrl(events[0])}
-            target="_blank"
-            rel="noreferrer"
-            className="mt-2.5 block rounded-pill border border-deeptide/50 py-[15px] text-center font-sans text-[14.5px] font-medium leading-none text-deeptide transition-colors hover:bg-deeptide/7"
-          >
-            {t("openInMaps")}
-          </a>
+        {attending.length > 0 && notOnReply.length > 0 && (
+          <section className={GROUP_GAP}>
+            <SectionHeading>{t("notOnReply")}</SectionHeading>
+            <PlainList>
+              {notOnReply.map((event) => (
+                <div
+                  key={event.id}
+                  className="flex items-baseline gap-3 py-2.5 font-sans"
+                >
+                  <span className="flex-1 text-[14px] leading-tight text-driftwood-soft">
+                    {eventCopy(tWedding, event).name}
+                  </span>
+                  <span className="flex-none text-xs tabular-nums text-driftwood-faint">
+                    {formatEventWhen(event.startsAt, tag)}
+                  </span>
+                </div>
+              ))}
+            </PlainList>
+          </section>
         )}
 
-        <p className="mt-6 text-center font-sans text-[11.5px] leading-[1.6] text-driftwood-faint">
-          {host
-            ? t("askHost", { name: host })
-            : t("askWhoeverShared")}
-        </p>
+        <section className={GROUP_GAP}>
+          <SectionHeading>{t("gettingThere")}</SectionHeading>
 
-        <p className="mt-6 text-center font-sans text-[11px] tracking-wide text-driftwood-faint">
+          {/* Station and airport names stay Latin, same as the landing: a guest
+              matches them against a ticket or a signboard. */}
+          <div className="flex flex-col gap-3">
+            <InfoCard
+              title={t("trainTo", { station: LOGISTICS.station.name })}
+              description={override(
+                tWedding,
+                "logistics.station.note",
+                LOGISTICS.station.note
+              )}
+            />
+            <InfoCard
+              title={t("flyInto", {
+                code: LOGISTICS.airport.code,
+                city: LOGISTICS.airport.name,
+              })}
+              description={override(
+                tWedding,
+                "logistics.airport.note",
+                LOGISTICS.airport.note
+              )}
+            />
+          </div>
+
+          {events[0] && (
+            <a
+              href={mapsUrl(events[0])}
+              target="_blank"
+              rel="noreferrer"
+              className="mt-3 block rounded-pill border border-deeptide/50 py-[15px] text-center font-sans text-[14.5px] font-medium leading-none text-deeptide transition-colors hover:bg-deeptide/7"
+            >
+              {t("openInMaps")}
+            </a>
+          )}
+
+          <p className="mt-6 text-center font-sans text-[11.5px] leading-[1.6] text-driftwood-faint">
+            {host ? t("askHost", { name: host }) : t("askWhoeverShared")}
+          </p>
+        </section>
+
+        <p className="pt-6 text-center font-sans text-[11px] tracking-wide text-driftwood-faint">
           {tCommon("madeBy")}
         </p>
-      </section>
-    </Frame>
+      </div>
+
+      <FamilyInviteOnboarding host={host} />
+    </>
   );
 }
 
-function Frame({ children }: { children: React.ReactNode }) {
+function InfoCard({ title, description }: { title: string; description: string }) {
   return (
-    <main className="relative w-full overflow-x-hidden bg-sand">
-      {children}
-    </main>
-  );
-}
-
-function DayCard({ event, coming }: { event: WeddingEvent; coming: boolean }) {
-  const t = useTranslations("shared");
-  const tWedding = useTranslations("wedding");
-  const tag = useLocaleTag();
-  const copy = eventCopy(tWedding, event);
-
-  return (
-    <div
-      className={`flex items-center gap-3.5 rounded-card bg-card px-4 py-3.5 ${
-        coming ? "" : "opacity-45"
-      }`}
-    >
-      <span
-        className={`grid size-[34px] flex-none place-items-center rounded-full font-sans text-xs font-medium text-foam ${
-          ACCENT_FILL[event.accent]
-        }`}
-      >
-        {eventDayNumber(event.startsAt)}
-      </span>
-      <span className="flex-1">
-        <span className="block font-display text-[26px] leading-none text-driftwood">
-          {copy.name}
-        </span>
-        <span className="mt-1 block font-sans text-xs leading-[1.4] text-driftwood-soft">
-          {formatEventWhen(event.startsAt, tag)} · {copy.venueShort} ·{" "}
-          {copy.dressCode}
-        </span>
-      </span>
-      {/* Not a control — a record of what was already answered. Anyone who
-          wants it changed has to go back to the person who replied. */}
-      <span className="font-sans text-[9px] font-medium uppercase tracking-[0.16em] text-driftwood-faint">
-        {coming ? t("going") : t("notGoing")}
-      </span>
-    </div>
-  );
-}
-
-function MealRow({ item }: { item: ScheduleItem }) {
-  const tWedding = useTranslations("wedding");
-  const tag = useLocaleTag();
-  const copy = scheduleCopy(tWedding, item);
-
-  return (
-    <div className="flex items-baseline gap-3 rounded-card bg-card px-4 py-2.5">
-      <span className="flex-1 font-sans text-[14px] leading-tight text-driftwood">
-        {copy.name}
-        {/* Its own line: inline, "Served during the Sangeet" wraps under the
-            time column and collides with it on a narrow phone. */}
-        {copy.note && (
-          <span className="mt-0.5 block font-sans text-[11px] leading-snug text-driftwood-faint">
-            {copy.note}
-          </span>
-        )}
-      </span>
-      <span className="flex-none font-sans text-xs tabular-nums text-driftwood-soft">
-        {formatEventWhen(item.startsAt, tag)}
-      </span>
-    </div>
-  );
-}
-
-function InfoRow({
-  title,
-  description,
-}: {
-  title: string;
-  description: string;
-}) {
-  return (
-    <div className="rounded-card bg-card px-4 py-3.5">
+    <Card>
       <p className="font-sans text-[14.5px] font-medium leading-tight text-driftwood">
         {title}
       </p>
       <p className="mt-1 font-sans text-xs leading-[1.5] text-driftwood-soft">
         {description}
       </p>
-    </div>
+    </Card>
   );
 }
 
@@ -349,8 +302,15 @@ interface Invite {
  * callable, but this route is reachable with any string in the URL, so a miss
  * and a malformed document have to land in the same honest "we can't find that"
  * rather than throwing.
+ *
+ * `tier` is the one field that may legitimately be absent or unrecognised — it
+ * only picks which tab links the shell draws — so a mirror without a usable one
+ * is still shown, with the tier worked out from the events it attends.
  */
-function useInvite(shareCode: string): Invite | "loading" | "missing" {
+function useInvite(
+  shareCode: string,
+  config: WeddingConfig
+): Invite | "loading" | "missing" {
   const [state, setState] = useState<Invite | "loading" | "missing">("loading");
 
   useEffect(() => {
@@ -363,7 +323,12 @@ function useInvite(shareCode: string): Invite | "loading" | "missing" {
         if (!live) return;
 
         const data = snap.data();
-        if (!snap.exists() || !data || !isTier(data.tier)) {
+        if (!snap.exists() || !data) {
+          // A read that *succeeded* and found nothing: the invite is gone, so
+          // a device that remembered it must stop being sent here. (The catch
+          // below shows the same page but never forgets — that is only a bad
+          // connection.)
+          settleFamilyCode(shareCode, "missing");
           setState("missing");
           return;
         }
@@ -375,19 +340,22 @@ function useInvite(shareCode: string): Invite | "loading" | "missing" {
             }))
           : [];
 
-        const stored = (data.perEventAttendance ?? {}) as Record<
-          string,
-          unknown
-        >;
+        const stored = (data.perEventAttendance ?? {}) as Record<string, unknown>;
+        const perEventAttendance = Object.fromEntries(
+          Object.entries(stored).map(([id, v]) => [id, v === true])
+        );
+        const attendedIds = Object.entries(perEventAttendance)
+          .filter(([, going]) => going)
+          .map(([id]) => id);
 
         setState({
-          tier: data.tier,
+          tier: isTier(data.tier)
+            ? data.tier
+            : inferTier(config.events, attendedIds),
           party,
           partySize:
             typeof data.partySize === "number" ? data.partySize : party.length,
-          perEventAttendance: Object.fromEntries(
-            Object.entries(stored).map(([id, v]) => [id, v === true])
-          ),
+          perEventAttendance,
         });
       } catch {
         if (live) setState("missing");
@@ -397,7 +365,7 @@ function useInvite(shareCode: string): Invite | "loading" | "missing" {
     return () => {
       live = false;
     };
-  }, [shareCode]);
+  }, [shareCode, config]);
 
   return state;
 }

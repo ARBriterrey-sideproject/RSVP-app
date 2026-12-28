@@ -23,10 +23,13 @@ import { useEffect, useState } from "react";
 import { onAuthStateChanged } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import { getFirebase } from "@/lib/firebase/client";
+import { isVerified } from "@/lib/firebase/guestSession";
 import { isTier, tierCode, type Tier } from "@/content/wedding";
 import { clearReplied, markReplied } from "@/lib/guest/replied";
 
 export type GuestRsvp = {
+  /** A phone-verified session (`isVerified`) — anonymous and signed-out are both false. */
+  verified: boolean;
   storedTier: Tier | null;
   guestName: string | null;
   partySize: number | null;
@@ -35,15 +38,19 @@ export type GuestRsvp = {
   recoveryCode: string | null;
   /** The lookup has settled — `perEventAttendance` being null now means "no reply", not "not yet read". */
   loaded: boolean;
+  /** The reply read threw (offline, blocked). `loaded` stays false: this is "couldn't tell", not "no reply". */
+  failed: boolean;
 };
 
 const EMPTY: GuestRsvp = {
+  verified: false,
   storedTier: null,
   guestName: null,
   partySize: null,
   perEventAttendance: null,
   recoveryCode: null,
   loaded: false,
+  failed: false,
 };
 
 export function useGuestRsvp(): GuestRsvp {
@@ -62,10 +69,19 @@ export function useGuestRsvp(): GuestRsvp {
         setState({ ...EMPTY, loaded: true });
         return;
       }
-      const snap = await getDoc(doc(db, "rsvps", user.uid));
+      const verified = isVerified(user);
+      let snap;
+      try {
+        snap = await getDoc(doc(db, "rsvps", user.uid));
+      } catch {
+        // Offline or blocked. Not an answer — leave `loaded` false so screens
+        // don't claim "no reply" — but say so, so a waiting screen can move on.
+        setState({ ...EMPTY, verified, failed: true });
+        return;
+      }
       if (!snap.exists()) {
         clearReplied();
-        setState({ ...EMPTY, loaded: true });
+        setState({ ...EMPTY, verified, loaded: true });
         return;
       }
       const stored = snap.data();
@@ -88,6 +104,7 @@ export function useGuestRsvp(): GuestRsvp {
       else clearReplied();
 
       setState({
+        verified,
         storedTier,
         guestName: firstName || null,
         partySize: Array.isArray(party) ? party.length : null,
@@ -95,6 +112,7 @@ export function useGuestRsvp(): GuestRsvp {
         recoveryCode:
           typeof stored.recoveryCode === "string" ? stored.recoveryCode : null,
         loaded: true,
+        failed: false,
       });
     });
   }, []);

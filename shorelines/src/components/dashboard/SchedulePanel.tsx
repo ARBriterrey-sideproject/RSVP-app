@@ -26,6 +26,10 @@ import { Field, PanelNote, SaveBar } from "./panelKit";
  * rebuild, for one the couple aren't sure is happening. It stays on this panel
  * and in Replies, and nobody's reply changes, so showing it again restores it
  * exactly. Saved with the times, in the same call.
+ *
+ * The meals can be hidden too, all at once (`mealsHidden` in config/live): they
+ * leave the guest schedule, Today and the shared invite, and stay here so the
+ * couple can still move them and show them again.
  */
 
 interface Row {
@@ -51,9 +55,11 @@ interface Draft {
 export function SchedulePanel({
   config,
   hiddenEventIds = [],
+  mealsHidden = false,
 }: {
   config: WeddingConfig;
   hiddenEventIds?: string[];
+  mealsHidden?: boolean;
 }) {
   /*
    * The printed config is imported, not passed down. It is a compile-time
@@ -81,12 +87,18 @@ export function SchedulePanel({
     sortedIds(hiddenEventIds)
   );
   const [draftHidden, setDraftHidden] = useState<string[]>(liveHidden);
+  const [liveMealsHidden, setLiveMealsHidden] = useState(mealsHidden);
+  const [draftMealsHidden, setDraftMealsHidden] = useState(mealsHidden);
 
   const changes = useMemo(() => collectChanges(rows, drafts), [rows, drafts]);
   const invalid = useMemo(() => firstInvalid(rows, drafts), [rows, drafts]);
   const hiddenChanged = draftHidden.join() !== liveHidden.join();
+  const mealsHiddenChanged = draftMealsHidden !== liveMealsHidden;
   const dirty =
-    changes.events.size > 0 || changes.schedule.size > 0 || hiddenChanged;
+    changes.events.size > 0 ||
+    changes.schedule.size > 0 ||
+    hiddenChanged ||
+    mealsHiddenChanged;
 
   function toggleHidden(id: string) {
     setSaved(false);
@@ -123,6 +135,7 @@ export function SchedulePanel({
           ? { schedule: Object.fromEntries(changes.schedule) }
           : {}),
         ...(hiddenChanged ? { hiddenEventIds: draftHidden } : {}),
+        ...(mealsHiddenChanged ? { mealsHidden: draftMealsHidden } : {}),
       });
       /*
        * The page won't re-render with the new server state — this is a client
@@ -135,6 +148,7 @@ export function SchedulePanel({
       setRows(rebased);
       setDrafts(initialDrafts(rebased));
       setLiveHidden(draftHidden);
+      setLiveMealsHidden(draftMealsHidden);
       setSaved(true);
     } catch (cause) {
       setError(messageOf(cause));
@@ -174,6 +188,24 @@ export function SchedulePanel({
       </Group>
 
       <Group title="Meals">
+        <label className="flex items-center gap-2 font-sans text-[13px] text-driftwood-soft">
+          <input
+            type="checkbox"
+            checked={!draftMealsHidden}
+            onChange={() => {
+              setSaved(false);
+              setError(null);
+              setDraftMealsHidden((current) => !current);
+            }}
+            className="size-4 accent-deeptide"
+          />
+          Show meals to guests
+          {draftMealsHidden ? (
+            <span className="text-[12px] text-driftwood-faint">
+              · hidden from the schedule, Today and shared invites
+            </span>
+          ) : null}
+        </label>
         {meals.map((row) => (
           <RowEditor key={row.id} row={row} draft={drafts[row.id]} onEdit={edit} />
         ))}
@@ -189,6 +221,7 @@ export function SchedulePanel({
         onDiscard={() => {
           setDrafts(initialDrafts(rows));
           setDraftHidden(liveHidden);
+          setDraftMealsHidden(liveMealsHidden);
           setError(null);
         }}
       />

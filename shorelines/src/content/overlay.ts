@@ -45,7 +45,16 @@ export function applyOverlay(
   }
 
   const merged = mergeEvents(config.events, overlay);
-  const schedule = mergeSchedule(config.schedule, overlay);
+  /*
+   * Hidden meals: the schedule items go, below every derivation, so
+   * `mealsForEvents` and `scheduleTimeline` hand every guest screen an empty
+   * meal list with no per-screen code. Staff (`includeHidden`) keep them, so
+   * the dashboard can still move a meal and show them again.
+   */
+  const schedule =
+    !includeHidden && mealsHidden(overlay)
+      ? []
+      : mergeSchedule(config.schedule, overlay);
 
   /*
    * Hidden events go *after* the time merge and before anything derives from
@@ -59,7 +68,55 @@ export function applyOverlay(
     ? merged.filter((event) => !hidden.includes(event.id))
     : merged;
 
-  return { ...config, events, schedule };
+  return { ...config, events, schedule, photos: mergePhotos(config, overlay) };
+}
+
+/**
+ * The gallery settings. A close date that doesn't parse is dropped, like a bad
+ * event time, and the literal's date shows through.
+ */
+function mergePhotos(
+  config: WeddingConfig,
+  overlay: WeddingOverlay
+): WeddingConfig["photos"] {
+  const closeAt =
+    typeof overlay.photoUploadsCloseAt === "string" &&
+    !Number.isNaN(Date.parse(overlay.photoUploadsCloseAt))
+      ? overlay.photoUploadsCloseAt
+      : undefined;
+  const base = config.photos;
+  const uploadsCloseAt = closeAt ?? base?.uploadsCloseAt;
+  if (
+    !uploadsCloseAt &&
+    overlay.galleryOpen === undefined &&
+    overlay.faceSearchEnabled === undefined &&
+    overlay.downloadsEnabled === undefined &&
+    overlay.originalDownloads === undefined &&
+    overlay.galleryKeepUntil === undefined
+  ) {
+    return base;
+  }
+
+  return {
+    ...base,
+    uploadsCloseAt: uploadsCloseAt ?? "",
+    galleryOpen: overlay.galleryOpen === true,
+    faceSearchEnabled: overlay.faceSearchEnabled === true,
+    // On unless switched off, unlike the others: the setup doc's suggested
+    // default is web-size downloads on, full size off.
+    downloadsEnabled: overlay.downloadsEnabled !== false,
+    originalDownloads: overlay.originalDownloads === true,
+    keepUntil:
+      typeof overlay.galleryKeepUntil === "string" &&
+      /^\d{4}-\d{2}-\d{2}$/.test(overlay.galleryKeepUntil)
+        ? overlay.galleryKeepUntil
+        : base?.keepUntil,
+    photographerGalleryUrl:
+      typeof overlay.photographerGalleryUrl === "string" &&
+      overlay.photographerGalleryUrl.startsWith("https://")
+        ? overlay.photographerGalleryUrl
+        : undefined,
+  };
 }
 
 /**
@@ -73,6 +130,11 @@ export function hiddenEventIds(
 ): string[] {
   if (Array.isArray(overlay?.hiddenEventIds)) return overlay.hiddenEventIds;
   return config?.hiddenEventIds ?? [];
+}
+
+/** Whether the couple have hidden the meals from guests. Absent means shown. */
+export function mealsHidden(overlay: WeddingOverlay | null | undefined): boolean {
+  return overlay?.mealsHidden === true;
 }
 
 /**
@@ -97,6 +159,20 @@ export function songRequestsOverride(
   overlay: WeddingOverlay | null | undefined
 ): boolean {
   return overlay?.songRequestsOverride === true;
+}
+
+/** Event ids whose song queue is switched off. Absent means none are. */
+export function songQueueOffEventIds(
+  overlay: WeddingOverlay | null | undefined
+): string[] {
+  return overlay?.songQueueOffEventIds ?? [];
+}
+
+/** Whether guests may post anonymously in the group chat. On unless switched off. */
+export function chatAnonymousAllowed(
+  overlay: WeddingOverlay | null | undefined
+): boolean {
+  return overlay?.chatAnonymousOff !== true;
 }
 
 function mergeEvents(

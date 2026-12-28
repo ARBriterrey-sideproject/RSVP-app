@@ -314,3 +314,73 @@ html:not([lang="en-IN"]) [class*="tracking-"] {
     animation: none;
   }
 }
+
+/*
+ * Chat keywords ("congrats", "love", "cheers", "dance", and their Hindi,
+ * Kannada and Odia forms; see src/lib/chat/keywords.ts) — a slow shimmer of
+ * colour through the word. Two palettes: dark stops on the cream bubbles, light
+ * stops on the guest's own deeptide bubble, so the word stays readable on both.
+ */
+.chat-kw {
+  --kw-a: var(--color-coral-ink);
+  --kw-b: #b07a12;
+  --kw-c: var(--color-shallows-bright);
+  background-image: linear-gradient(
+    90deg,
+    var(--kw-a),
+    var(--kw-b),
+    var(--kw-c),
+    var(--kw-a)
+  );
+  background-size: 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  font-weight: 600;
+  animation: kw-shimmer 3s linear infinite;
+}
+.chat-kw[data-effect="hearts"] {
+  --kw-a: #c0395e;
+  --kw-b: var(--color-coral-ink);
+  --kw-c: #d4547a;
+}
+.chat-kw[data-effect="cheers"] {
+  --kw-a: #9a6a0e;
+  --kw-b: var(--color-coral-ink);
+  --kw-c: #b07a12;
+}
+.chat-kw[data-effect="dance"] {
+  --kw-a: #6b4fa0;
+  --kw-b: #c0395e;
+  --kw-c: var(--color-coral-ink);
+}
+.chat-kw[data-on-dark] {
+  --kw-a: #ffd9a0;
+  --kw-b: #ffb8a3;
+  --kw-c: var(--color-foam);
+}
+.chat-kw[data-on-dark][data-effect="hearts"] {
+  --kw-a: #ffc2d1;
+  --kw-b: #ff8fab;
+  --kw-c: var(--color-foam);
+}
+.chat-kw[data-on-dark][data-effect="dance"] {
+  --kw-a: #e3d4ff;
+  --kw-b: #ffc9b8;
+  --kw-c: var(--color-foam);
+}
+
+@keyframes kw-shimmer {
+  from {
+    background-position: 0% 50%;
+  }
+  to {
+    background-position: 150% 50%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-kw {
+    animation: none;
+  }
+}

@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
+import { termsHref } from "@/lib/terms";
 import {
   onAuthStateChanged,
   signInWithCustomToken,
@@ -59,11 +61,17 @@ let signInStarted = false;
 /**
  * Whether this session is one an RSVP may be filed under.
  *
- * A recovery-code sign-in passes too — it's a custom token minted for the
- * guest's own phone-derived uid, so it lands on the same document.
+ * Needs a phone number on the account, not merely a non-anonymous one: the
+ * venue QR (`/join`) signs guests in with Google, and a Google uid is not the
+ * phone-derived uid `rsvps/{ownerUid}` is keyed by — filing a reply under it
+ * would defeat one-number-one-reply. Such a guest is shown the phone gate.
+ *
+ * A recovery-code sign-in still passes — it's a custom token minted for the
+ * guest's own phone-derived uid, so the account it lands on carries that
+ * `phoneNumber`.
  */
 function isVerified(user: User | null): user is User {
-  return user !== null && !user.isAnonymous;
+  return user !== null && !user.isAnonymous && !!user.phoneNumber;
 }
 
 export function RsvpFlow({
@@ -71,6 +79,7 @@ export function RsvpFlow({
   config,
   recoverCode,
   live,
+  photosTab,
 }: {
   tier: Tier;
   /**
@@ -92,8 +101,11 @@ export function RsvpFlow({
    * Chat/Photos tabs don't appear before there's anything there.
    */
   live: boolean;
+  /** Whether the Photos tab leads anywhere yet — `isPhotosTabOpen`. */
+  photosTab?: boolean;
 }) {
   const t = useTranslations("rsvp");
+  const tTerms = useTranslations("terms");
   const tCommon = useTranslations("common");
   const tWedding = useTranslations("wedding");
   const locale = useLocale();
@@ -432,7 +444,7 @@ export function RsvpFlow({
   })();
 
   return (
-    <AppShell tab={screen === "done" ? "rsvp" : undefined} tier={effectiveTier} live={live}>
+    <AppShell tab={screen === "done" ? "rsvp" : undefined} tier={effectiveTier} live={live} photosTab={photosTab}>
       {screen !== "done" && screen !== "loading" && screen !== "phone" && (
         <header className="flex-none px-6 pt-4 pb-4">
           <div className="flex items-center justify-between">
@@ -581,6 +593,19 @@ export function RsvpFlow({
           >
             {error}
           </p>
+        )}
+
+        {(screen === "phone" || screen === "days") && (
+          <div className="pt-6 text-center">
+            <Link
+              href={termsHref(tierCode(effectiveTier), "rsvp")}
+              target="_blank"
+              rel="noopener"
+              className="font-sans text-[12px] text-driftwood-faint underline underline-offset-4"
+            >
+              {tTerms("linkLabel")}
+            </Link>
+          </div>
         )}
 
         {screen === "days" && (

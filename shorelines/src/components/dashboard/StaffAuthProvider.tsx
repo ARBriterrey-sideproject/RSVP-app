@@ -13,7 +13,7 @@ import {
 import type { Capability, StaffRole } from "@/lib/auth/roles";
 import { can } from "@/lib/auth/roles";
 import { getFirebase } from "@/lib/firebase/client";
-import { readRoleFromToken, signOutStaff, syncRole } from "@/lib/firebase/staffAuth";
+import { readStaffClaims, signOutStaff, syncRole } from "@/lib/firebase/staffAuth";
 import type { StaffAccessStatus } from "@/lib/firebase/staffRoster";
 
 /**
@@ -39,7 +39,7 @@ export type StaffAuthState =
   | { status: "signed-out" }
   | { status: "unverified"; user: User }
   | { status: "unrostered"; user: User; access: StaffAccessStatus | null }
-  | { status: "ready"; user: User; role: StaffRole; photoAccess: boolean };
+  | { status: "ready"; user: User; role: StaffRole; photoAccess: boolean; hasCamera: boolean };
 
 interface StaffAuthContextValue {
   state: StaffAuthState;
@@ -76,8 +76,9 @@ export function StaffAuthProvider({ children }: { children: React.ReactNode }) {
 
     // photoAccess has no token-claim equivalent (unlike role) — it's just a
     // callable response field, so it's read straight from syncRole's return
-    // value rather than re-derived. That's fine: listEventPhotos re-checks
-    // the grant server-side on every call, so this is a UI hint only.
+    // value rather than re-derived. That's fine: the galleryPhotos rule and
+    // getGalleryOriginal re-check the grant on every read, so this is a UI
+    // hint only.
     let photoAccess = false;
     let access: StaffAccessStatus | null = null;
     try {
@@ -99,10 +100,10 @@ export function StaffAuthProvider({ children }: { children: React.ReactNode }) {
       console.error("Could not sync staff role:", error);
     }
 
-    const role = await readRoleFromToken(user);
+    const { role, hasCamera } = await readStaffClaims(user);
     commit(
       role
-        ? { status: "ready", user, role, photoAccess }
+        ? { status: "ready", user, role, photoAccess, hasCamera }
         : { status: "unrostered", user, access }
     );
   }, []);

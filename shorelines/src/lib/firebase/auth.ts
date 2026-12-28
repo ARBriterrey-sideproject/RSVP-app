@@ -2,8 +2,10 @@
 
 import {
   RecaptchaVerifier,
+  linkWithPhoneNumber,
   signInWithPhoneNumber,
   type ConfirmationResult,
+  type User,
 } from "firebase/auth";
 import { getFirebase } from "./client";
 
@@ -53,6 +55,27 @@ export async function sendOtp(
     );
   } catch (error) {
     // A failed send leaves the verifier in a state that rejects reuse.
+    resetVerifier();
+    throw error;
+  }
+}
+
+/**
+ * Like sendOtp, but confirming the code adds the number to `user` instead of
+ * signing in. If the number already belongs to another account (a guest who
+ * RSVP'd by phone), confirm() fails with auth/credential-already-in-use and
+ * the error carries a credential for that account — see JoinScreen.
+ */
+export async function sendLinkOtp(
+  user: User,
+  e164Phone: string,
+  containerId: string
+): Promise<ConfirmationResult> {
+  const { auth } = getFirebase();
+  auth.useDeviceLanguage();
+  try {
+    return await linkWithPhoneNumber(user, e164Phone, getVerifier(containerId));
+  } catch (error) {
     resetVerifier();
     throw error;
   }

@@ -402,6 +402,91 @@ export function isWeddingLive(
   return now >= startsAt && now <= endsAt;
 }
 
+/**
+ * When guests can upload to the gallery: from the first event's start until
+ * `photos.uploadsCloseAt` (overlay first, then the literal). A config without
+ * a gallery closes uploads with the wedding window itself.
+ *
+ * The server refuses uploads after the close on its own (processGalleryPhoto);
+ * this only decides what the screen offers.
+ */
+export function photoUploadWindow(config: WeddingConfig = weddingConfig): {
+  opensAt: Date;
+  closesAt: Date;
+} {
+  const { startsAt, endsAt } = weddingWindow(config);
+  const close = Date.parse(config.photos?.uploadsCloseAt ?? "");
+  return { opensAt: startsAt, closesAt: Number.isNaN(close) ? endsAt : new Date(close) };
+}
+
+export function arePhotoUploadsOpen(
+  config: WeddingConfig = weddingConfig,
+  now: Date = new Date()
+): boolean {
+  const { opensAt, closesAt } = photoUploadWindow(config);
+  return now >= opensAt && now <= closesAt;
+}
+
+/** The last day the gallery stays online, YYYY-MM-DD (India time), if set. */
+export function galleryKeepUntil(config: WeddingConfig = weddingConfig): string | null {
+  return config.photos?.keepUntil ?? null;
+}
+
+/** Past the end of the keep-until day, India time. */
+export function isGalleryExpired(
+  config: WeddingConfig = weddingConfig,
+  now: Date = new Date()
+): boolean {
+  const day = galleryKeepUntil(config);
+  return day !== null && now.getTime() > Date.parse(`${day}T23:59:59+05:30`);
+}
+
+/**
+ * The couple's switch in the dashboard, off until they flip it — and only
+ * until the keep-until date. functions/src/shared.ts applies the same rule.
+ */
+export function isGalleryOpen(
+  config: WeddingConfig = weddingConfig,
+  now: Date = new Date()
+): boolean {
+  return config.photos?.galleryOpen === true && !isGalleryExpired(config, now);
+}
+
+/**
+ * "Find my photos": offered only while the gallery is open and the couple's
+ * face-search switch is on. The server checks both again on every search.
+ */
+export function isFaceSearchOpen(
+  config: WeddingConfig = weddingConfig,
+  now: Date = new Date()
+): boolean {
+  return isGalleryOpen(config, now) && config.photos?.faceSearchEnabled === true;
+}
+
+/**
+ * Which downloads guests are offered from the gallery: none, the web-size
+ * display copy, or that plus a full-size copy. Downloads default on and full
+ * size off (docs/face-search/Gallery_Extras.md); getGalleryDownload checks the
+ * same switches again before handing out a full-size link.
+ */
+export function galleryDownloads(
+  config: WeddingConfig = weddingConfig
+): { enabled: boolean; original: boolean } {
+  const enabled = config.photos?.downloadsEnabled !== false;
+  return { enabled, original: enabled && config.photos?.originalDownloads === true };
+}
+
+/**
+ * Whether the Photos tab leads anywhere: during uploads, or whenever the
+ * gallery is open — which can be long after the weekend.
+ */
+export function isPhotosTabOpen(
+  config: WeddingConfig = weddingConfig,
+  now: Date = new Date()
+): boolean {
+  return arePhotoUploadsOpen(config, now) || isGalleryOpen(config, now);
+}
+
 /* -------------------------------------------------------------------------
  * Dietary and transport — core vocabularies, not instance facts.
  * ---------------------------------------------------------------------- */

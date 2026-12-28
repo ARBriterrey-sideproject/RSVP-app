@@ -10,18 +10,11 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { onAuthStateChanged, signInAnonymously } from "firebase/auth";
 import { AppShell } from "@/components/layout/AppShell";
 import { getFirebase } from "@/lib/firebase/client";
+import { watchGuestSession } from "@/lib/firebase/guestSession";
 import { sendMemory } from "@/lib/firebase/memories";
 import { tierCode, type Tier } from "@/content/wedding";
-
-// Module-level, not component state, so React Strict Mode's double-invoke
-// can't fire signInAnonymously twice — same guard PollsScreen.tsx uses. The
-// `!auth.currentUser` check in front of it is what lets a guest who already
-// verified a phone number on /rsvp keep that identity here instead of being
-// handed a second, anonymous one.
-let signInStarted = false;
 
 interface SentMessage {
   id: string;
@@ -40,11 +33,7 @@ export function MemoriesComposer({ tier }: { tier: Tier }) {
 
   useEffect(() => {
     const { auth } = getFirebase();
-    if (!auth.currentUser && !signInStarted) {
-      signInStarted = true;
-      void signInAnonymously(auth);
-    }
-    return onAuthStateChanged(auth, (user) => setUid(user?.uid ?? null));
+    return watchGuestSession(auth, (user) => setUid(user?.uid ?? null));
   }, []);
 
   useEffect(() => {
