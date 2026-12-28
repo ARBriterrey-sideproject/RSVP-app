@@ -35,10 +35,12 @@ import { useGuestRsvp } from "@/components/today/useGuestRsvp";
 import { isRemoteGuest } from "@/lib/guest/remote";
 import type { EventId } from "@/content/schema";
 import { tierCode, type Tier } from "@/content/wedding";
+import { SuggestPoll } from "./SuggestPoll";
 
 export interface PollEventInfo {
   id: EventId;
   name: string;
+  endsAt: string;
 }
 
 function ResultBar({
@@ -329,6 +331,15 @@ export function PollsScreen({ tier, events }: { tier: Tier; events: PollEventInf
           <p className="pt-8 text-center font-sans text-sm text-driftwood-faint">
             {t("remoteNote")}
           </p>
+        ) : null}
+
+        {!remote && user ? (
+          <SuggestPoll
+            uid={user.uid}
+            canSuggest={canVote}
+            events={events}
+            joinHref={`/join?next=${encodeURIComponent(`/polls?tier=${tierCode(tier)}`)}`}
+          />
         ) : null}
 
         {!remote && visible.length === 0 ? (

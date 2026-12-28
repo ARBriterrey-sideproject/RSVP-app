@@ -228,6 +228,9 @@ If `syncRole` fails for any reason *other* than `failed-precondition`, the provi
 | | `write` | `isCouple()` | |
 | `pollVotes/{voteId}` | `read` | `isSignedIn()` | Results render for guests |
 | | `write` | `false` | One vote per guest enforced by `castVote` + the compound doc id `{pollId}_{ownerUid}` — identity is anonymous-auth uid, not phone |
+| `pollSuggestions/{id}` | `read` | `isStaff()`, or a signed-in guest reading their own (`authorUid`) | Guests suggest polls from `/polls`; coordinators and up add or decline them in the Polls panel |
+| | `write` | `false` | Only `suggestPoll` (guests: length limits, profanity filter, 5 per guest, 30 s cooldown) and `decidePollSuggestion` (coordinator and up, writes the real poll) |
+| `pollSuggesters/{uid}` | `read/write` | `false` | Per-guest suggestion count and cooldown, server only |
 | `songRequests/{id}` | `read` | `isDj()` | Whoever is running the music: the DJ and up |
 | | `write` | `false` | Cutoff checked server-side by `submitSongRequest` against the event's real start time, unless `config/live.songRequestsOverride` is set |
 | `memories/{id}` | `read` | `isCouple()` | **Never coordinator** |

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   adminAuth,
   adminDb,
@@ -2221,6 +2221,149 @@ describe("live polls: castVote, joinPollPool, setPollState", () => {
     const closed = await poll.get();
     expect(closed.get("status")).toBe("closed");
     expect(closed.get("closeReason")).toBe("staff");
+  });
+});
+
+describe("guest poll suggestions: suggestPoll, decidePollSuggestion", () => {
+  const PHONE = (uid: string) =>
+    forgedToken(uid, { firebase: { sign_in_provider: "phone", identities: {} } });
+  const ANON = (uid: string) =>
+    forgedToken(uid, { firebase: { sign_in_provider: "anonymous", identities: {} } });
+  const COORDINATOR = () => forgedToken(freshUid("staff"), { role: "coordinator" });
+  const db = () => adminDb();
+  const GOOD = { question: "Who dances first?", options: ["Bride", "Groom"], eventId: "sangeet" };
+
+  // Keep the sangeet in the future whatever day the suite runs.
+  beforeEach(async () => {
+    await db().collection("config").doc("live").set({
+      events: { sangeet: { startsAt: "2099-12-29T18:30:00+05:30", endsAt: "2099-12-29T21:30:00+05:30" } },
+    });
+  });
+
+  afterEach(async () => {
+    for (const name of ["pollSuggestions", "pollSuggesters", "polls", "rsvps"]) {
+      const docs = await db().collection(name).get();
+      await Promise.all(docs.docs.map((d) => d.ref.delete()));
+    }
+    await db().collection("config").doc("live").delete().catch(() => {});
+  });
+
+  it("files a signed-in guest's suggestion as pending, with their RSVP name for staff", async () => {
+    const guest = freshUid("suggester");
+    await db().collection("rsvps").doc(guest).set({ party: [{ name: "Asha Rao" }] });
+
+    const res = await callFunction<{ id: string }>("suggestPoll", GOOD, PHONE(guest));
+    expect(res.status).toBe(200);
+    const doc = await db().collection("pollSuggestions").doc(res.result!.id).get();
+    expect(doc.data()).toMatchObject({
+      question: "Who dances first?",
+      options: ["Bride", "Groom"],
+      eventId: "sangeet",
+      authorUid: guest,
+      authorName: "Asha Rao",
+      status: "pending",
+    });
+    // Nothing reaches the guest-facing polls without staff.
+    expect((await db().collection("polls").get()).empty).toBe(true);
+  });
+
+  it("refuses an anonymous session and a signed-out caller", async () => {
+    expect((await callFunction("suggestPoll", GOOD, ANON(freshUid("anon")))).status).toBe(401);
+    expect((await callFunction("suggestPoll", GOOD)).status).toBe(401);
+  });
+
+  it("refuses too few, too many or repeated choices, an unknown event, and profanity", async () => {
+    const token = PHONE(freshUid("suggester"));
+    for (const data of [
+      { ...GOOD, options: ["Only one"] },
+      { ...GOOD, options: ["a", "b", "c", "d", "e"] },
+      { ...GOOD, options: ["Bride", "bride"] },
+      { ...GOOD, eventId: "speakeasy" },
+      { ...GOOD, question: "x".repeat(201) },
+    ]) {
+      const res = await callFunction("suggestPoll", data, token);
+      expect(res.error?.status).toBe("INVALID_ARGUMENT");
+    }
+    const rude = await callFunction("suggestPoll", { ...GOOD, options: ["Bride", "fuck"] }, token);
+    expect(rude.error?.status).toBe("INVALID_ARGUMENT");
+    expect(rude.error?.message).toBe("profanity");
+    expect((await db().collection("pollSuggestions").get()).empty).toBe(true);
+  });
+
+  it("refuses a hidden event and one that has already ended", async () => {
+    await db().collection("config").doc("live").set({
+      hiddenEventIds: ["mehendi"],
+      events: { haldi: { startsAt: "2020-01-01T09:00:00+05:30", endsAt: "2020-01-01T11:00:00+05:30" } },
+    });
+    const token = PHONE(freshUid("suggester"));
+    const hidden = await callFunction("suggestPoll", { ...GOOD, eventId: "mehendi" }, token);
+    expect(hidden.error?.message).toBe("event_hidden");
+    const over = await callFunction("suggestPoll", { ...GOOD, eventId: "haldi" }, token);
+    expect(over.error?.message).toBe("event_over");
+  });
+
+  it("slows a guest down between suggestions and caps how many they send", async () => {
+    const guest = freshUid("suggester");
+    expect((await callFunction("suggestPoll", GOOD, PHONE(guest))).status).toBe(200);
+    const again = await callFunction("suggestPoll", GOOD, PHONE(guest));
+    expect(again.error?.status).toBe("RESOURCE_EXHAUSTED");
+    expect(again.error?.message).toBe("slow_down");
+
+    const prolific = freshUid("suggester");
+    await db().collection("pollSuggesters").doc(prolific).set({ count: 5 });
+    const capped = await callFunction("suggestPoll", GOOD, PHONE(prolific));
+    expect(capped.error?.message).toBe("limit");
+  });
+
+  it("lets staff add a suggestion as a scheduled poll, tidied, exactly once", async () => {
+    const res = await callFunction<{ id: string }>("suggestPoll", GOOD, PHONE(freshUid("suggester")));
+    const id = res.result!.id;
+
+    const guestTry = await callFunction(
+      "decidePollSuggestion",
+      { id, decision: "approve" },
+      PHONE(freshUid("guest"))
+    );
+    expect(guestTry.status).toBe(403);
+
+    const approved = await callFunction<{ pollId: string }>(
+      "decidePollSuggestion",
+      { id, decision: "approve", question: "Who hits the dance floor first?", options: ["Amruta", "Shubham", "Both"] },
+      COORDINATOR()
+    );
+    expect(approved.status).toBe(200);
+    const poll = await db().collection("polls").doc(approved.result!.pollId).get();
+    expect(poll.data()).toMatchObject({
+      question: "Who hits the dance floor first?",
+      options: [
+        { id: "option-1", label: "Amruta" },
+        { id: "option-2", label: "Shubham" },
+        { id: "option-3", label: "Both" },
+      ],
+      eventId: "sangeet",
+      status: "scheduled",
+      settings: { voterPool: "rsvp", closeAfterMinutes: null, closeAtPercent: null, lockMode: "ranking" },
+    });
+    const suggestion = await db().collection("pollSuggestions").doc(id).get();
+    expect(suggestion.get("status")).toBe("approved");
+    expect(suggestion.get("pollId")).toBe(approved.result!.pollId);
+
+    const twice = await callFunction("decidePollSuggestion", { id, decision: "decline" }, COORDINATOR());
+    expect(twice.error?.status).toBe("FAILED_PRECONDITION");
+    expect((await db().collection("polls").get()).size).toBe(1);
+  });
+
+  it("declines without writing a poll", async () => {
+    const res = await callFunction<{ id: string }>("suggestPoll", GOOD, PHONE(freshUid("suggester")));
+    const declined = await callFunction(
+      "decidePollSuggestion",
+      { id: res.result!.id, decision: "decline" },
+      COORDINATOR()
+    );
+    expect(declined.status).toBe(200);
+    const suggestion = await db().collection("pollSuggestions").doc(res.result!.id).get();
+    expect(suggestion.get("status")).toBe("declined");
+    expect((await db().collection("polls").get()).empty).toBe(true);
   });
 });
 

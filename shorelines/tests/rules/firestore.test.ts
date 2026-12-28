@@ -289,6 +289,60 @@ describe("pollVotes/{voteId} (v2)", () => {
   });
 });
 
+describe("pollSuggestions/{id}", () => {
+  beforeEach(async () => {
+    await seed(async (db) => {
+      for (const [id, authorUid] of [["s1", "guest-1"], ["s2", "guest-2"]]) {
+        await setDoc(doc(db, "pollSuggestions", id), {
+          question: "Who dances first?",
+          options: ["Bride", "Groom"],
+          eventId: "sangeet",
+          authorUid,
+          authorName: "Guest",
+          status: "pending",
+        });
+      }
+      await setDoc(doc(db, "pollSuggesters", "guest-1"), { count: 1 });
+    });
+  });
+
+  it("lets a guest read and list only their own suggestions", async () => {
+    const guestDb = testEnv.authenticatedContext("guest-1").firestore();
+    await assertSucceeds(getDoc(doc(guestDb, "pollSuggestions", "s1")));
+    await assertFails(getDoc(doc(guestDb, "pollSuggestions", "s2")));
+    await assertSucceeds(
+      getDocs(query(collection(guestDb, "pollSuggestions"), where("authorUid", "==", "guest-1")))
+    );
+    await assertFails(getDocs(collection(guestDb, "pollSuggestions")));
+  });
+
+  it("lets staff read the whole queue, and refuses every client write", async () => {
+    const staffDb = testEnv
+      .authenticatedContext("coordinator-1", { role: "coordinator" })
+      .firestore();
+    await assertSucceeds(getDocs(collection(staffDb, "pollSuggestions")));
+    await assertFails(updateDoc(doc(staffDb, "pollSuggestions", "s1"), { status: "approved" }));
+
+    const guestDb = testEnv.authenticatedContext("guest-1").firestore();
+    await assertFails(
+      setDoc(doc(guestDb, "pollSuggestions", "s3"), {
+        question: "q",
+        options: ["a", "b"],
+        eventId: "sangeet",
+        authorUid: "guest-1",
+        status: "pending",
+      })
+    );
+    await assertFails(updateDoc(doc(guestDb, "pollSuggestions", "s1"), { status: "approved" }));
+  });
+
+  it("keeps the per-guest counter server-only", async () => {
+    const guestDb = testEnv.authenticatedContext("guest-1").firestore();
+    await assertFails(getDoc(doc(guestDb, "pollSuggesters", "guest-1")));
+    await assertFails(setDoc(doc(guestDb, "pollSuggesters", "guest-1"), { count: 0 }));
+  });
+});
+
 describe("pollPools/{eventId} (v2)", () => {
   it("is staff-only to read and never client-writable", async () => {
     const guestDb = testEnv.authenticatedContext("guest-1").firestore();
