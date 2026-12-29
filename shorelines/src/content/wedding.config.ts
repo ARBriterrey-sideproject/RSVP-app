@@ -84,8 +84,9 @@ export const weddingConfig: WeddingConfig = {
       consentVersion: "v3",
       retainUntil: "2027-01-29",
       contact: "vedha@arbriterrey.com",
-      // TODO(owner): Andhan's contact for parents (phone, email or link).
-      childrenContact: "",
+      // Who a parent writes to about a child's photos. Owner-confirmed
+      // 29 Dec 2026.
+      childrenContact: "vedhavalli@arbriterrey.com",
     },
   },
 
