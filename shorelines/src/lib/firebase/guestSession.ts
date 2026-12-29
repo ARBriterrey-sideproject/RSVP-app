@@ -1,6 +1,6 @@
 /**
- * The one place a guest is signed in anonymously (/polls, /memories, /photos,
- * /chat).
+ * Where a guest is signed in anonymously (/polls, /memories, /photos, /chat,
+ * /join, the song queue, face search; RsvpFlow does the same itself).
  *
  * `auth.currentUser` is null on every full page load until Firebase has read the
  * stored session back, so testing it replaced a verified guest with an
@@ -20,11 +20,12 @@ import {
 let signingIn = false;
 
 /**
- * A proven phone number, as opposed to merely a session: the same test as
- * RsvpFlow's. An anonymous session is not a verified guest.
+ * Whether this browser holds a guest session of any kind, anonymous included.
+ * Guests no longer sign in (owner's call, 29 Dec 2026), so every guest feature
+ * — RSVP, voting, songs, chat, face search — accepts an anonymous session.
  */
-export function isVerified(user: User | null): boolean {
-  return user !== null && !user.isAnonymous;
+export function hasGuestSession(user: User | null): user is User {
+  return user !== null;
 }
 
 /** Subscribes to auth state, starting an anonymous session if there is none. */

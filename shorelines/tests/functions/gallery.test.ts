@@ -661,13 +661,13 @@ describe("face search", { timeout: 180_000 }, () => {
 
   /* ---- opting in, and the selfie --------------------------------------- */
 
-  it("opts in only a verified adult, to the current notice, and stores no face by itself", async () => {
+  it("opts in only an adult with a session, to the current notice, and stores no face by itself", async () => {
     expect(
       (await callFunction("acceptFaceSearchConsent", { version: "v3", adult: true })).error?.status
     ).toBe("UNAUTHENTICATED");
+    // Any session will do since 29 Dec 2026, anonymous included.
     const anon = await callFunction("acceptFaceSearchConsent", { version: "v3", adult: true }, anonymous());
-    expect(anon.error?.status).toBe("UNAUTHENTICATED");
-    expect(reasonOf(anon)).toBe("verify_phone");
+    expect(anon.status).toBe(200);
 
     const guest = verified();
     // v2's notice described a different arrangement; agreeing to it is no answer to this one.
@@ -690,11 +690,12 @@ describe("face search", { timeout: 180_000 }, () => {
     expect(await myPhotos(guest.token)).toMatchObject({ enrolled: false, checking: false, confident: [], possible: [] });
   });
 
-  it("refuses a selfie from an anonymous guest, while paused, or before opting in to this notice", async () => {
+  it("refuses a selfie when signed out, while paused, or before opting in to this notice", async () => {
     const image = await selfie("#b4b41e");
     expect((await callFunction("enrolFace", { image })).error?.status).toBe("UNAUTHENTICATED");
+    // An anonymous session that hasn't opted in is refused for that, not for being anonymous.
     const anon = await callFunction("enrolFace", { image }, anonymous());
-    expect(reasonOf(anon)).toBe("verify_phone");
+    expect(reasonOf(anon)).not.toBe("verify_phone");
 
     const guest = verified();
     await openSearch({ faceSearchEnabled: false });
@@ -954,8 +955,11 @@ describe("face search", { timeout: 180_000 }, () => {
 
   it("lets a verified guest hide a photo of themselves, rotating its links", async () => {
     const { id, doc } = await approvedPhoto("#7832c8");
+    // An anonymous session may hide only a photo it was matched in.
     const anon = await callFunction("hidePhotoOfMe", { photoId: id }, anonymous());
-    expect(anon.error?.status).toBe("UNAUTHENTICATED");
+    expect(anon.error?.status).toBe("PERMISSION_DENIED");
+    expect(reasonOf(anon)).toBe("not_matched");
+    expect((await adminDb().collection("galleryPhotos").doc(id).get()).get("visible")).toBe(true);
 
     const guest = verified();
     const res = await callFunction("hidePhotoOfMe", { photoId: id }, guest.token);

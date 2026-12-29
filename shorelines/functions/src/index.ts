@@ -1424,21 +1424,6 @@ const MAX_CHAT_LEN = 500;
 const MAX_SONG_LEN = 120;
 const MAX_ARTIST_LEN = 120;
 
-/**
- * Whether the caller proved a phone number — what the RSVP gate requires and
- * what posting to the group room now requires too. An anonymous session never
- * carries `phone_number`; a recovery-link sign-in (a custom token minted for
- * the guest's phone-derived uid) does, since the claim comes off the user
- * record, not the sign-in method.
- */
-function isPhoneVerified(token: { [key: string]: unknown } | undefined): boolean {
-  if (!token) return false;
-  const provider = (token.firebase as { sign_in_provider?: unknown } | undefined)
-    ?.sign_in_provider;
-  if (provider === "anonymous") return false;
-  return typeof token.phone_number === "string" && token.phone_number.length > 0;
-}
-
 function isValidRoomId(roomId: string): boolean {
   return roomId === "group" || /^dm_[A-Za-z0-9]+$/.test(roomId);
 }
@@ -1508,13 +1493,9 @@ export const sendChatMessage = onCall(
       }
     }
 
-    // The group room is read by every guest, so posting there needs the same
-    // verified number the RSVP gate insists on — an anonymous session from
-    // /polls or /photos costs nothing to mint. The concierge thread stays open
-    // to it: only staff read that.
-    if (isGroupRoom && !isStaffCaller && !isPhoneVerified(request.auth?.token)) {
-      throw new HttpsError("permission-denied", "verify_required");
-    }
+    // Any session may post, anonymous included: guests stopped signing in on
+    // 29 Dec 2026 (owner's call). The cooldown, the profanity filter, reports
+    // and staff moderation are what keep the room civil now.
 
     // `null` counts as absent: the callable SDK sends an `undefined` field as null.
     assert(
@@ -1537,15 +1518,9 @@ export const sendChatMessage = onCall(
       // so there is nobody to be anonymous from.
       assert(!isStaffCaller, "Staff can't post anonymously.");
       assert(roomId === "group", "Anonymous posts are for the group room only.");
-      // Anonymous to other guests, never to staff: a guest who only holds a
-      // throwaway anonymous session has no phone or Google account behind it,
-      // so staff would have nobody to find. They can still post by name.
-      if (request.auth?.token.firebase?.sign_in_provider === "anonymous") {
-        throw new HttpsError(
-          "failed-precondition",
-          "Sign in with your phone or Google to post anonymously."
-        );
-      }
+      // Anonymous to other guests; staff still see which session posted it
+      // (chatAnonAuthors). Since 29 Dec 2026 that session may itself be an
+      // anonymous one.
       const live = await db.collection("config").doc("live").get();
       if (live.get("chatAnonymousOff") === true) {
         // A code, not a sentence: the chat screen maps it to a translated line.
@@ -1807,9 +1782,6 @@ export const reportChatMessage = onCall(
     if (!uid) {
       throw new HttpsError("unauthenticated", "Sign in before reporting.");
     }
-    if (!isPhoneVerified(request.auth?.token)) {
-      throw new HttpsError("permission-denied", "verify_required");
-    }
 
     const { roomId, messageId } = (request.data ?? {}) as {
       roomId?: unknown;
@@ -1905,12 +1877,6 @@ function addWalkInInTx(
   return true;
 }
 
-function isAnonymous(
-  auth: { token: { firebase?: { sign_in_provider?: string } } } | undefined
-): boolean {
-  return auth?.token.firebase?.sign_in_provider === "anonymous";
-}
-
 /**
  * One vote per guest per poll. The vote doc's id is `${pollId}_${uid}`, and
  * the transaction refuses if it already exists. The same transaction bumps the
@@ -1925,7 +1891,8 @@ export const castVote = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
     const uid = request.auth?.uid;
-    if (!uid || isAnonymous(request.auth)) {
+    // Any session, anonymous included (29 Dec 2026): guests don't sign in.
+    if (!uid) {
       throw new HttpsError("unauthenticated", "Sign in before voting.");
     }
     rejectPhotographer(request.auth);
@@ -2054,13 +2021,13 @@ async function countWalkIn(uid: string, eventId: string): Promise<boolean> {
  * Count a walk-in toward an event's voter pool when they open the polls page.
  * With the default settings they were usually counted already, when they
  * signed in at the venue QR (venueCheckIn); this catches anyone who wasn't.
- * Does nothing for an anonymous session (can't vote).
+ * Any session counts, anonymous included (29 Dec 2026).
  */
 export const joinPollPool = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
     const uid = request.auth?.uid;
-    if (!uid || isAnonymous(request.auth)) return { counted: false };
+    if (!uid) return { counted: false };
     const { eventId } = (request.data ?? {}) as { eventId?: unknown };
     assert(isKnownEvent(eventId), "eventId is not a recognised event");
 
@@ -2100,14 +2067,12 @@ function eventsAtVenueNow(
  * JoinScreen); saying no is recorded in `venueCheckIns/{uid}`.
  */
 async function needsRsvpCheck(
-  auth: { uid: string; token: Record<string, unknown> & { firebase?: { sign_in_provider?: string } } },
-  overlaySnap: FirebaseFirestore.DocumentSnapshot
+  _auth: { uid: string; token: Record<string, unknown> & { firebase?: { sign_in_provider?: string } } },
+  _overlaySnap: FirebaseFirestore.DocumentSnapshot
 ): Promise<boolean> {
-  if (overlaySnap.get("venueRsvpCheckOff") === true) return false;
-  if (auth.token.firebase?.sign_in_provider !== "google.com") return false;
-  if (auth.token.phone_number) return false;
-  const checkIn = await db.collection("venueCheckIns").doc(auth.uid).get();
-  return !checkIn.exists;
+  // The question was asked by /join's sign-in screen, which is gone (29 Dec
+  // 2026): nobody can answer it any more, so nobody is held back by it.
+  return false;
 }
 
 /**
@@ -2122,7 +2087,7 @@ export const venueCheckIn = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
     const auth = request.auth;
-    if (!auth?.uid || isAnonymous(auth)) {
+    if (!auth?.uid) {
       throw new HttpsError("unauthenticated", "Sign in first.");
     }
     const { declinedRsvp } = (request.data ?? {}) as { declinedRsvp?: unknown };
@@ -2297,7 +2262,7 @@ export const suggestPoll = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
     const uid = request.auth?.uid;
-    if (!uid || isAnonymous(request.auth)) {
+    if (!uid) {
       throw new HttpsError("unauthenticated", "Sign in before suggesting a poll.");
     }
     rejectPhotographer(request.auth);
@@ -2640,8 +2605,8 @@ function songQueueOpen(
 }
 
 /**
- * Shared by submitSongRequest and setSongVote. Any signed-in, non-anonymous
- * account may use the queue — no RSVP needed, so walk-ins who sign in through
+ * Shared by submitSongRequest and setSongVote. Any session, anonymous
+ * included since 29 Dec 2026, may use the queue — no RSVP needed, so walk-ins who sign in through
  * the venue QR (/join) can request and vote (owner's call, 2026-12-07). The
  * event must be real, not hidden, and its queue not switched off on the
  * dashboard (songQueueOffEventIds).
@@ -2650,7 +2615,8 @@ async function assertCanUseSongQueue(
   auth: { token: { firebase?: { sign_in_provider?: string } } } | undefined,
   eventId: unknown
 ) {
-  if (auth?.token.firebase?.sign_in_provider === "anonymous") {
+  // Any session, anonymous included (29 Dec 2026): guests don't sign in.
+  if (!auth) {
     throw new HttpsError("unauthenticated", "Sign in before using the song queue.");
   }
   assert(

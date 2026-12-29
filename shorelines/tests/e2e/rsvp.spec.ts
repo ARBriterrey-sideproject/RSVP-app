@@ -1,11 +1,12 @@
 import { test, expect } from "@playwright/test";
-import { freshPhone, verifyPhone } from "./helpers";
+
 
 /**
  * The golden path through screen 1c end to end, against the real emulators
  * (see playwright.config.ts) — no mocking, because there is nothing safe to
- * mock: phone sign-in, the `submitRsvp`/`recoverRsvp` callables and the
- * Firestore rules are exactly what CLAUDE.md's security model depends on.
+ * mock: the silent anonymous session, the `submitRsvp`/`recoverRsvp`
+ * callables and the Firestore rules are what the RSVP depends on. Guests no
+ * longer verify a phone number (29 Dec 2026), so no step here signs in.
  *
  * Selectors follow the components as written: `StepTitle` renders an `<h2>`,
  * every input carries an `aria-label` equal to its own visible copy (see
@@ -25,16 +26,14 @@ test.describe("RSVP golden path", () => {
   test("a guest accepts, fills every step, and reaches the confirmation", async ({
     page,
   }) => {
-    const phone = freshPhone();
-
-    await page.goto("/?tier=f");
+    // A date before the wedding, so `/` shows the invitation whatever day the
+    // suite runs (on the wedding days it shows Today instead).
+    await page.goto("/?tier=f&asOf=2026-12-20T12:00:00%2B05:30");
 
     await page.getByRole("link", { name: "RSVP for your family" }).click();
     await expect(page).toHaveURL(/\/rsvp\?tier=f/);
 
-    await verifyPhone(page, phone);
-
-    // Verifying resolves into "days" — this number has no stored reply.
+    // No sign-in screen: the page opens straight on "days".
     await expect(
       page.getByRole("heading", { name: "Which days?" })
     ).toBeVisible({ timeout: 15_000 });
@@ -51,8 +50,8 @@ test.describe("RSVP golden path", () => {
       page.getByRole("heading", { name: "Who’s with you?" })
     ).toBeVisible();
     await page.getByLabel("Your full name").fill(GUEST_NAME);
-    // Seeded from the number they just verified, rather than asked for twice.
-    await expect(page.getByLabel("Contact number")).toHaveValue(phone);
+    // Optional, and nothing to seed it from any more.
+    await expect(page.getByLabel("Contact number")).toHaveValue("");
     await page.getByRole("button", { name: "Next", exact: true }).click();
 
     // --- table ---------------------------------------------------------
@@ -105,7 +104,6 @@ test.describe("RSVP golden path", () => {
     page,
   }) => {
     await page.goto("/rsvp?tier=w");
-    await verifyPhone(page, freshPhone());
 
     await expect(
       page.getByRole("heading", { name: "Which days?" })
@@ -159,7 +157,6 @@ test.describe("declined opt-in", () => {
     page,
   }) => {
     await page.goto("/rsvp?tier=w");
-    await verifyPhone(page, freshPhone());
     await expect(
       page.getByRole("heading", { name: "Which days?" })
     ).toBeVisible({ timeout: 15_000 });
@@ -206,17 +203,18 @@ test.describe("declined opt-in", () => {
   });
 });
 
-test.describe("one number, one reply", () => {
-  test("verifying the same number on another device reopens the same reply", async ({
+test.describe("the way back in", () => {
+  test("a recovery link reopens the same reply on another device", async ({
     page,
     browser,
   }) => {
-    const phone = freshPhone();
-
+    const name = `Recovery Guest ${Date.now()}`;
     await page.goto("/rsvp?tier=f");
-    await verifyPhone(page, phone);
+    await expect(
+      page.getByRole("heading", { name: "Which days?" })
+    ).toBeVisible({ timeout: 15_000 });
     await page.getByRole("button", { name: "Next", exact: true }).click();
-    await page.getByLabel("Your full name").fill(GUEST_NAME);
+    await page.getByLabel("Your full name").fill(name);
     await page.getByRole("button", { name: "Next", exact: true }).click();
     await page.getByRole("button", { name: "Next", exact: true }).click();
     await page.getByRole("button", { name: "Send RSVP" }).click();
@@ -224,28 +222,35 @@ test.describe("one number, one reply", () => {
       page.getByRole("heading", { name: /See you in/ })
     ).toBeVisible({ timeout: 15_000 });
 
-    // No session, no localStorage, no recovery link — the number is the only
-    // thing carried across. Firebase resolves it to the same uid, and the doc
-    // is keyed by uid, so there is nothing here that could produce a second
-    // reply.
+    // With no phone sign-in, the recovery link is the only thing that carries
+    // a reply to another device. Read the code the way staff would see it.
+    const res = await page.request.get(
+      `http://127.0.0.1:${process.env.NEXT_PUBLIC_FIRESTORE_EMULATOR_PORT ?? "8080"}/v1/projects/demo-shorelines/databases/(default)/documents/rsvps?pageSize=300`,
+      { headers: { Authorization: "Bearer owner" } }
+    );
+    type Doc = {
+      fields: {
+        recoveryCode?: { stringValue: string };
+        party?: { arrayValue: { values?: { mapValue: { fields: { name?: { stringValue: string } } } }[] } };
+      };
+    };
+    const { documents } = (await res.json()) as { documents: Doc[] };
+    const mine = documents.find(
+      (d) => d.fields.party?.arrayValue.values?.[0]?.mapValue.fields.name?.stringValue === name
+    );
+    const code = mine?.fields.recoveryCode?.stringValue;
+    expect(code, "no recovery code on the new reply").toBeTruthy();
+
     const other = await browser.newContext();
     const otherPage = await other.newPage();
-
     try {
-      await otherPage.goto("/rsvp?tier=f");
-      await verifyPhone(otherPage, phone);
-
+      await otherPage.goto(`/rsvp?tier=f&recover=${code}`);
       await expect(
         otherPage.getByRole("heading", { name: /See you in/ })
       ).toBeVisible({ timeout: 15_000 });
-
       await otherPage.getByRole("button", { name: "Change my reply" }).click();
-      await otherPage
-        .getByRole("button", { name: "Next", exact: true })
-        .click();
-      await expect(otherPage.getByLabel("Your full name")).toHaveValue(
-        GUEST_NAME
-      );
+      await otherPage.getByRole("button", { name: "Next", exact: true }).click();
+      await expect(otherPage.getByLabel("Your full name")).toHaveValue(name);
     } finally {
       await other.close();
     }
@@ -262,7 +267,6 @@ test.describe("the landing remembers", () => {
     // their confirmation — but the landing is a server component and had no
     // session to read. `InviteCta` is the client island that closes that gap.
     await page.goto("/rsvp?tier=f");
-    await verifyPhone(page, freshPhone());
     await page.getByRole("button", { name: "Next", exact: true }).click();
     await page.getByLabel("Your full name").fill(GUEST_NAME);
     await page.getByRole("button", { name: "Next", exact: true }).click();
@@ -302,15 +306,14 @@ test.describe("the landing remembers", () => {
   });
 });
 
-test.describe("the gate holds", () => {
-  test("an anonymous session from /polls does not let a guest past the phone step", async ({
+test.describe("one session across the app", () => {
+  test("an anonymous session from /polls carries straight into the RSVP", async ({
     page,
   }) => {
-    // /polls, /memories and /photos each sign in anonymously on mount so a
-    // guest can take part without replying first. That session persists for
-    // the whole origin, so /rsvp sees a signed-in user before anyone has
-    // verified anything — the gate has to reject it (RsvpFlow's isVerified),
-    // or the RSVP identity model is bypassable by visiting a page first.
+    // /polls, /memories and /photos each sign in anonymously on mount, and
+    // that session persists for the whole origin. Since guests stopped
+    // verifying a phone (29 Dec 2026), /rsvp files the reply under it rather
+    // than asking for anything.
     await page.goto("/polls");
 
     // Waiting on the persisted session itself, not on anything the page
@@ -347,10 +350,10 @@ test.describe("the gate holds", () => {
     await page.goto("/rsvp?tier=f");
 
     await expect(
-      page.getByRole("heading", { name: "Your mobile number" })
+      page.getByRole("heading", { name: "Which days?" })
     ).toBeVisible({ timeout: 15_000 });
     await expect(
-      page.getByRole("heading", { name: "Which days?" })
+      page.getByRole("heading", { name: "Your mobile number" })
     ).not.toBeAttached();
   });
 });
@@ -367,7 +370,6 @@ test.describe("recovery", () => {
     });
 
     await page.goto("/rsvp?tier=f");
-    await verifyPhone(page, freshPhone());
     await expect(
       page.getByRole("heading", { name: "Which days?" })
     ).toBeVisible({ timeout: 15_000 });

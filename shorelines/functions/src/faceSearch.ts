@@ -779,21 +779,16 @@ export async function runFaceRetention(
  * Opting in, the selfie, and "Delete my data"
  * ---------------------------------------------------------------------- */
 
-/** A verified guest — phone, recovery link, or staff — never an anonymous one. */
+/**
+ * Any guest session — phone, recovery link, staff, or (since 29 Dec 2026, the
+ * owner's call to drop guest sign-in) an anonymous one. The opt-in, the
+ * selfie and the per-guest limits are then tied to that browser's session.
+ */
 function requireIdentifiedGuest(auth: { uid: string; token: Record<string, unknown> } | undefined): string {
   if (!auth) {
     throw new HttpsError("unauthenticated", "Sign in first.");
   }
   rejectPhotographer(auth);
-  const provider = (auth.token.firebase as { sign_in_provider?: string } | undefined)
-    ?.sign_in_provider;
-  if (provider === "anonymous") {
-    // Per-guest limits and records mean nothing if a guest is a fresh
-    // anonymous uid per tab; the opt-in is tied to a verified phone.
-    throw new HttpsError("unauthenticated", "Verify your phone number first.", {
-      reason: "verify_phone",
-    });
-  }
   return auth.uid;
 }
 
@@ -1109,8 +1104,11 @@ export const getMyFacePhotos = onCall(
  * wrong default; staff see who asked and can re-approve if it was a mistake.
  * Hiding rotates the copies' links, so ones already shared stop working.
  *
- * There's no way to check the guest is actually in the photo, so this is
- * bounded by a daily cap instead.
+ * A phone-verified guest is bounded by a daily cap alone, since there's no way
+ * to check they're actually in the photo. An anonymous session (no guest
+ * sign-in since 29 Dec 2026) costs nothing to mint, so a fresh one per private
+ * window would make the cap meaningless: it may hide only a photo face search
+ * matched it to — which is the only place the button is shown anyway.
  */
 export const hidePhotoOfMe = onCall(
   { region: REGION, enforceAppCheck: ENFORCE_APP_CHECK },
@@ -1121,6 +1119,13 @@ export const hidePhotoOfMe = onCall(
       typeof photoId === "string" && GALLERY_PHOTO_ID.test(photoId),
       "photoId is not valid"
     );
+    const provider = (request.auth?.token.firebase as { sign_in_provider?: string } | undefined)
+      ?.sign_in_provider;
+    if (provider === "anonymous" && !(await matchRef(uid, photoId as string).get()).exists) {
+      throw new HttpsError("permission-denied", "Only a photo you've been matched in.", {
+        reason: "not_matched",
+      });
+    }
 
     const quota = db.collection("faceSearchQuota").doc(uid);
     await db.runTransaction(async (tx) => {
