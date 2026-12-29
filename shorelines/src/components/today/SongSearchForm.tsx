@@ -7,9 +7,9 @@
  * `searchTracks`, called from the phone itself) and taps a match, or falls
  * back to sending what they typed. A match only adds metadata (title, artist,
  * album, artwork) so the queue can tell two requests are the same recording;
- * nothing is ever played. Everything that matters — sign-in, the cutoff, the
- * which queue entry a song merges into — is decided inside the
- * `submitSongRequest` callable.
+ * nothing is ever played. Everything that matters — the cutoff, and which
+ * queue entry a song merges into — is decided inside the `submitSongRequest`
+ * callable.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -26,7 +26,7 @@ type Choice = { kind: "track"; hit: TrackHit } | { kind: "typed" } | null;
 type Outcome = "sent" | "merged" | null;
 
 const INPUT_CLASS =
-  "w-full rounded-card bg-card px-3.5 py-2.5 font-sans text-[14px] text-driftwood outline-none placeholder:text-driftwood-faint focus-visible:ring-2 focus-visible:ring-deeptide/40";
+  "w-full rounded-card bg-foam px-3.5 py-2.5 font-sans text-[14px] text-driftwood outline-none placeholder:text-driftwood-faint focus-visible:ring-2 focus-visible:ring-deeptide/40";
 
 export function Artwork({ url, size }: { url: string; size: number }) {
   const box = { width: size, height: size };
@@ -241,7 +241,7 @@ export function SongSearchForm({ eventId }: { eventId: EventId }) {
               ) : null}
             </>
           ) : choice.kind === "track" ? (
-            <div className="flex items-center gap-3.5 rounded-card bg-card p-3">
+            <div className="flex items-center gap-3.5 rounded-card bg-foam p-3">
               <Artwork url={choice.hit.artworkUrl} size={72} />
               <div className="min-w-0 flex-1">
                 <p className="font-sans text-[14.5px] font-medium leading-[1.3] text-driftwood">
@@ -263,7 +263,7 @@ export function SongSearchForm({ eventId }: { eventId: EventId }) {
             </div>
           ) : (
             <>
-              <div className="flex items-center gap-3 rounded-card bg-card px-3.5 py-3">
+              <div className="flex items-center gap-3 rounded-card bg-foam px-3.5 py-3">
                 <p className="min-w-0 flex-1 break-words font-sans text-[14px] text-driftwood">
                   {trimmed}
                 </p>

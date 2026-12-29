@@ -9,7 +9,7 @@ import { freshPhone, verifyPhone } from "./helpers";
  * again.
  */
 
-const SCREENS = ["/memories", "/photos", "/polls", "/chat"].map(
+const SCREENS = ["/memories", "/photos", "/polls", "/chat", "/songs"].map(
   // Inside the weekend, so the event-only screens render their real selves.
   (path) => `${path}?tier=f&asOf=2026-12-30T11:00:00%2B05:30`
 );

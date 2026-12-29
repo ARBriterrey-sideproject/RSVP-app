@@ -1,9 +1,9 @@
 "use client";
 
 /**
- * GUEST SONG QUEUE — the whole upvotable queue for the next event, plus a
- * small "add a song" form. Collapsed it's a banner; expanded it lists every
- * queued song with an up-arrow beside it, coloured when you've voted.
+ * GUEST SONG QUEUE — the body of /songs: the "add a song" form first, since
+ * that's what guests come for, then the whole upvotable queue with an up-arrow
+ * beside each song, coloured when you've voted.
  *
  * Two live listeners (`onSnapshot`), so the list reorders itself as other
  * guests vote without a refresh:
@@ -14,19 +14,18 @@
  * Adding a song is SongSearchForm: search iTunes, tap the real track (or send
  * it as typed). Matched songs show their album artwork in the list.
  *
- * Any real sign-in may request and vote — no RSVP needed — but an anonymous
- * session (left behind by /polls or /memories) doesn't count, so those guests
- * get a link to /join instead of the form, and their arrows are disabled.
+ * No sign-in and no RSVP needed: any session may request and vote, and
+ * `watchGuestSession` starts an anonymous one for a guest who has none.
  *
  * Tapping an arrow flips it immediately (an "optimistic" update) and then asks
  * the server; if the server refuses, the arrow flips back and an error shows.
+ * Past the cutoff (`acceptsRequests` false) the queue stays up, read-only.
  * The one-vote-per-song rule and the 30-minute cutoff are enforced in the
  * `setSongVote` / `submitSongRequest` callables — nothing here is the guard.
  */
 
-import { CARD_SHADOW } from "@/components/levels";
+import { Card, GROUP_GAP, SectionHeading } from "@/components/levels";
 import { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import { onSnapshot } from "firebase/firestore";
 import { ChevronUp } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
@@ -47,20 +46,18 @@ export function SongQueue({
   event,
   eventLabel,
   overrideActive,
+  acceptsRequests,
   t,
-  defaultOpen = false,
 }: {
   event: WeddingEvent;
   eventLabel: string;
   overrideActive: boolean;
+  /** False past the cutoff: no form, and the arrows are disabled. */
+  acceptsRequests: boolean;
   t: Lookup;
-  /** Start expanded — the Today screen's "Song requests" button remounts it so. */
-  defaultOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(defaultOpen);
-  const [uid, setUid] = useState<string | null>(null);
   /** Any session, anonymous included — guests don't sign in. */
-  const [canAct, setCanAct] = useState(false);
+  const [uid, setUid] = useState<string | null>(null);
   const [songs, setSongs] = useState<QueuedSong[] | "error" | null>(null);
   const [myVotes, setMyVotes] = useState<Set<string>>(new Set());
   /** Arrows tapped but not yet confirmed: songId -> the state we're asking for. */
@@ -69,26 +66,23 @@ export function SongQueue({
 
   useEffect(() => {
     const { auth } = getFirebase();
-    return watchGuestSession(auth, (user) => {
-      setUid(user?.uid ?? null);
-      setCanAct(user !== null);
-    });
+    return watchGuestSession(auth, (user) => setUid(user?.uid ?? null));
   }, []);
 
-  // Only listen while expanded: a collapsed banner shouldn't hold a live
-  // connection open for every guest sitting on the Today screen.
+  // The rules want a session, anonymous or not: listening before there is one
+  // would be refused and show a queue error to a guest who did nothing wrong.
   useEffect(() => {
-    if (!open) return;
+    if (!uid) return;
     const { db } = getFirebase();
     return onSnapshot(
       songQueueQuery(db, event.id),
       (snap) => setSongs(snap.docs.map(queuedSongFromDoc)),
       () => setSongs("error")
     );
-  }, [open, event.id]);
+  }, [uid, event.id]);
 
   useEffect(() => {
-    if (!open || !uid) return;
+    if (!uid) return;
     const { db } = getFirebase();
     return onSnapshot(
       myVotesQuery(db, uid, event.id),
@@ -96,7 +90,7 @@ export function SongQueue({
       // Refused once the guest signs out: forget their votes, don't throw.
       () => setMyVotes(new Set())
     );
-  }, [open, uid, event.id]);
+  }, [uid, event.id]);
 
   /** What the UI shows: confirmed votes with any in-flight taps laid on top. */
   const shownVotes = useMemo(() => {
@@ -155,54 +149,50 @@ export function SongQueue({
   const reduceMotion = useReducedMotion();
 
   return (
-    <div className={`rounded-card bg-card ${CARD_SHADOW} px-5 py-4.5`}>
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => {
-          setOpen((v) => !v);
-          setVoteError(null);
-        }}
-        className="flex w-full items-center justify-between gap-3 text-left"
-      >
-        <div>
-          <p className="font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-faint">
-            {t("songRequests.title")}
-          </p>
-          <p className="mt-1.5 font-sans text-[13px] leading-[1.5] text-driftwood-soft">
-            {t("songRequests.body", { event: eventLabel })}
-          </p>
-          {overrideActive ? (
-            <p className="mt-1 font-sans text-[11.5px] text-coral-ink">
-              {t("songRequests.overrideNote")}
-            </p>
-          ) : null}
-        </div>
-        <span className="flex-none font-sans text-[11.5px] font-medium text-coral-ink">
-          {open ? t("songRequests.close") : t("songRequests.cta")}
-        </span>
-      </button>
+    <div className="flex flex-col">
+      <p className="font-sans text-[14px] leading-[1.55] text-driftwood-soft">
+        {t(acceptsRequests ? "songRequests.body" : "songRequests.closed", {
+          event: eventLabel,
+        })}
+      </p>
+      {overrideActive ? (
+        <p className="mt-1.5 font-sans text-[12.5px] text-coral-ink">
+          {t("songRequests.overrideNote")}
+        </p>
+      ) : null}
 
-      {open ? (
-        <div className="mt-3.5 border-t border-driftwood/[0.08] pt-3.5">
-          <p className="font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-faint">
-            {t("songRequests.queueHeading")}
-          </p>
+      {acceptsRequests ? (
+        <section className="pt-6">
+          <SectionHeading>{t("songRequests.addHeading")}</SectionHeading>
+          <Card>
+            {uid ? (
+              <SongSearchForm eventId={event.id} />
+            ) : (
+              <p className="font-sans text-[13px] text-driftwood-soft">
+                {t("songRequests.loading")}
+              </p>
+            )}
+          </Card>
+        </section>
+      ) : null}
 
+      <section className={GROUP_GAP}>
+        <SectionHeading>{t("songRequests.queueHeading")}</SectionHeading>
+        <Card>
           {songs === "error" ? (
-            <p role="alert" className="mt-2.5 font-sans text-[13px] text-coral-ink">
+            <p role="alert" className="font-sans text-[13px] text-coral-ink">
               {t("songRequests.queueError")}
             </p>
           ) : songs === null ? (
-            <p className="mt-2.5 font-sans text-[13px] text-driftwood-faint">
+            <p className="font-sans text-[13px] text-driftwood-soft">
               {t("songRequests.loading")}
             </p>
           ) : songs.length === 0 ? (
-            <p className="mt-2.5 font-sans text-[13px] text-driftwood-faint">
+            <p className="font-sans text-[13px] text-driftwood-soft">
               {t("songRequests.queueEmpty")}
             </p>
           ) : (
-            <ol className="mt-2 flex flex-col">
+            <ol className="flex flex-col">
               {/*
                 `layout` is a FLIP animation: when a row's position in the list
                 changes, motion measures where it was and where it is now, then
@@ -211,7 +201,7 @@ export function SongQueue({
                 with the eye even when several rows shift at once. New songs
                 fade in; a played or removed song fades out while the rows
                 below slide up into its place (`popLayout`). `initial={false}`
-                stops the whole list fading in when the card first opens.
+                stops the whole list fading in when the page first loads.
               */}
               <AnimatePresence initial={false} mode="popLayout">
               {orderedSongs.map(({ song, count }) => {
@@ -227,7 +217,7 @@ export function SongQueue({
                       layout: { duration: 0.55, ease: "easeOut" },
                       opacity: { duration: 0.2 },
                     }}
-                    className="flex items-center gap-3 border-b border-driftwood/[0.06] bg-foam py-2.5 last:border-b-0"
+                    className="flex items-center gap-3 border-b border-driftwood/[0.06] bg-card py-2.5 last:border-b-0"
                   >
                     {song.artworkUrl ? <Artwork url={song.artworkUrl} size={40} /> : null}
                     <div className="min-w-0 flex-1">
@@ -242,7 +232,7 @@ export function SongQueue({
                     </div>
                     <button
                       type="button"
-                      disabled={!canAct}
+                      disabled={!uid || !acceptsRequests}
                       onClick={() => void toggleVote(song)}
                       aria-pressed={voted}
                       aria-label={
@@ -270,24 +260,8 @@ export function SongQueue({
           {voteError ? (
             <p className="mt-2 font-sans text-[12.5px] text-coral-ink">{voteError}</p>
           ) : null}
-
-          <div className="mt-4 flex flex-col gap-2.5 border-t border-driftwood/[0.08] pt-3.5">
-            <p className="font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-faint">
-              {t("songRequests.addHeading")}
-            </p>
-            {canAct ? (
-              <SongSearchForm eventId={event.id} />
-            ) : (
-              <Link
-                href={`/join?next=${encodeURIComponent("/today?tier=f")}`}
-                className="self-start font-sans text-[12.5px] font-medium text-coral-ink"
-              >
-                {t("songRequests.signIn")}
-              </Link>
-            )}
-          </div>
-        </div>
-      ) : null}
+        </Card>
+      </section>
     </div>
   );
 }
