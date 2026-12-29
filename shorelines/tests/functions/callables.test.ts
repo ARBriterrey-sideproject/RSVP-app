@@ -1192,15 +1192,13 @@ describe("sendChatMessage / moderateChatMessage — filter, verify, hide, kill s
     expect(doc.get("reportedBy")).toBeUndefined();
   });
 
-  it("refuses an anonymous guest in the group room with verify_required", async () => {
+  it("lets an anonymous guest post in the group room (no guest sign-in since 29 Dec)", async () => {
     const res = await callFunction(
       "sendChatMessage",
       { roomId: "group", text: "hello" },
       anonymousGuest(freshUid("guest"))
     );
-    expect(res.status).toBe(403);
-    expect(res.error?.status).toBe("PERMISSION_DENIED");
-    expect(res.error?.message).toBe("verify_required");
+    expect(res.status).toBe(200);
   });
 
   it("lets an anonymous guest still use their own concierge thread", async () => {
@@ -1458,16 +1456,14 @@ describe("reportChatMessage — guest reports hide a message at two", () => {
     expect(res.error?.status).toBe("INVALID_ARGUMENT");
   });
 
-  it("refuses an anonymous caller with verify_required", async () => {
+  it("takes a report from an anonymous caller", async () => {
     const id = await post();
     const res = await callFunction(
       "reportChatMessage",
       { roomId: "group", messageId: id },
       forgedToken(freshUid("anon"), { firebase: { sign_in_provider: "anonymous", identities: {} } })
     );
-    expect(res.status).toBe(403);
-    expect(res.error?.status).toBe("PERMISSION_DENIED");
-    expect(res.error?.message).toBe("verify_required");
+    expect(res.status).toBe(200);
   });
 
   it("refuses reporting your own message", async () => {
@@ -1551,7 +1547,7 @@ describe("song queue: submitSongRequest + setSongVote", () => {
     expect(log.size).toBe(2); // every request is still logged for staff
   });
 
-  it("lets any real sign-in request and vote with no RSVP, but never an anonymous session", async () => {
+  it("lets any session request and vote with no RSVP, anonymous included", async () => {
     const walkIn = freshUid("guest"); // no rsvps doc at all
     const token = forgedToken(walkIn);
     const { queueId } = await request(token, "walk in");
@@ -1561,9 +1557,9 @@ describe("song queue: submitSongRequest + setSongVote", () => {
       firebase: { sign_in_provider: "anonymous", identities: {} },
     });
     const res = await callFunction("submitSongRequest", { eventId: "sangeet", title: "x" }, anon);
-    expect(res.status).toBe(401);
+    expect(res.status).toBe(200);
     const vote = await callFunction("setSongVote", { songId: queueId, voted: true }, anon);
-    expect(vote.status).toBe(401);
+    expect(vote.status).toBe(200);
   });
 
   async function requestTrack(
@@ -1974,7 +1970,7 @@ describe("sendChatMessage — anonymous posts", () => {
     expect(badId.status).toBe(400);
   });
 
-  it("refuses anonymous posts in a concierge thread, from staff, or from a throwaway session", async () => {
+  it("refuses anonymous posts in a concierge thread or from staff, but takes one from an anonymous session", async () => {
     const uid = `anonDm${Date.now()}`;
     const dm = await callFunction(
       "sendChatMessage",
@@ -1996,9 +1992,8 @@ describe("sendChatMessage — anonymous posts", () => {
       { roomId: "group", text: "hi", anonymous: true },
       forgedToken(freshUid("anon"), { firebase: { sign_in_provider: "anonymous", identities: {} } })
     );
-    // A throwaway session can't post in the group room at all, by name or not.
-    expect(throwaway.status).toBe(403);
-    expect(throwaway.error?.message).toBe("verify_required");
+    // Guests stopped signing in on 29 Dec 2026: an anonymous session may post.
+    expect(throwaway.status).toBe(200);
   });
 
   it("refuses anonymous posts once a coordinator switches them off, but still takes named ones", async () => {
@@ -2126,12 +2121,12 @@ describe("live polls: castVote, joinPollPool, setPollState", () => {
     expect(tally.get("counts")).toEqual({ a: 1 });
   });
 
-  it("refuses an anonymous session, and a walk-in when the pool is RSVP-only", async () => {
+  it("refuses a walk-in, anonymous or not, when the pool is RSVP-only", async () => {
     await seedRsvps(3);
     const poll = await seedOpenPoll({ voterPool: "rsvp" }, 3);
 
     const anon = await callFunction("castVote", { pollId: poll.id, optionId: "a" }, ANON(freshUid("anon")));
-    expect(anon.status).toBe(401);
+    expect(anon.error?.status).toBe("PERMISSION_DENIED");
     const walkIn = await callFunction("castVote", { pollId: poll.id, optionId: "a" }, PHONE(freshUid("walk-in")));
     expect(walkIn.error?.status).toBe("PERMISSION_DENIED");
   });
@@ -2147,11 +2142,14 @@ describe("live polls: castVote, joinPollPool, setPollState", () => {
     expect((await poll.get()).get("eligibleCount")).toBe(5);
 
     expect((await callFunction("castVote", { pollId: poll.id, optionId: "b" }, PHONE(walkIn))).status).toBe(200);
+    // An anonymous walk-in votes too (no guest sign-in since 29 Dec 2026).
+    const anonWalkIn = freshUid("anon");
+    expect((await callFunction("castVote", { pollId: poll.id, optionId: "a" }, ANON(anonWalkIn))).status).toBe(200);
     const second = freshUid("walk-in");
     expect((await callFunction("castVote", { pollId: poll.id, optionId: "b" }, PHONE(second))).status).toBe(200);
     const doc = await poll.get();
-    expect(doc.get("eligibleCount")).toBe(6);
-    expect(doc.get("voteCount")).toBe(2);
+    expect(doc.get("eligibleCount")).toBe(7);
+    expect(doc.get("voteCount")).toBe(3);
   });
 
   it("closes itself the moment the ranking is settled, and refuses later votes", async () => {
@@ -2267,8 +2265,8 @@ describe("guest poll suggestions: suggestPoll, decidePollSuggestion", () => {
     expect((await db().collection("polls").get()).empty).toBe(true);
   });
 
-  it("refuses an anonymous session and a signed-out caller", async () => {
-    expect((await callFunction("suggestPoll", GOOD, ANON(freshUid("anon")))).status).toBe(401);
+  it("takes a suggestion from an anonymous session, but not from a signed-out caller", async () => {
+    expect((await callFunction("suggestPoll", GOOD, ANON(freshUid("anon")))).status).toBe(200);
     expect((await callFunction("suggestPoll", GOOD)).status).toBe(401);
   });
 
@@ -2423,12 +2421,12 @@ describe("venue check-in: walk-ins counted at the QR, and the RSVP question", ()
     expect(await walkIns("sangeet")).toBe(0);
   });
 
-  it("asks a Google sign-in about its RSVP before counting it or letting it vote", async () => {
+  it("no longer asks a Google sign-in about its RSVP (the question's screen is gone)", async () => {
     await sangeetNow();
     const uid = freshUid("google");
     const asked = await callFunction<{ askRsvp: boolean }>("venueCheckIn", {}, GOOGLE(uid));
-    expect(asked.result?.askRsvp).toBe(true);
-    expect(await walkIns("sangeet")).toBe(0);
+    expect(asked.result?.askRsvp).toBe(false);
+    expect(await walkIns("sangeet")).toBe(1);
 
     const poll = db().collection("polls").doc();
     await poll.set({
@@ -2438,16 +2436,15 @@ describe("venue check-in: walk-ins counted at the QR, and the RSVP question", ()
       settings: { voterPool: "everyone" },
       status: "open",
     });
-    const blocked = await callFunction("castVote", { pollId: poll.id, optionId: "a" }, GOOGLE(uid));
-    expect(blocked.error?.status).toBe("FAILED_PRECONDITION");
-
-    const declined = await callFunction<{ askRsvp: boolean; counted: string[] }>(
-      "venueCheckIn",
-      { declinedRsvp: true },
-      GOOGLE(uid)
-    );
-    expect(declined.result).toEqual({ askRsvp: false, counted: ["sangeet"] });
     expect((await callFunction("castVote", { pollId: poll.id, optionId: "a" }, GOOGLE(uid))).status).toBe(200);
+  });
+
+  it("checks in an anonymous session at the venue QR", async () => {
+    await sangeetNow();
+    const anon = forgedToken(freshUid("anon"), { firebase: { sign_in_provider: "anonymous", identities: {} } });
+    const res = await callFunction<{ askRsvp: boolean; counted: string[] }>("venueCheckIn", {}, anon);
+    expect(res.result).toEqual({ askRsvp: false, counted: ["sangeet"] });
+    expect(await walkIns("sangeet")).toBe(1);
   });
 
   it("doesn't ask when an admin switched the RSVP question off", async () => {

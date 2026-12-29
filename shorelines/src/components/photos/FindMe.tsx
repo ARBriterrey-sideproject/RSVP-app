@@ -5,8 +5,9 @@
  *
  * Opt-in, after the lawyer's advice of 26 Dec 2026:
  *
- * 1. phone   — only for an anonymous session: the opt-in is tied to a verified
- *              number, like an RSVP.
+ * 1. (gone)  — there used to be a phone check first. Since 29 Dec 2026 any
+ *              session will do, anonymous included (owner's call): the
+ *              opt-in is tied to this browser's session.
  * 2. notice  — the face-search notice, on its own and separate from the event
  *              terms (DPDP), with two choices: "Opt in" and "Delete my data".
  *              Neither needs an email.
@@ -24,7 +25,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
-import { onAuthStateChanged, type User } from "firebase/auth";
+import { type User } from "firebase/auth";
 import { Baby, CalendarClock, Cloud, Fingerprint, ScanFace, Target, UserCheck } from "lucide-react";
 import { tierCode, type Tier } from "@/content/wedding";
 import { termsHref } from "@/lib/terms";
@@ -41,7 +42,7 @@ import {
   type FoundPhoto,
   type MyFacePhotos,
 } from "@/lib/firebase/faceSearch";
-import { StepPhone } from "@/components/rsvp/steps/StepPhone";
+import { watchGuestSession } from "@/lib/firebase/guestSession";
 import { Lightbox } from "./Lightbox";
 import type { DownloadPolicy } from "./PhotoActions";
 
@@ -101,21 +102,21 @@ export function FindMe({
     }
   }, []);
 
-  // undefined: not known yet. Each verified sign-in (including the phone
-  // check below) loads that guest's own answer.
+  // undefined: not known yet. Each session (an anonymous one is made if there
+  // is none) loads that guest's own answer.
   const [user, setUser] = useState<User | null | undefined>(undefined);
   useEffect(
     () =>
-      onAuthStateChanged(getFirebase().auth, (next) => {
+      watchGuestSession(getFirebase().auth, (next) => {
         setUser(next);
-        if (next && !next.isAnonymous) {
+        if (next) {
           setPhase("loading");
           void load();
         }
       }),
     [load]
   );
-  const verified = !!user && !user.isAnonymous;
+  const verified = !!user;
 
   async function optIn() {
     setBusy(true);
@@ -177,7 +178,8 @@ export function FindMe({
     return <p className="pt-8 text-center font-sans text-sm text-driftwood-faint">{t("loading")}</p>;
   }
   if (!verified) {
-    return <StepPhone title={t("phoneTitle")} intro={t("phoneIntro")} showLanguageSwitcher={false} />;
+    // The silent sign-in hasn't landed (offline): the same wait as loading.
+    return <p className="pt-8 text-center font-sans text-sm text-driftwood-faint">{t("loading")}</p>;
   }
 
   return (

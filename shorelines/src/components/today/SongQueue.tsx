@@ -27,11 +27,11 @@
 import { CARD_SHADOW } from "@/components/levels";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { onAuthStateChanged } from "firebase/auth";
 import { onSnapshot } from "firebase/firestore";
 import { ChevronUp } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { getFirebase } from "@/lib/firebase/client";
+import { watchGuestSession } from "@/lib/firebase/guestSession";
 import {
   myVotesQuery,
   queuedSongFromDoc,
@@ -59,7 +59,7 @@ export function SongQueue({
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const [uid, setUid] = useState<string | null>(null);
-  /** A real sign-in (phone, Google, recovery link) — not an anonymous session. */
+  /** Any session, anonymous included — guests don't sign in. */
   const [canAct, setCanAct] = useState(false);
   const [songs, setSongs] = useState<QueuedSong[] | "error" | null>(null);
   const [myVotes, setMyVotes] = useState<Set<string>>(new Set());
@@ -69,9 +69,9 @@ export function SongQueue({
 
   useEffect(() => {
     const { auth } = getFirebase();
-    return onAuthStateChanged(auth, (user) => {
+    return watchGuestSession(auth, (user) => {
       setUid(user?.uid ?? null);
-      setCanAct(user !== null && !user.isAnonymous);
+      setCanAct(user !== null);
     });
   }, []);
 

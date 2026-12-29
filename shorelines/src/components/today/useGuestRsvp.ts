@@ -13,23 +13,19 @@
  * `loaded` is not the same as "has a reply": it flips true once the lookup has
  * settled either way, so a caller can hold back the "you haven't replied yet"
  * card rather than flashing it at a guest who has. A signed-out visitor settles
- * to `loaded: true` with no reply — see the comment on that branch. A guest who
- * has replied holds a phone session, and `/polls`, `/memories` and `/photos`
- * each sign in anonymously on mount, so whichever session exists is the one
- * this resolves against.
+ * to `loaded: true` with no reply — see the comment on that branch. Whichever
+ * session this browser holds (phone from before 29 Dec, or anonymous) is the
+ * one this resolves against.
  */
 
 import { useEffect, useState } from "react";
 import { onAuthStateChanged } from "firebase/auth";
 import { doc, getDoc } from "firebase/firestore";
 import { getFirebase } from "@/lib/firebase/client";
-import { isVerified } from "@/lib/firebase/guestSession";
 import { isTier, tierCode, type Tier } from "@/content/wedding";
 import { clearReplied, markReplied } from "@/lib/guest/replied";
 
 export type GuestRsvp = {
-  /** A phone-verified session (`isVerified`) — anonymous and signed-out are both false. */
-  verified: boolean;
   storedTier: Tier | null;
   guestName: string | null;
   partySize: number | null;
@@ -43,7 +39,6 @@ export type GuestRsvp = {
 };
 
 const EMPTY: GuestRsvp = {
-  verified: false,
   storedTier: null,
   guestName: null,
   partySize: null,
@@ -69,19 +64,18 @@ export function useGuestRsvp(): GuestRsvp {
         setState({ ...EMPTY, loaded: true });
         return;
       }
-      const verified = isVerified(user);
       let snap;
       try {
         snap = await getDoc(doc(db, "rsvps", user.uid));
       } catch {
         // Offline or blocked. Not an answer — leave `loaded` false so screens
         // don't claim "no reply" — but say so, so a waiting screen can move on.
-        setState({ ...EMPTY, verified, failed: true });
+        setState({ ...EMPTY, failed: true });
         return;
       }
       if (!snap.exists()) {
         clearReplied();
-        setState({ ...EMPTY, verified, loaded: true });
+        setState({ ...EMPTY, loaded: true });
         return;
       }
       const stored = snap.data();
@@ -104,7 +98,6 @@ export function useGuestRsvp(): GuestRsvp {
       else clearReplied();
 
       setState({
-        verified,
         storedTier,
         guestName: firstName || null,
         partySize: Array.isArray(party) ? party.length : null,
