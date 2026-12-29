@@ -571,7 +571,7 @@
       "primaryGuest": "Primary guest",
       "yourName": "Your full name",
       "phoneLabel": "Contact number",
-      "phoneHint": "The number we’ll call on — already filled in from the one you verified. Change it if someone else should be reached.",
+      "phoneHint": "The number we’ll call if we need to reach you — yours, or whoever should be rung.",
       "addNames": "Add their names now",
       "namesLater": "I’ll add names later",
       "footnote": "Party of {count}. You can change this any time.",
@@ -636,7 +636,7 @@
       "blessingCta": "Send a blessing",
       "blessingHint": "A few words for {partnerA} and {partnerB}, wherever you are.",
       "keepPosted": "Keep me posted",
-      "keepPostedHint": "We’ll use the number you verified to send updates and photos after the wedding."
+      "keepPostedHint": "We’ll use the contact number you gave us to send updates and photos after the wedding."
     },
     "share": {
       "title": "Share with your family",
@@ -648,7 +648,7 @@
     },
     "recovery": {
       "title": "Your way back in",
-      "body": "You can come back and change your reply any time by verifying the same number again. Save this link too, for a phone you can’t reach — it opens your reply without a code.",
+      "body": "This phone remembers your reply. Save this link to open it from another phone or browser — it needs no code.",
       "copy": "Copy the link",
       "copied": "Link copied"
     },
@@ -730,7 +730,7 @@
         "replied": "{name} has already replied for your family",
         "repliedAnonymous": "Your family’s reply is already in",
         "nothing": "Nothing to fill in — here are your days, times and what to wear",
-        "qr": "At the venue, scan the QR code to sign in for photos, polls and song requests",
+        "qr": "At the venue, scan the QR code for photos, polls and song requests",
         "home": "Add this page to your home screen to find it again"
       }
     }

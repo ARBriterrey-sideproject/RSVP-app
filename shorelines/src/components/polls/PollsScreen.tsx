@@ -293,8 +293,9 @@ export function PollsScreen({ tier, events }: { tier: Tier; events: PollEventInf
   const upcomingPolls = visible.filter((p) => p.status === "scheduled");
   const closedPolls = visible.filter((p) => p.status === "closed");
 
-  // A signed-in walk-in counts toward the pool of every event with an open poll.
-  const canVote = Boolean(user && !user.isAnonymous);
+  // Any session may vote, anonymous included — guests don't sign in (29 Dec
+  // 2026). A walk-in counts toward the pool of every event with an open poll.
+  const canVote = Boolean(user);
   const liveEventKey = [...new Set(livePolls.map((p) => p.eventId))].sort().join(",");
   useEffect(() => {
     if (!canVote || !liveEventKey) return;

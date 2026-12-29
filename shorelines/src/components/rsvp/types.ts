@@ -47,14 +47,12 @@ export function emptyTravel(): Travel {
 /**
  * The four numbered steps of screen 1c, in the mockup's own order.
  *
- * Phone verification is deliberately NOT one of them. It's a gate in front of
- * the wizard, not a step inside it — the mockup opens on "Which days?" and the
- * progress bar reads 1/4–4/4 as designed. "loading" and "phone" both sit
- * outside STEPS for that reason.
+ * The mockup opens on "Which days?" and the progress bar reads 1/4–4/4 as
+ * designed, so "loading" sits outside STEPS.
  */
 export const STEPS = ["days", "party", "table", "travel"] as const;
 export type Step = (typeof STEPS)[number];
-export type Screen = "loading" | "phone" | Step | "done";
+export type Screen = "loading" | Step | "done";
 
 export function makeMember(ageGroup: "adult" | "child" = "adult"): PartyMember {
   return {

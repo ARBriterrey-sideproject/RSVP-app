@@ -77,11 +77,11 @@ describe("watchGuestSession", () => {
   });
 });
 
-describe("isVerified", () => {
-  it("accepts only a non-anonymous user", async () => {
-    const { isVerified } = await load();
-    expect(isVerified(null)).toBe(false);
-    expect(isVerified({ isAnonymous: true } as User)).toBe(false);
-    expect(isVerified(verified)).toBe(true);
+describe("hasGuestSession", () => {
+  it("accepts any session, anonymous included", async () => {
+    const { hasGuestSession } = await load();
+    expect(hasGuestSession(null)).toBe(false);
+    expect(hasGuestSession({ isAnonymous: true } as User)).toBe(true);
+    expect(hasGuestSession(verified)).toBe(true);
   });
 });

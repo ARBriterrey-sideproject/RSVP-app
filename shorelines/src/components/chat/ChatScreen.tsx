@@ -10,15 +10,14 @@
  *
  * Who may do what in the group room, mirrored from the server so the UI never
  * offers something it will refuse:
- * - Reading needs a session. Like /polls and /photos, a visitor with none is
- *   signed in anonymously on mount — enough to read, not to post.
- * - Posting and reporting need a verified phone (`isVerified`). An anonymous
- *   session sees a "Verify your number to join" link to /rsvp's phone gate
- *   instead of the composer.
+ * - Reading, posting and reporting need a session, anonymous included (guests
+ *   stopped signing in on 29 Dec 2026). Like /polls and /photos, a visitor
+ *   with none is signed in anonymously on mount; only if that fails do they
+ *   see the /join link instead of the composer.
  * - `chatOpen === false` pauses the group room for everyone. The coordinators'
  *   numbers stay on their tab regardless.
  *
- * - A verified guest may also post as "Anonymous" in the group room (unless
+ * - A guest may also post as "Anonymous" in the group room (unless
  *   the coordinators have switched that off). It hides them from other
  *   guests, not from staff — the screen says so next to the switch.
  *
@@ -43,7 +42,7 @@ import { useGuestRsvp } from "@/components/today/useGuestRsvp";
 import { useFamilyVisit } from "@/components/today/useFamilyVisit";
 import { chatJoinTarget } from "@/lib/guest/familyVisit";
 import { getFirebase } from "@/lib/firebase/client";
-import { isVerified, watchGuestSession } from "@/lib/firebase/guestSession";
+import { hasGuestSession, watchGuestSession } from "@/lib/firebase/guestSession";
 import {
   chatMessagesQuery,
   newChatMessageId,
@@ -206,14 +205,13 @@ export function ChatScreen({
   }, []);
 
   const uid = user?.uid ?? null;
-  const verified = isVerified(user);
+  const verified = hasGuestSession(user);
   const groupPaused = !chatOpen || closedByServer;
 
   // No query until there's a session: the rules refuse a signed-out read, and
   // a refused listener stays dead rather than retrying after sign-in.
   const roomId = uid && activeTab === "group" ? "group" : null;
-  // Anonymous to other guests, never to staff: only a verified number may hide
-  // its name, so there is always someone behind the post for staff to find.
+  // Anonymous to other guests; staff still see which session posted it.
   const canPostAnonymously =
     activeTab === "group" && anonAllowed && verified && !groupPaused;
   const postingAnonymously = canPostAnonymously && anonymous;

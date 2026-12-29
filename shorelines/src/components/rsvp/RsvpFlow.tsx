@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
 import { termsHref } from "@/lib/terms";
 import {
   onAuthStateChanged,
+  signInAnonymously,
   signInWithCustomToken,
   type User,
 } from "firebase/auth";
@@ -42,7 +43,6 @@ import { override } from "@/i18n/weddingCopy";
 import { StepDays } from "./steps/StepDays";
 import { StepDone } from "./steps/StepDone";
 import { StepParty } from "./steps/StepParty";
-import { StepPhone } from "./steps/StepPhone";
 import { StepTable } from "./steps/StepTable";
 import { StepTravel } from "./steps/StepTravel";
 
@@ -59,19 +59,15 @@ import { StepTravel } from "./steps/StepTravel";
 let signInStarted = false;
 
 /**
- * Whether this session is one an RSVP may be filed under.
- *
- * Needs a phone number on the account, not merely a non-anonymous one: the
- * venue QR (`/join`) signs guests in with Google, and a Google uid is not the
- * phone-derived uid `rsvps/{ownerUid}` is keyed by — filing a reply under it
- * would defeat one-number-one-reply. Such a guest is shown the phone gate.
- *
- * A recovery-code sign-in still passes — it's a custom token minted for the
- * guest's own phone-derived uid, so the account it lands on carries that
- * `phoneNumber`.
+ * Whether this browser has a session an RSVP can be filed under — any session
+ * at all. Guests no longer verify a phone number (owner's call, 29 Dec 2026:
+ * the sign-in was costing replies), so an anonymous session from this page,
+ * /polls or /photos is as good as a phone or Google one. One reply per
+ * browser, not per number: a guest on a second device starts a fresh reply
+ * unless they open their recovery link there.
  */
-function isVerified(user: User | null): user is User {
-  return user !== null && !user.isAnonymous && !!user.phoneNumber;
+function hasSession(user: User | null): user is User {
+  return user !== null;
 }
 
 export function RsvpFlow({
@@ -142,11 +138,17 @@ export function RsvpFlow({
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // The number the couple should call on, captured on the party step — seeded
-  // from the verified number below, but editable, since the person filling the
-  // form isn't always the one who should be rung. Distinct from identity: the
-  // verified claim is read server-side in submitRsvp, never from here.
+  // The number the couple should call on, captured on the party step. Optional
+  // and unverified; it identifies no one.
   const [phone, setPhone] = useState("");
+
+  // While a recovery link is being exchanged, whatever session this browser
+  // already holds (an anonymous one from /photos, say) must not be looked up:
+  // it would land the guest on an empty form before their own reply arrives.
+  // Bumping authEpoch afterwards re-runs the lookup against whichever session
+  // won — onAuthStateChanged reports the current user on subscribe.
+  const recoveringRef = useRef(Boolean(recoverCode));
+  const [authEpoch, setAuthEpoch] = useState(0);
 
   const [attending, setAttending] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(events.map((e) => [e.id, true]))
@@ -169,20 +171,15 @@ export function RsvpFlow({
 
   // Establishes who this browser is talking to Firestore as. A recovery code
   // exchanges for the guest's existing uid via a custom token; everyone else
-  // verifies a phone number on the gate screen. Either way this only runs once:
-  // if Firebase already restored a session for this browser — which is the
-  // common case on a return visit — onAuthStateChanged below fires with it and
-  // there is nothing to establish.
+  // gets an anonymous session, silently — there is no sign-in screen. Either
+  // way this only runs once: if Firebase already restored a session for this
+  // browser (the common case on a return visit, and the case for a guest who
+  // opened /polls or /photos first), onAuthStateChanged below fires with it
+  // and there is nothing to establish.
   //
-  // authStateReady() is what keeps a returning guest off the gate. currentUser
-  // is null until persistence has been read back, so deciding "no identity"
-  // synchronously would ask someone who is already signed in to verify again.
-  //
-  // An anonymous session counts as no identity here, not as a session to keep.
-  // /polls, /memories and /photos each sign in anonymously so a guest can use
-  // them without replying first, and that session persists — without this, a
-  // guest who voted in a poll before opening the invite would walk past the
-  // gate entirely and file an unverified reply.
+  // authStateReady() is what keeps a returning guest on their own reply.
+  // currentUser is null until persistence has been read back, so deciding "no
+  // session" synchronously would mint a second, empty identity over theirs.
   //
   // signInStarted is module-level, not a ref: Strict Mode double-invokes this
   // effect before the async work resolves, so `auth.currentUser` is still null
@@ -190,7 +187,7 @@ export function RsvpFlow({
   // wouldn't close the window — same pattern as connectEmulatorsOnce.
   useEffect(() => {
     const { auth, functions } = getFirebase();
-    if (isVerified(auth.currentUser) || signInStarted) return;
+    if (signInStarted) return;
     signInStarted = true;
 
     void (async () => {
@@ -202,19 +199,25 @@ export function RsvpFlow({
           );
           const { data } = await call({ code: recoverCode });
           await signInWithCustomToken(auth, data.token);
-          return;
         } catch {
-          // An invalid or already-consumed code falls through to the phone gate
-          // rather than stranding the guest on a dead end — verifying the
-          // number they replied with lands them back on the same reply anyway.
+          // An invalid or already-consumed code falls through to whatever
+          // session this browser has, rather than stranding the guest.
         }
+        recoveringRef.current = false;
+        setAuthEpoch((n) => n + 1);
       }
 
       await auth.authStateReady();
-      if (isVerified(auth.currentUser)) return;
+      if (hasSession(auth.currentUser)) return;
 
-      setBusy(false);
-      setScreen((current) => (current === "loading" ? "phone" : current));
+      try {
+        await signInAnonymously(auth);
+      } catch {
+        // Flaky venue network: let them fill the form in anyway. `submit`
+        // tries again before it sends.
+        setBusy(false);
+        setScreen((current) => (current === "loading" ? "days" : current));
+      }
     })();
   }, [recoverCode]);
 
@@ -226,20 +229,18 @@ export function RsvpFlow({
   useEffect(() => {
     const { auth, db } = getFirebase();
     return onAuthStateChanged(auth, async (user) => {
-      // Anonymous is left to the gate above, not resolved here — reading
-      // rsvps/{anonUid} would find nothing and hand them the wizard.
-      if (!isVerified(user)) return;
+      if (recoveringRef.current || !hasSession(user)) return;
 
       // Rules allow a guest to read only their own doc, keyed by uid.
       const snap = await getDoc(doc(db, "rsvps", user.uid));
       if (!snap.exists()) {
-        // They just verified this number, so asking for it again on the party
-        // step is asking twice. Editable there — the contact number isn't
-        // always the number that replied.
+        // A guest who signed in by phone before sign-in was dropped needn't
+        // type it again. Editable there — the contact number isn't always the
+        // number that replied.
         if (user.phoneNumber) setPhone(user.phoneNumber);
         setBusy(false);
         setScreen((current) =>
-          current === "loading" || current === "phone" ? "days" : current
+          current === "loading" ? "days" : current
         );
         return;
       }
@@ -276,10 +277,10 @@ export function RsvpFlow({
       markReplied(tierCode(nextTier));
       setBusy(false);
       setScreen((current) =>
-        current === "loading" || current === "phone" ? "done" : current
+        current === "loading" ? "done" : current
       );
     });
-  }, [tier, config]);
+  }, [tier, config, authEpoch]);
 
   const attendingCount = events.filter((e) => attending[e.id]).length;
   const declining = attendingCount === 0;
@@ -295,7 +296,9 @@ export function RsvpFlow({
       setBusy(true);
       setError(null);
       try {
-        const { functions } = getFirebase();
+        const { auth, functions } = getFirebase();
+        // The silent sign-in on mount may have failed on a bad connection.
+        if (!auth.currentUser) await signInAnonymously(auth);
         const call = httpsCallable<
           unknown,
           { shareCode?: string; recoveryCode?: string }
@@ -319,8 +322,7 @@ export function RsvpFlow({
           notes: notes.trim() || null,
           travel,
           wantsUpdates: wantsUpdatesOverride ?? wantsUpdates,
-          // The couple's way to call, nothing more. Identity comes from the
-          // verified phone claim on the token, which the server reads itself.
+          // The couple's way to call, nothing more — it identifies no one.
           phone: toE164(phone) ?? (phone.trim() || null),
         });
 
@@ -428,9 +430,7 @@ export function RsvpFlow({
     else if (screen === "party") setScreen("days");
   }, [screen]);
 
-  // "days" is the first screen of the wizard proper. Going back from it would
-  // mean back to the phone gate, and the guest is already verified by then —
-  // there is nothing there to return to.
+  // "days" is the first screen of the wizard — there is nothing before it.
   const canGoBack =
     screen === "party" || screen === "table" || screen === "travel";
 
@@ -449,11 +449,11 @@ export function RsvpFlow({
       tier={effectiveTier}
       live={live}
       photosTab={photosTab}
-      // The wizard's own header carries the switcher (beside the step count);
-      // the phone gate carries one too. Only the done screen uses the shell's.
+      // The wizard's own header carries the switcher (beside the step count).
+      // Only the done screen uses the shell's.
       language={screen === "done" || screen === "loading"}
     >
-      {screen !== "done" && screen !== "loading" && screen !== "phone" && (
+      {screen !== "done" && screen !== "loading" && (
         <header className="flex-none px-6 pt-4 pb-4">
           <div className="flex items-center justify-between">
             <div className="w-[104px]">
@@ -519,8 +519,6 @@ export function RsvpFlow({
             </p>
           </div>
         )}
-
-        {screen === "phone" && <StepPhone />}
 
         {screen === "days" && (
           <>
@@ -601,7 +599,7 @@ export function RsvpFlow({
           </p>
         )}
 
-        {(screen === "phone" || screen === "days") && (
+        {screen === "days" && (
           <div className="pt-6 text-center">
             <Link
               href={termsHref(tierCode(effectiveTier), "rsvp")}
@@ -621,7 +619,7 @@ export function RsvpFlow({
         )}
       </div>
 
-      {screen !== "done" && screen !== "loading" && screen !== "phone" && (
+      {screen !== "done" && screen !== "loading" && (
         <div className="flex-none bg-gradient-to-b from-transparent to-sand to-40% px-6 pt-3.5 pb-[26px]">
           <button
             type="button"

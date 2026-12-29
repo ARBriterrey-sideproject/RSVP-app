@@ -194,28 +194,6 @@ function PollMiniRow({ poll }: { poll: Poll }) {
  */
 const SONG_REQUEST_CUTOFF_MS = 30 * 60 * 1000;
 
-/**
- * What a guest sees in the queue's place when `submitSongRequest` would only
- * refuse them: signed out, or holding only an anonymous session. No RSVP is
- * needed (assertCanUseSongQueue in functions/src/index.ts), so the way in is
- * the venue sign-in at /join, which brings them back here afterwards.
- */
-function SongRequestSignInPrompt({ tier, t }: { tier: Tier; t: Lookup }) {
-  return (
-    <Card className="px-5 py-4.5">
-      <p className="font-sans text-[9.5px] font-semibold uppercase tracking-[0.28em] text-driftwood-soft">
-        {t("songRequests.title")}
-      </p>
-      <Link
-        href={`/join?next=${encodeURIComponent(`/today?tier=${tierCode(tier)}`)}`}
-        className="mt-1.5 inline-block py-1.5 font-sans text-[13px] font-medium text-coral-ink underline underline-offset-4"
-      >
-        {t("songRequests.signIn")}
-      </Link>
-    </Card>
-  );
-}
-
 const SONG_SECTION_ID = "song-requests";
 
 /** A level-3 link: a row in a plain list, no box. */
@@ -295,7 +273,6 @@ export function TodayScreen({
   // and per-event replies can only come from the guest's own Firestore
   // document, never the link they arrived on. Shared with UpcomingScreen.
   const {
-    verified,
     storedTier,
     guestName,
     perEventAttendance,
@@ -760,18 +737,14 @@ export function TodayScreen({
             <div className={`mb-4 flex flex-col ${WITHIN_GAP}`}>
               {songEvent && songRequestsOpen && (
                 <div id={SONG_SECTION_ID} className="scroll-mt-4">
-                  {verified ? (
-                    <SongQueue
-                      key={songOpenRequest}
-                      defaultOpen={songOpenRequest > 0}
-                      event={songEvent}
-                      eventLabel={eventCopy(tWedding, songEvent).name}
-                      overrideActive={songRequestsOverrideActive}
-                      t={t}
-                    />
-                  ) : (
-                    <SongRequestSignInPrompt tier={effectiveTier} t={t} />
-                  )}
+                  <SongQueue
+                    key={songOpenRequest}
+                    defaultOpen={songOpenRequest > 0}
+                    event={songEvent}
+                    eventLabel={eventCopy(tWedding, songEvent).name}
+                    overrideActive={songRequestsOverrideActive}
+                    t={t}
+                  />
                 </div>
               )}
             </div>
