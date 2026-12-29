@@ -15,6 +15,7 @@ import { LOCALE_TAGS, isLocale } from "@/i18n/locales";
 import { SITE_URL } from "@/lib/site";
 import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
 import { AppManifestLink } from "@/components/AppManifestLink";
+import { AnalyticsBeacon } from "@/components/AnalyticsBeacon";
 import "./globals.css";
 
 const parisienne = Parisienne({
@@ -141,6 +142,11 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
         </Suspense>
         <NextIntlClientProvider>{children}</NextIntlClientProvider>
         <ServiceWorkerRegister />
+        {/* Its route detection reads search params, so it needs a boundary
+            to keep statically rendered pages static. */}
+        <Suspense fallback={null}>
+          <AnalyticsBeacon />
+        </Suspense>
       </body>
     </html>
   );
