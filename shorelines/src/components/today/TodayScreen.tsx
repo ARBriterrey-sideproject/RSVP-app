@@ -28,11 +28,15 @@ import { InstallBanner } from "@/components/today/InstallBanner";
 import { PushOptInCard } from "@/components/push/PushOptInCard";
 import { isRemoteGuest } from "@/lib/guest/remote";
 import {
+  SONG_EVENT_ID,
+  songRequestState,
+  takesSongRequests,
+} from "@/lib/wedding/songRequestWindow";
+import {
   pollFromDoc,
   pollsQuery,
   type Poll,
 } from "@/lib/firebase/polls";
-import { SongQueue } from "@/components/today/SongQueue";
 import { ContactRow } from "@/components/contacts/ContactRow";
 import {
   Card,
@@ -186,15 +190,6 @@ function PollMiniRow({ poll }: { poll: Poll }) {
     </div>
   );
 }
-
-/**
- * Mirrors SONG_REQUEST_CUTOFF_MS in functions/src/index.ts. Only decides
- * whether to show the queue at all; the server re-checks every request and
- * vote against the real start time.
- */
-const SONG_REQUEST_CUTOFF_MS = 30 * 60 * 1000;
-
-const SONG_SECTION_ID = "song-requests";
 
 /** A level-3 link: a row in a plain list, no box. */
 function PlainLinkRow({
@@ -443,36 +438,22 @@ export function TodayScreen({
     return () => controller.abort();
   }, [canForecast, point.lat, point.lng, today, realToday, timeZone, locale]);
 
-  // DJ requests belong to the Sangeet alone (mirrors submitSongRequest).
-  const songEvent = todayEvents.find((event) => event.id === "sangeet");
-  const songRequestsOpen = useMemo(() => {
-    if (!songEvent) return false;
-    if (songQueueOffEventIds.includes(songEvent.id)) return false;
-    if (songRequestsOverride) return true;
-    return now.getTime() < Date.parse(songEvent.startsAt) - SONG_REQUEST_CUTOFF_MS;
-  }, [songEvent, now, songRequestsOverride, songQueueOffEventIds]);
+  const songEvent = todayEvents.find((event) => event.id === SONG_EVENT_ID);
+  const songsHref = `/songs?tier=${tierCode(effectiveTier)}`;
 
   /*
    * The Up next card's two actions. Polls: the poll page, unless this guest is
    * watching from afar (the polls card below is hidden for them too). Song
-   * requests: only while the existing song UI would show itself — the Sangeet,
-   * queue on, before the cutoff — and it opens that UI rather than a new one.
+   * requests: /songs, only while a request sent now would be taken.
    */
   const showPollsAction = !remote;
-  const showSongAction = Boolean(songEvent && songRequestsOpen);
-  const [songOpenRequest, setSongOpenRequest] = useState(0);
-  function openSongRequests() {
-    setSongOpenRequest((n) => n + 1);
-    requestAnimationFrame(() =>
-      document
-        .getElementById(SONG_SECTION_ID)
-        ?.scrollIntoView({ behavior: "smooth", block: "start" })
-    );
-  }
-  const songRequestsOverrideActive = Boolean(
-    songRequestsOverride &&
-      songEvent &&
-      now.getTime() >= Date.parse(songEvent.startsAt) - SONG_REQUEST_CUTOFF_MS
+  const showSongAction = takesSongRequests(
+    songRequestState({
+      event: songEvent,
+      now,
+      override: songRequestsOverride ?? false,
+      queueOffEventIds: songQueueOffEventIds,
+    })
   );
 
   // Polls are readable only when signed in, so the listener follows the
@@ -601,14 +582,12 @@ export function TodayScreen({
                     </Link>
                   ) : null}
                   {showSongAction ? (
-                    <button
-                      type="button"
-                      onClick={openSongRequests}
-                      aria-controls={SONG_SECTION_ID}
+                    <Link
+                      href={songsHref}
                       className="flex-1 rounded-pill border border-foam/60 px-3 py-2.5 text-center font-sans text-[12.5px] font-medium text-foam"
                     >
                       {t("actions.songRequests")}
-                    </button>
+                    </Link>
                   ) : null}
                 </div>
               ) : null}
@@ -733,24 +712,17 @@ export function TodayScreen({
 
         <section className={`px-6 ${GROUP_GAP}`}>
           <SectionHeading>{t("sections.joinIn")}</SectionHeading>
-          {songEvent && songRequestsOpen ? (
-            <div className={`mb-4 flex flex-col ${WITHIN_GAP}`}>
-              {songEvent && songRequestsOpen && (
-                <div id={SONG_SECTION_ID} className="scroll-mt-4">
-                  <SongQueue
-                    key={songOpenRequest}
-                    defaultOpen={songOpenRequest > 0}
-                    event={songEvent}
-                    eventLabel={eventCopy(tWedding, songEvent).name}
-                    overrideActive={songRequestsOverrideActive}
-                    t={t}
-                  />
-                </div>
-              )}
-            </div>
-          ) : null}
-
           <PlainList>
+            {songEvent && showSongAction && (
+              <PlainLinkRow
+                href={songsHref}
+                title={t("songRequests.title")}
+                body={t("songRequests.body", {
+                  event: eventCopy(tWedding, songEvent).name,
+                })}
+                cta={t("songRequests.addHeading")}
+              />
+            )}
             {!pollsUid && !nextEvent && showPollsAction && (
               <Link
                 href={`/polls?tier=${tierCode(effectiveTier)}`}

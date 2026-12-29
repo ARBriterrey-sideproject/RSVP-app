@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect } from "@playwright/test";
 import { freshPhone, verifyPhone } from "./helpers";
 
 /**
@@ -183,25 +183,23 @@ test.describe("/today after the Track A cleanup", () => {
     await expect(page.getByRole("link", { name: /Get directions/ })).toHaveCount(0);
     await expect(page.getByRole("link", { name: /View schedule/ })).toHaveCount(0);
 
-    // Opens the existing song UI: for a signed-out guest that is the venue
-    // sign-in prompt, scrolled into view.
-    await page.getByRole("button", { name: "Song requests", exact: true }).click();
+    // Song requests have a page of their own.
+    await page.getByRole("link", { name: "Song requests", exact: true }).first().click();
+    await expect(page).toHaveURL(/\/songs\?tier=f/);
     await expect(
-      page.getByRole("link", { name: "Sign in to request a song" })
-    ).toBeInViewport();
+      page.getByRole("heading", { name: "Song requests", level: 1 })
+    ).toBeVisible();
   });
 
   test("Song requests is not offered once the Sangeet's requests have closed", async ({
     page,
   }) => {
-    // The 30th: the Sangeet is over, so the song UI (and its button) is gone.
+    // The 30th: the Sangeet is over, so the links to /songs are gone.
     await page.goto("/today?tier=f&asOf=2026-12-30T08:00:00%2B05:30");
     await expect(page.getByRole("link", { name: "Polls", exact: true })).toBeVisible({
       timeout: 15_000,
     });
-    await expect(
-      page.getByRole("button", { name: "Song requests", exact: true })
-    ).toHaveCount(0);
+    await expect(page.locator('a[href^="/songs"]')).toHaveCount(0);
   });
 });
 
@@ -209,102 +207,39 @@ test.describe("/today after the Track A cleanup", () => {
 // through the venue QR (/join) can request (assertCanUseSongQueue). Signed-out
 // and anonymous guests are pointed at /join instead of the form.
 test.describe("song requests inside the wedding window", () => {
-  const LIVE = "/today?tier=f&asOf=2026-12-29T11:00:00%2B05:30";
-  const SIGN_IN = "Sign in to request a song";
+  const SONGS = "/songs?tier=f&asOf=2026-12-29T11:00:00%2B05:30";
 
-  /** From "Which days?" through to a stored reply. */
-  async function sendReply(page: Page) {
-    await page.getByRole("button", { name: "Next", exact: true }).click();
-    await page.getByLabel("Your full name").fill(GUEST_NAME);
-    await page.getByRole("button", { name: "Next", exact: true }).click();
-    await page.getByRole("button", { name: "Next", exact: true }).click();
-    await page.getByRole("button", { name: "Send RSVP" }).click();
-    await expect(page.getByRole("heading", { name: /See you in/ })).toBeVisible({
-      timeout: 15_000,
-    });
-  }
-
-  test("offers neither the form nor the prompt while the reply is being read", async ({
+  test("says requests are closed after the cutoff, with nothing to fill in", async ({
     page,
   }) => {
-    await page.goto("/rsvp?tier=f");
-    await verifyPhone(page, freshPhone());
-    await expect(page.getByRole("heading", { name: "Which days?" })).toBeVisible({
+    // The 30th: the queue is still readable, but takes nothing new.
+    await page.goto("/songs?tier=f&asOf=2026-12-30T08:00:00%2B05:30");
+    await expect(page.getByText(/closed/i).first()).toBeVisible({
       timeout: 15_000,
     });
-    await sendReply(page);
-
-    // Hold the browser's Firestore traffic, so the lookup cannot settle until
-    // released.
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => (release = resolve));
-    let started!: () => void;
-    const readStarted = new Promise<void>((resolve) => (started = resolve));
-    await page.route("**/google.firestore.v1.Firestore/**", async (route) => {
-      started();
-      await released;
-      await route.continue();
-    });
-
-    await page.goto(LIVE);
-    await readStarted;
-    await expect(page.getByRole("link", { name: SIGN_IN })).toHaveCount(0);
-    await expect(
-      page.getByRole("button", { name: /See the queue/ })
-    ).toHaveCount(0);
-    // Still loading, so the three above were not read off a settled screen.
-    await expect(page.locator('[aria-busy="true"]')).toBeVisible();
-
-    release();
-    await expect(
-      page.getByRole("button", { name: /See the queue/ })
-    ).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByRole("link", { name: SIGN_IN })).toHaveCount(0);
+    await expect(page.getByLabel("Search a song or artist")).toHaveCount(0);
   });
 
-  test("asks a signed-out guest to sign in, and takes a request with no reply", async ({
+  test("takes a request from a guest with no sign-in and no reply", async ({
     page,
   }) => {
-    // Signed out: the venue sign-in, which comes back to Today afterwards.
-    await page.goto(LIVE);
-    const signIn = page.getByRole("link", { name: SIGN_IN });
-    await expect(signIn).toBeVisible({ timeout: 15_000 });
-    await expect(
-      page.getByRole("button", { name: /See the queue/ })
-    ).not.toBeAttached();
-    await expect(signIn).toHaveAttribute(
-      "href",
-      `/join?next=${encodeURIComponent("/today?tier=f")}`
-    );
-
-    // Verified, but no reply sent: a walk-in. The queue is theirs to use.
-    await page.goto("/rsvp?tier=f");
-    await verifyPhone(page, freshPhone());
-    await expect(page.getByRole("heading", { name: "Which days?" })).toBeVisible({
-      timeout: 15_000,
-    });
-
-    await page.goto(LIVE);
-    // The Up next card's button opens the queue already expanded.
-    await page.getByRole("button", { name: "Song requests", exact: true }).click({
-      timeout: 15_000,
-    });
-    await expect(page.getByRole("button", { name: /See the queue|Close/ })).toHaveAttribute(
-      "aria-expanded",
-      "true"
-    );
-    await expect(page.getByRole("link", { name: SIGN_IN })).not.toBeAttached();
+    await page.goto(SONGS);
+    const search = page.getByLabel("Search a song or artist");
+    await expect(search).toBeVisible({ timeout: 15_000 });
     // No real iTunes lookup from the test: a failed search still lets the
     // guest send the title as typed.
     await page.route("**/itunes.apple.com/**", (route) => route.abort());
     // A title of its own: both projects share one emulator, and a repeat
     // title merges into the queued song instead of reading "Sent".
-    await page
-      .getByLabel("Search a song or artist")
-      .fill(`Tide Song ${test.info().project.name} ${Date.now().toString(36)}`);
+    const title = `Tide Song ${test.info().project.name} ${Date.now().toString(36)}`;
+    await search.fill(title);
     await page.getByRole("button", { name: /as typed/ }).click();
     await page.getByRole("button", { name: "Send request" }).click();
     await expect(page.getByText("Sent — thanks!")).toBeVisible({
+      timeout: 15_000,
+    });
+    // And it is in the queue everyone votes on, the one the DJ page listens to.
+    await expect(page.getByRole("listitem").filter({ hasText: title })).toBeVisible({
       timeout: 15_000,
     });
   });
