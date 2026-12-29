@@ -1,15 +1,15 @@
 "use client";
 
 /**
- * Shown in place of Chat/Photos/Memories/Polls before the wedding goes live —
- * see the "RSVP mode vs Event mode" split. Those four routes have nothing to
+ * Shown in place of Chat/Photos/Memories/Polls/Songs before the wedding goes live —
+ * see the "RSVP mode vs Event mode" split. Those routes have nothing to
  * show a guest until `isWeddingLive` flips true, so the page gates on that
  * server-side and renders this instead of the real screen.
  *
  * `activeTab` is only set by the two routes that actually live in the tab bar
  * (chat, photos) — that renders `BottomTabBar` underneath, trimmed to the
  * always-open tabs via `live={false}`, so a guest who lands here can still get
- * to Today/Schedule/RSVP. Memories and Polls aren't tab-bar routes even once
+ * to Today/Schedule/RSVP. Memories, Polls and Songs aren't tab-bar routes even once
  * live (they're reached from links on TodayScreen), so they get a plain "back
  * to Today" link instead, matching those screens' own back-link style.
  */

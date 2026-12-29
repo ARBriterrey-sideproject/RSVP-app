@@ -28,10 +28,10 @@ function today(time: string, override = false, off: string[] = []) {
   }));
 }
 
-it("reopens requests during Sangeet only with the override and queue enabled", () => {
-  expect(today("19:00", true)).toContain('id="song-requests"');
-  expect(today("19:00")).not.toContain('id="song-requests"');
-  expect(today("19:00", true, ["sangeet"])).not.toContain('id="song-requests"');
+it("links to /songs during Sangeet only with the override and queue enabled", () => {
+  expect(today("19:00", true)).toContain('href="/songs?tier=f"');
+  expect(today("19:00")).not.toContain('href="/songs?tier=f"');
+  expect(today("19:00", true, ["sangeet"])).not.toContain('href="/songs?tier=f"');
 });
 
 it.each(["11:00", "19:00"])("offers signed-out guests exactly one poll link at %s", (time) => {
