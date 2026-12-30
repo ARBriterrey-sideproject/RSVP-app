@@ -453,7 +453,10 @@ export interface WeddingOverlay {
   mealsHidden?: boolean;
   hiddenEventIds?: string[];
   /** The ceremony's live stream, if the couple have set one. */
-  stream?: { videoId: string; event: "wedding" } | null;
+  stream?:
+    | { videoId: string; event: "wedding" }
+    | { facebookUrl: string; event: "wedding" }
+    | null;
   /** Whether guests may post in chat. Absent means open (`true`). */
   chatOpen?: boolean;
   /**

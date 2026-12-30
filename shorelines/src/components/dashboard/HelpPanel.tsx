@@ -29,6 +29,33 @@ interface Section {
 
 const SECTIONS: Section[] = [
   {
+    title: "Streaming on Facebook Live",
+    intro: "Use this instead of section 1 when the stream runs from a Facebook profile.",
+    items: [
+      {
+        id: "fb-public",
+        text: "Before going live, set the audience to Public.",
+        note: "With any other audience, guests see an error instead of the video.",
+      },
+      { id: "fb-landscape", text: "Hold the phone sideways before you press Go live." },
+      {
+        id: "fb-paste",
+        text: "Once you are live, copy the video's link, open Livestream below, paste it and press Save.",
+        note: "The link only exists once you are live. Guests get the video within a minute or two, without reloading.",
+      },
+      {
+        id: "fb-check",
+        text: "Check that the video plays in the Livestream panel after saving.",
+        note: "If it doesn't, open the live in a browser and paste the address from the address bar.",
+      },
+      {
+        id: "fb-restart",
+        text: "If the live drops and you start again, paste the new link.",
+        note: "Each live is a new video with its own link.",
+      },
+    ],
+  },
+  {
     title: "1. Set up YouTube (days before)",
     intro: "Do this once the app update is live. It takes ten minutes.",
     items: [
@@ -96,7 +123,11 @@ const SECTIONS: Section[] = [
         text: "If chat turns ugly, untick Chat open in the Livestream panel.",
         note: "Only the couple rank can do this. Messages already sent stay. Guests see chat as paused.",
       },
-      { id: "d-end", text: "When it's over, Clear the stream in the Livestream panel so /live stops showing it." },
+      {
+        id: "d-end",
+        text: "When it's over, press Clear in the Livestream panel to take the video off /live.",
+        note: "Leave it in place if you want guests to be able to watch the recording.",
+      },
     ],
   },
 ];

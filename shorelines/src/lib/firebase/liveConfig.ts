@@ -49,10 +49,10 @@ export interface LiveConfigUpdate {
   /** Take the meals off every guest screen (`true`) or show them. Couple rank. */
   mealsHidden?: boolean;
   /**
-   * The ceremony's live stream (an 11-character YouTube video id). `null`
-   * clears it. Couple rank.
+   * The ceremony's live stream: an 11-character YouTube video id, or a
+   * Facebook video address. `null` clears it. Couple rank.
    */
-  stream?: { videoId: string } | null;
+  stream?: { videoId: string } | { facebookUrl: string } | null;
   /** Whether guests may post in chat. Couple rank. */
   chatOpen?: boolean;
   /** The single gallery's switch. Couple rank. */
@@ -88,9 +88,12 @@ export interface LiveConfigUpdate {
  */
 export async function updateWeddingLive(
   update: LiveConfigUpdate
-): Promise<{ ok: boolean; updatedAt: string }> {
+): Promise<{ ok: boolean; updatedAt: string; facebookUrl?: string }> {
   const { functions } = getFirebase();
-  const call = httpsCallable<LiveConfigUpdate, { ok: boolean; updatedAt: string }>(
+  const call = httpsCallable<
+    LiveConfigUpdate,
+    { ok: boolean; updatedAt: string; facebookUrl?: string }
+  >(
     functions,
     "updateWeddingLive"
   );

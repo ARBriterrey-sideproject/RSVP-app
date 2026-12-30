@@ -1,6 +1,7 @@
 import "server-only";
 
 import { applyOverlay } from "@/content/overlay";
+import { parseFacebookVideo } from "./facebook";
 import { isPreviewMode, withPreviewFeatures } from "./preview";
 import { getWeddingConfig } from "@/content/wedding";
 import type { WeddingConfig, WeddingOverlay } from "@/content/schema";
@@ -206,7 +207,11 @@ function decodeOverlay(raw: unknown): WeddingOverlay | null {
 
 function asStream(value: unknown): WeddingOverlay["stream"] {
   if (!isPlainObject(value)) return null;
-  const { videoId } = value;
+  const { videoId, facebookUrl } = value;
+  if (typeof facebookUrl === "string") {
+    const video = parseFacebookVideo(facebookUrl);
+    return video ? { facebookUrl: video.url, event: "wedding" } : null;
+  }
   if (typeof videoId !== "string" || !/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
     return null;
   }

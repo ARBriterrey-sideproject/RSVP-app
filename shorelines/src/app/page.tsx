@@ -4,11 +4,11 @@ import { InviteLanding } from "@/components/invite/InviteLanding";
 import { TodayScreen } from "@/components/today/TodayScreen";
 import {
   emergencyContacts,
-  liveStreamId,
+  liveStream,
   songQueueOffEventIds,
   songRequestsOverride as readSongRequestsOverride,
 } from "@/content/overlay";
-import { isWeddingLive, resolveTier } from "@/content/wedding";
+import { isEventOver, isWeddingLive, resolveTier } from "@/content/wedding";
 import { resolveAsOf } from "@/lib/wedding/asOf";
 import { getLiveWeddingSnapshot } from "@/lib/wedding/live";
 import { parseRepliedCookie, REPLIED_COOKIE } from "@/lib/guest/replied";
@@ -51,7 +51,9 @@ export default async function Home({ searchParams }: PageProps<"/">) {
         config={config}
         initialNow={asOf}
         songRequestsOverride={songRequestsOverride}
-        hasStream={liveStreamId(overlay) !== null}
+        showLiveLink={
+          liveStream(overlay) !== null || !isEventOver(config, "wedding", asOf)
+        }
         songQueueOffEventIds={songQueueOffEventIds(overlay)}
         contacts={emergencyContacts(overlay)}
       />
@@ -81,6 +83,6 @@ export default async function Home({ searchParams }: PageProps<"/">) {
   return <InviteLanding
       tier={tier}
       config={config}
-      hasStream={liveStreamId(overlay) !== null}
+      hasStream={liveStream(overlay) !== null}
     />;
 }
