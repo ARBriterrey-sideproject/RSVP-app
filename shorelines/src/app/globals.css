@@ -66,6 +66,15 @@
   --font-serif: var(--font-cormorant), var(--font-indic); /* pull quotes */
   --font-sans: var(--font-jost), var(--font-indic); /* UI + body, min 12px */
 
+  /*
+   * ARBriterrey's own colours and wordmark face, not Shorelines tokens. Only
+   * for the maker's credit (MakerCredit.tsx), which signs the app as someone
+   * else's work and so shouldn't look like part of the invitation.
+   */
+  --color-arb-green: #11241a;
+  --color-arb-gold: #cfb486;
+  --font-arb: var(--font-playfair), serif;
+
   /* Radii — 1c uses 16px cards and full-round pills */
   --radius-card: 16px;
   --radius-pill: 999px;
@@ -158,6 +167,16 @@ html:not([lang="en-IN"]) [class*="tracking-"] {
   }
 }
 
+/* The sun coming up over the sea on the thank-you header, once. */
+@keyframes sunrise {
+  from {
+    transform: translate3d(0, 64px, 0);
+  }
+  to {
+    transform: none;
+  }
+}
+
 /* The warm light behind the hero, breathing. */
 @keyframes glow {
   0%,
@@ -195,6 +214,10 @@ html:not([lang="en-IN"]) [class*="tracking-"] {
 /* Delay is set per-line inline — the stagger is the whole effect. */
 @utility animate-rise {
   animation: rise-in 1.1s ease both;
+}
+
+@utility animate-sunrise {
+  animation: sunrise 2.6s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @utility animate-glow {
@@ -308,6 +331,7 @@ html:not([lang="en-IN"]) [class*="tracking-"] {
   .animate-sway,
   .animate-sway-b,
   .animate-rise,
+  .animate-sunrise,
   .scroll-reveal,
   .scroll-lift,
   .scroll-grow {

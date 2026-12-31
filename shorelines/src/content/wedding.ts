@@ -55,6 +55,7 @@ export type {
   WeddingConfig,
   WeddingEvent,
   WeddingOverlay,
+  MakerConfig,
 } from "./schema";
 
 /**
@@ -413,6 +414,18 @@ export function isWeddingLive(
 ): boolean {
   const { startsAt, endsAt } = weddingWindow(config);
   return now >= startsAt && (config.dates.staysLive === true || now <= endsAt);
+}
+
+/**
+ * Whether the last event has ended, when Today turns from a companion for the
+ * day into a thank-you. No grace period, unlike `weddingWindow`: pass the
+ * merged config, so a Reception that runs later moves this with it.
+ */
+export function isWeddingOver(
+  config: WeddingConfig = weddingConfig,
+  now: Date = new Date()
+): boolean {
+  return now.getTime() >= Math.max(...config.events.map((e) => Date.parse(e.endsAt)));
 }
 
 /**

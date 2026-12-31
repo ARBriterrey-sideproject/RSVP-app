@@ -458,6 +458,20 @@
     "contacts": {
       "title": "Need a hand?",
       "call": "Call"
+    },
+    "thanks": {
+      "title": "Thank you for coming",
+      "titleWithName": "Thank you for coming, {name}",
+      "body": "It meant so much to have you by the sea with us. We'll remember these days always.",
+      "remoteTitle": "Thank you for being with us",
+      "remoteTitleWithName": "Thank you for being with us, {name}",
+      "remoteBody": "We missed you in {region}, and it meant so much to know you were thinking of us."
+    },
+    "maker": {
+      "title": "Have an event coming up?",
+      "body": "ARBriterrey made this app for {couple}'s wedding. We'd love to make one for you too.",
+      "cta": "Email us",
+      "subject": "An app for our event"
     }
   },
   "upcoming": {

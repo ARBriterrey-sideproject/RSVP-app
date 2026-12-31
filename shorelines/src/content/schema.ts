@@ -293,6 +293,8 @@ export interface WeddingConfig {
      */
     staysLive?: boolean;
   };
+  /** Omit to show no maker's credit on Today after the wedding. */
+  maker?: MakerConfig;
   destination: {
     label: string;
     shortLabel: string;
@@ -359,6 +361,12 @@ export interface PhotosConfig {
   keepUntil?: string;
   /** The face-search consent's facts. Compiled, because guests agree to them. */
   faceSearch?: FaceSearchConfig;
+}
+
+/** Who built the app. Shown to guests as a credit once the wedding is over. */
+export interface MakerConfig {
+  /** Where guests write about an app for their own event. */
+  contactEmail: string;
 }
 
 export interface FaceSearchConfig {

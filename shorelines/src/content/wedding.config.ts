@@ -68,6 +68,9 @@ export const weddingConfig: WeddingConfig = {
     staysLive: true,
   },
 
+  /** Guests see this on Today once the last event has ended. */
+  maker: { contactEmail: "andhan@arbriterrey.com" },
+
   /**
    * Guests post most of their photos in the days after, so uploads stay open
    * for a fortnight past the Reception. Movable from the dashboard. Mirrored
