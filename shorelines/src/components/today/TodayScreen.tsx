@@ -25,6 +25,7 @@ import { onSnapshot } from "firebase/firestore";
 import { getFirebase } from "@/lib/firebase/client";
 import { useGuestRsvp } from "@/components/today/useGuestRsvp";
 import { InstallBanner } from "@/components/today/InstallBanner";
+import { FeedbackSection } from "@/components/today/FeedbackSection";
 import { MakerCredit } from "@/components/today/MakerCredit";
 import { ThankYouHeader } from "@/components/today/ThankYouHeader";
 import { PushOptInCard } from "@/components/push/PushOptInCard";
@@ -795,6 +796,8 @@ export function TodayScreen({
             </PlainList>
           </section>
         )}
+
+        {over && config.maker && <FeedbackSection />}
 
         <div className="flex flex-col items-center gap-2 px-6 pb-6 pt-7 text-center">
           <p className="font-display text-[19px] leading-none text-driftwood-faint">
