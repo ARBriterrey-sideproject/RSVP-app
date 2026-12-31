@@ -63,6 +63,9 @@ export const weddingConfig: WeddingConfig = {
     firstDay: "2026-12-28",
     lastDay: "2026-12-30",
     timeZone: "Asia/Kolkata",
+    // The couple want guests to keep Today after the wedding, until they say
+    // otherwise. Remove this line to bring the invitation back.
+    staysLive: true,
   },
 
   /**

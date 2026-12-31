@@ -403,13 +403,16 @@ export function weddingWindow(config: WeddingConfig = weddingConfig): {
  * Whether `now` falls inside the wedding's own days — the switch that decides
  * whether `/` renders the pre-wedding invite or the live "Today" screen. See
  * the "one app, one link, two phases" note in CLAUDE.md.
+ *
+ * `dates.staysLive` leaves it on after the last event, so the link doesn't fall
+ * back to an invitation for a wedding that has already happened.
  */
 export function isWeddingLive(
   config: WeddingConfig = weddingConfig,
   now: Date = new Date()
 ): boolean {
   const { startsAt, endsAt } = weddingWindow(config);
-  return now >= startsAt && now <= endsAt;
+  return now >= startsAt && (config.dates.staysLive === true || now <= endsAt);
 }
 
 /**
