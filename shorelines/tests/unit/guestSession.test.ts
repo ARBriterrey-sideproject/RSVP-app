@@ -26,6 +26,12 @@ vi.mock("firebase/auth", () => ({
 
 const auth = { currentUser: null } as unknown as Auth;
 const verified = { uid: "u1", isAnonymous: false } as User;
+const anonymous = { uid: "a1", isAnonymous: true } as User;
+
+/** An `Auth` whose stored session, if any, has already been read back. */
+function readyAuth(currentUser: User | null) {
+  return { currentUser, authStateReady: async () => {} } as unknown as Auth;
+}
 
 async function load() {
   vi.resetModules();
@@ -34,7 +40,7 @@ async function load() {
 
 beforeEach(() => {
   fake.listeners.clear();
-  fake.signIn.mockReset().mockResolvedValue(undefined);
+  fake.signIn.mockReset().mockResolvedValue({ user: anonymous });
 });
 
 describe("watchGuestSession", () => {
@@ -74,6 +80,44 @@ describe("watchGuestSession", () => {
     fake.restore(null);
 
     expect(fake.signIn).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("ensureGuestSession", () => {
+  it("returns the session this browser already holds", async () => {
+    const { ensureGuestSession } = await load();
+
+    await expect(ensureGuestSession(readyAuth(verified))).resolves.toBe(verified);
+    expect(fake.signIn).not.toHaveBeenCalled();
+  });
+
+  it("starts an anonymous session when there is none", async () => {
+    const { ensureGuestSession } = await load();
+
+    await expect(ensureGuestSession(readyAuth(null))).resolves.toBe(anonymous);
+  });
+
+  it("waits for the sign-in a mounted screen already started", async () => {
+    const { ensureGuestSession, watchGuestSession } = await load();
+    let finish: (value: unknown) => void = () => {};
+    fake.signIn.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const signedOut = readyAuth(null);
+    watchGuestSession(signedOut, vi.fn());
+    fake.restore(null);
+
+    const session = ensureGuestSession(signedOut);
+    finish({ user: anonymous });
+
+    await expect(session).resolves.toBe(anonymous);
+    expect(fake.signIn).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects when the sign-in fails, and tries again next time", async () => {
+    const { ensureGuestSession } = await load();
+    fake.signIn.mockRejectedValueOnce(new Error("offline"));
+
+    await expect(ensureGuestSession(readyAuth(null))).rejects.toThrow("offline");
+    await expect(ensureGuestSession(readyAuth(null))).resolves.toBe(anonymous);
   });
 });
 

@@ -15,9 +15,18 @@ import {
   type User,
 } from "firebase/auth";
 
-// Module-level: Strict Mode's double mount, or two components mounted at once,
-// must share one sign-in.
-let signingIn = false;
+// Module-level: Strict Mode's double mount, two components mounted at once, or
+// a send that can't wait for either, must share one sign-in.
+let signingIn: Promise<User> | null = null;
+
+function signInOnce(auth: Auth): Promise<User> {
+  signingIn ??= signInAnonymously(auth)
+    .then(({ user }) => user)
+    .finally(() => {
+      signingIn = null;
+    });
+  return signingIn;
+}
 
 /**
  * Whether this browser holds a guest session of any kind, anonymous included.
@@ -34,15 +43,19 @@ export function watchGuestSession(
   onUser: (user: User | null) => void
 ): () => void {
   return onAuthStateChanged(auth, (user) => {
-    if (!user && !signingIn) {
-      signingIn = true;
-      signInAnonymously(auth)
-        // Flaky venue network: the next screen to mount tries again.
-        .catch(() => {})
-        .finally(() => {
-          signingIn = false;
-        });
-    }
+    // Flaky venue network: the next screen to mount tries again.
+    if (!user) signInOnce(auth).catch(() => {});
     onUser(user);
   });
+}
+
+/**
+ * The guest's session, waiting for it if it is still starting. On a first visit
+ * that takes a few seconds (App Check answers first), so anything sent from a
+ * page that lets a guest act straight away has to go through this. Rejects if
+ * no session can be started.
+ */
+export async function ensureGuestSession(auth: Auth): Promise<User> {
+  await auth.authStateReady();
+  return auth.currentUser ?? signInOnce(auth);
 }
