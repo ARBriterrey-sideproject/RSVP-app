@@ -287,6 +287,11 @@ export interface WeddingConfig {
     lastDay: string;
     /** IANA zone. Every formatter in `wedding.ts` reads this, never a literal. */
     timeZone: string;
+    /**
+     * Keeps Today, Chat, Polls and Songs open after the last event instead of
+     * going back to the invitation. See `isWeddingLive`.
+     */
+    staysLive?: boolean;
   };
   destination: {
     label: string;
