@@ -7,6 +7,7 @@ import {
   Noto_Sans_Devanagari,
   Noto_Sans_Kannada,
   Noto_Sans_Oriya,
+  Playfair_Display,
 } from "next/font/google";
 import { NextIntlClientProvider } from "next-intl";
 import { getLocale, getTranslations } from "next-intl/server";
@@ -36,6 +37,14 @@ const jost = Jost({
   subsets: ["latin"],
   variable: "--font-jost",
   display: "swap",
+});
+
+/** Only the ARBriterrey wordmark in the maker's credit, so never preloaded. */
+const playfair = Playfair_Display({
+  subsets: ["latin"],
+  variable: "--font-playfair",
+  display: "swap",
+  preload: false,
 });
 
 /**
@@ -126,6 +135,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
         parisienne.variable,
         cormorant.variable,
         jost.variable,
+        playfair.variable,
         notoDevanagari.variable,
         notoKannada.variable,
         notoOriya.variable,

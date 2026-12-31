@@ -10,6 +10,7 @@ import { EmergencyContactsPanel } from "./EmergencyContactsPanel";
 import { InviteLinksPanel } from "./InviteLinksPanel";
 import { LivestreamPanel } from "./LivestreamPanel";
 import { LiveChatPanel } from "./LiveChatPanel";
+import { FeedbackPanel } from "./FeedbackPanel";
 import { MemoriesPanel } from "./MemoriesPanel";
 import { HidePhotosPanel } from "./HidePhotosPanel";
 import { GalleryPanel } from "./GalleryPanel";
@@ -112,6 +113,13 @@ const PANELS = [
     description: "Notes guests leave. Only the two of you.",
     group: "Live & engagement",
     render: () => <MemoriesPanel />,
+  },
+  {
+    capability: "viewFeedback",
+    title: "Feedback on the app",
+    description: "How guests rated it, and what they said.",
+    group: "Live & engagement",
+    render: () => <FeedbackPanel />,
   },
   {
     capability: "manageStream",
@@ -233,6 +241,8 @@ const PANEL_ICON_PATHS: Record<(typeof PANELS)[number]["capability"], string> = 
     "M3 5.5 8 3l3 5-2 2c1 2.3 2.7 4 5 5l2-2 5 3-2.5 5c-8 0-14.5-6.5-14.5-14.5Z",
   managePrivateEvents:
     "M6 11V8a6 6 0 0 1 12 0v3m-14 0h16v10H4V11Zm8 5v2",
+  viewFeedback:
+    "M12 20 4 11a8 8 0 0 1 16 0l-8 9Zm0 0V4m0 16L7.5 5.5M12 20l4.5-14.5",
   viewMemories:
     "M4 5h16v14H4V5Zm0 0 8 7 8-7",
   moderateChat:

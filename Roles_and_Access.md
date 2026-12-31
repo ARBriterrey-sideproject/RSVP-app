@@ -60,6 +60,7 @@ Defined in `CAPABILITIES` in [roles.ts](shorelines/src/lib/auth/roles.ts). UI as
 | `copyInviteLinks` | coordinator | ❌ | ❌ | ✅ | ✅ | ✅ | Invite links |
 | `editEmergencyContacts` | coordinator | ❌ | ❌ | ✅ | ✅ | ✅ | Emergency contacts |
 | `viewMemories` | couple | ❌ | ❌ | ❌ | ✅ | ✅ | Messages to you |
+| `viewFeedback` | couple | ❌ | ❌ | ❌ | ✅ | ✅ | Feedback on the app |
 | `managePrivateEvents` | couple | ❌ | ❌ | ❌ | ✅ | ✅ | Private events |
 | `editSchedule` | couple | ❌ | ❌ | ❌ | ✅ | ✅ | Schedule |
 | `manageStream` | couple | ❌ | ❌ | ❌ | ✅ | ✅ | Livestream |
@@ -233,6 +234,9 @@ If `syncRole` fails for any reason *other* than `failed-precondition`, the provi
 | `pollSuggesters/{uid}` | `read/write` | `false` | Per-guest suggestion count and cooldown, server only |
 | `songRequests/{id}` | `read` | `isDj()` | Whoever is running the music: the DJ and up |
 | | `write` | `false` | Cutoff checked server-side by `submitSongRequest` against the event's real start time, unless `config/live.songRequestsOverride` is set |
+| `feedback/{uid}` | `get` | `isOwner(uid)` or `isCouple()` | A returning guest sees what they sent |
+| | `list` | `isCouple()` | **Never coordinator** |
+| | `write` | `false` | Only `submitFeedback` (rating 1 to 5, comment up to 1,000 characters, one per guest) |
 | `memories/{id}` | `read` | `isCouple()` | **Never coordinator** |
 | | `create` | `isSignedIn() && request.resource.data.ownerUid == request.auth.uid` | Guests write only as themselves |
 | | `update/delete` | `isCouple()` | |

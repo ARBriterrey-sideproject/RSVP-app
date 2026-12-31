@@ -458,6 +458,39 @@
     "contacts": {
       "title": "Need a hand?",
       "call": "Call"
+    },
+    "thanks": {
+      "title": "Thank you for coming",
+      "titleWithName": "Thank you for coming, {name}",
+      "body": "It meant so much to have you by the sea with us. We'll remember these days always.",
+      "remoteTitle": "Thank you for being with us",
+      "remoteTitleWithName": "Thank you for being with us, {name}",
+      "remoteBody": "We missed you in {region}, and it meant so much to know you were thinking of us."
+    },
+    "feedback": {
+      "title": "How was this app?",
+      "intro": "Tap a shell to rate it.",
+      "ratings": {
+        "r1": "Not good",
+        "r2": "Could be better",
+        "r3": "It was okay",
+        "r4": "Good",
+        "r5": "Loved it"
+      },
+      "shell": "{rating} out of 5, {label}",
+      "comment": "What worked, and what didn’t? (optional)",
+      "privacy": "Only {couple} and ARBriterrey will see this.",
+      "send": "Send feedback",
+      "sending": "Sending…",
+      "sent": "Feedback sent. Thank you.",
+      "change": "Change it",
+      "failed": "That didn’t send. Check your connection and try again."
+    },
+    "maker": {
+      "title": "Have an event coming up?",
+      "body": "ARBriterrey made this app for {couple}'s wedding. We'd love to make one for you too.",
+      "cta": "Email us",
+      "subject": "An app for our event"
     }
   },
   "upcoming": {

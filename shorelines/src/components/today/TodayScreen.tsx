@@ -25,6 +25,9 @@ import { onSnapshot } from "firebase/firestore";
 import { getFirebase } from "@/lib/firebase/client";
 import { useGuestRsvp } from "@/components/today/useGuestRsvp";
 import { InstallBanner } from "@/components/today/InstallBanner";
+import { FeedbackSection } from "@/components/today/FeedbackSection";
+import { MakerCredit } from "@/components/today/MakerCredit";
+import { ThankYouHeader } from "@/components/today/ThankYouHeader";
 import { PushOptInCard } from "@/components/push/PushOptInCard";
 import { isRemoteGuest } from "@/lib/guest/remote";
 import {
@@ -56,6 +59,7 @@ import {
   ACCENT_FILL,
   dayKey,
   eventsForTier,
+  isWeddingOver,
   mealsForEvents,
   scheduleTimeline,
   tierCode,
@@ -67,6 +71,7 @@ import {
 import {
   colourName,
   eventCopy,
+  override,
   scheduleCopy,
   type Lookup,
 } from "@/i18n/weddingCopy";
@@ -275,6 +280,7 @@ export function TodayScreen({
     loaded,
   } = useGuestRsvp();
   const remote = isRemoteGuest({ loaded, perEventAttendance });
+  const over = isWeddingOver(config, now);
   const effectiveTier = storedTier ?? tier;
 
   const eligible = useMemo(
@@ -524,27 +530,39 @@ export function TodayScreen({
             container, which already carries the same pairing for the same
             reason (its "done" banner does the same full-bleed trick). Centring
             the text here still keeps it inside the visible band on desktop. */}
-        <header className="relative left-1/2 w-screen -translate-x-1/2 overflow-hidden bg-[linear-gradient(165deg,var(--color-deeptide)_0%,var(--color-shallows-bright)_55%,var(--color-shallows)_100%)] pb-[34px] pt-[max(60px,env(safe-area-inset-top))]">
-          <div className="animate-tide pointer-events-none absolute inset-0 bg-[radial-gradient(50%_45%_at_25%_25%,rgba(226,138,118,0.45),transparent_70%),radial-gradient(45%_45%_at_85%_60%,rgba(255,236,200,0.55),transparent_70%)]" />
-          <div className="relative mx-auto w-full max-w-content px-6">
-            <Palm
-              className="animate-sway-b pointer-events-none absolute -right-2 -top-16 w-[170px] opacity-[0.28]"
-              short
-            />
-            <p className="font-sans text-[9.5px] font-semibold uppercase tracking-[0.34em] text-foam/75">
-              {eyebrowDate}
-            </p>
-            <p className="mt-2.5 font-display text-[44px] leading-[1.05] text-foam">
-              {guestName
-                ? t("greetingWithName", { greeting: t(`greeting.${period}`), name: guestName })
-                : t(`greeting.${period}`)}
-            </p>
-            <p className="mt-2.5 max-w-[270px] font-sans text-[13.5px] leading-[1.6] text-foam/90 md:max-w-[420px]">
-              {summary}
-            </p>
-          </div>
-          <ScallopEdge className="text-sand" />
-        </header>
+        {over ? (
+          <ThankYouHeader
+            guestName={guestName}
+            remote={remote}
+            region={override(
+              tWedding,
+              "destination.region",
+              config.destination.region
+            )}
+          />
+        ) : (
+          <header className="relative left-1/2 w-screen -translate-x-1/2 overflow-hidden bg-[linear-gradient(165deg,var(--color-deeptide)_0%,var(--color-shallows-bright)_55%,var(--color-shallows)_100%)] pb-[34px] pt-[max(60px,env(safe-area-inset-top))]">
+            <div className="animate-tide pointer-events-none absolute inset-0 bg-[radial-gradient(50%_45%_at_25%_25%,rgba(226,138,118,0.45),transparent_70%),radial-gradient(45%_45%_at_85%_60%,rgba(255,236,200,0.55),transparent_70%)]" />
+            <div className="relative mx-auto w-full max-w-content px-6">
+              <Palm
+                className="animate-sway-b pointer-events-none absolute -right-2 -top-16 w-[170px] opacity-[0.28]"
+                short
+              />
+              <p className="font-sans text-[9.5px] font-semibold uppercase tracking-[0.34em] text-foam/75">
+                {eyebrowDate}
+              </p>
+              <p className="mt-2.5 font-display text-[44px] leading-[1.05] text-foam">
+                {guestName
+                  ? t("greetingWithName", { greeting: t(`greeting.${period}`), name: guestName })
+                  : t(`greeting.${period}`)}
+              </p>
+              <p className="mt-2.5 max-w-[270px] font-sans text-[13.5px] leading-[1.6] text-foam/90 md:max-w-[420px]">
+                {summary}
+              </p>
+            </div>
+            <ScallopEdge className="text-sand" />
+          </header>
+        )}
 
         {nextEvent && (
           <section className="px-6 pt-4.5">
@@ -779,6 +797,8 @@ export function TodayScreen({
           </section>
         )}
 
+        {over && config.maker && <FeedbackSection />}
+
         <div className="flex flex-col items-center gap-2 px-6 pb-6 pt-7 text-center">
           <p className="font-display text-[19px] leading-none text-driftwood-faint">
             {daysToWedding > 0
@@ -787,6 +807,8 @@ export function TodayScreen({
           </p>
           <GuestSignOut className="mt-5" />
         </div>
+
+        {over && config.maker && <MakerCredit maker={config.maker} />}
       </div>
       {perEventAttendance && <InstallBanner recoveryCode={recoveryCode} />}
     </AppShell>
