@@ -16,6 +16,7 @@ import {
 } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { getFirebase } from "./client";
+import { ensureGuestSession } from "./guestSession";
 
 export interface Feedback {
   rating: number;
@@ -36,7 +37,8 @@ function toFeedback(data: DocumentData): Feedback {
 
 /** Sending again replaces what this guest sent before. */
 export async function submitFeedback(feedback: Feedback): Promise<void> {
-  const { functions } = getFirebase();
+  const { auth, functions } = getFirebase();
+  await ensureGuestSession(auth);
   await httpsCallable<Feedback, { ok: true }>(functions, "submitFeedback")(feedback);
 }
 
