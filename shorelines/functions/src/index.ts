@@ -45,6 +45,7 @@ import {
   saveDerivedCopy,
   storageTokenUrl,
 } from "./shared";
+import { parseFacebookVideoUrl, resolveFacebookVideo } from "./facebook";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import {
   closeReason,
@@ -3366,17 +3367,36 @@ export const updateWeddingLive = onCall(
      * absence of the key. The event is fixed to the wedding: remote guests
      * watch the ceremony, nothing else.
      */
+    let savedFacebookUrl: string | undefined;
     if (touchesStream) {
       if (stream === null) {
         update.stream = FieldValue.delete();
       } else {
         assertPlainObject(stream, "stream");
-        const videoId = (stream as Record<string, unknown>).videoId;
-        assert(
-          typeof videoId === "string" && /^[A-Za-z0-9_-]{11}$/.test(videoId),
-          "stream.videoId must be an 11-character YouTube video id"
-        );
-        update.stream = { videoId, event: "wedding" };
+        // This is a merge write, so the other kind's key has to be deleted by
+        // name or switching from one to the other would leave both behind.
+        const { videoId, facebookUrl } = stream as Record<string, unknown>;
+        if (facebookUrl !== undefined) {
+          const video =
+            typeof facebookUrl === "string" ? parseFacebookVideoUrl(facebookUrl) : null;
+          assert(video !== null, "stream.facebookUrl must be a Facebook video link");
+          savedFacebookUrl = await resolveFacebookVideo(video);
+          update.stream = {
+            facebookUrl: savedFacebookUrl,
+            videoId: FieldValue.delete(),
+            event: "wedding",
+          };
+        } else {
+          assert(
+            typeof videoId === "string" && /^[A-Za-z0-9_-]{11}$/.test(videoId),
+            "stream.videoId must be an 11-character YouTube video id"
+          );
+          update.stream = {
+            videoId,
+            facebookUrl: FieldValue.delete(),
+            event: "wedding",
+          };
+        }
       }
     }
 
@@ -3454,7 +3474,12 @@ export const updateWeddingLive = onCall(
       ),
     });
 
-    return { ok: true, updatedAt: update.updatedAt };
+    return {
+      ok: true,
+      updatedAt: update.updatedAt,
+      // The address a share link turned out to point at, for the dashboard.
+      ...(savedFacebookUrl ? { facebookUrl: savedFacebookUrl } : {}),
+    };
   }
 );
 

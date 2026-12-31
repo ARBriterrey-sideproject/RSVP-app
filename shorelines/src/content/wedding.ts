@@ -399,6 +399,16 @@ export function weddingWindow(config: WeddingConfig = weddingConfig): {
   return { startsAt, endsAt: new Date(latestEnd + WEDDING_WINDOW_GRACE_MS) };
 }
 
+/** Whether one event's window has closed. An event that isn't on is over. */
+export function isEventOver(
+  config: Pick<WeddingConfig, "events">,
+  id: string,
+  now: Date = new Date()
+): boolean {
+  const event = config.events.find((e) => e.id === id);
+  return !event || now.getTime() >= Date.parse(event.endsAt);
+}
+
 /**
  * Whether `now` falls inside the wedding's own days — the switch that decides
  * whether `/` renders the pre-wedding invite or the live "Today" screen. See

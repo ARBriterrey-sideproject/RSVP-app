@@ -267,12 +267,21 @@ function validInstant(value: string | undefined): string | undefined {
   return Number.isNaN(Date.parse(value)) ? undefined : value;
 }
 
+/** The ceremony's live stream: a YouTube video id or a Facebook address. */
+export type LiveStream =
+  | { kind: "youtube"; videoId: string }
+  | { kind: "facebook"; url: string };
+
 /**
- * The ceremony's live-stream id, or `null` while none is set. Runtime-only,
+ * The ceremony's live stream, or `null` while none is set. Runtime-only,
  * like the contacts above: there is no literal to fall back to.
  */
-export function liveStreamId(
+export function liveStream(
   overlay: WeddingOverlay | null | undefined
-): string | null {
-  return overlay?.stream?.videoId ?? null;
+): LiveStream | null {
+  const stream = overlay?.stream;
+  if (!stream) return null;
+  return "facebookUrl" in stream
+    ? { kind: "facebook", url: stream.facebookUrl }
+    : { kind: "youtube", videoId: stream.videoId };
 }

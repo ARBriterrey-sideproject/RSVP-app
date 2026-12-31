@@ -1110,6 +1110,35 @@ describe("updateWeddingLive stream/chatOpen", () => {
     }
   });
 
+  it("takes a Facebook live, and each kind replaces the other", async () => {
+    const token = forgedToken(freshUid("staff"), { role: "couple" });
+    const facebookUrl = "https://www.facebook.com/facebook/videos/10153231379946729/";
+    await callFunction("updateWeddingLive", { stream: { videoId: VIDEO_ID } }, token);
+
+    const res = await callFunction(
+      "updateWeddingLive",
+      { stream: { facebookUrl: "https://m.facebook.com/facebook/videos/10153231379946729/?ref=x" } },
+      token
+    );
+    expect(res.status).toBe(200);
+    expect((await liveDoc().get()).get("stream")).toEqual({ facebookUrl, event: "wedding" });
+
+    await callFunction("updateWeddingLive", { stream: { videoId: VIDEO_ID } }, token);
+    expect((await liveDoc().get()).get("stream")).toEqual({ videoId: VIDEO_ID, event: "wedding" });
+  });
+
+  it("rejects a Facebook address that isn't a video", async () => {
+    const token = forgedToken(freshUid("staff"), { role: "couple" });
+    for (const facebookUrl of [
+      "https://www.facebook.com/some.profile",
+      "https://example.com/facebook/videos/10153231379946729/",
+      42,
+    ]) {
+      const res = await callFunction("updateWeddingLive", { stream: { facebookUrl } }, token);
+      expect(res.status).toBe(400);
+    }
+  });
+
   it("clears the stream with null, removing the field", async () => {
     const token = forgedToken(freshUid("staff"), { role: "couple" });
     await callFunction("updateWeddingLive", { stream: { videoId: VIDEO_ID } }, token);

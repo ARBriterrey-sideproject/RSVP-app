@@ -2,9 +2,25 @@
 
 import { useState } from "react";
 import { updateWeddingLive } from "@/lib/firebase/liveConfig";
+import type { LiveStream } from "@/content/overlay";
+import { facebookEmbedSrc, parseFacebookVideo } from "@/lib/wedding/facebook";
 import { parseYouTubeId } from "@/lib/wedding/youtube";
 import { Field } from "./panelKit";
 import { useStaffAuth } from "./StaffAuthProvider";
+
+function parseStream(input: string): LiveStream | null {
+  const facebook = parseFacebookVideo(input);
+  if (facebook) return { kind: "facebook", url: facebook.url };
+  const videoId = parseYouTubeId(input);
+  return videoId ? { kind: "youtube", videoId } : null;
+}
+
+function addressOf(stream: LiveStream | null): string | undefined {
+  if (!stream) return undefined;
+  return stream.kind === "facebook"
+    ? stream.url
+    : `https://www.youtube.com/watch?v=${stream.videoId}`;
+}
 
 /**
  * The ceremony's live stream and the chat switch, both in `config/live`.
@@ -12,34 +28,46 @@ import { useStaffAuth } from "./StaffAuthProvider";
  * declines to offer what would be refused.
  */
 export function LivestreamPanel({
-  videoId,
+  stream,
   chatOpen,
 }: {
-  videoId: string | null;
+  stream: LiveStream | null;
   /** `undefined` on the overlay means open. */
   chatOpen: boolean | undefined;
 }) {
   const { allows } = useStaffAuth();
   const canManage = allows("manageStream");
 
-  const [liveId, setLiveId] = useState<string | null>(videoId);
+  const [live, setLive] = useState(stream);
   const [liveChatOpen, setLiveChatOpen] = useState(chatOpen !== false);
-  const [input, setInput] = useState(videoId ?? "");
+  const [input, setInput] = useState(addressOf(stream) ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
   const trimmed = input.trim();
-  const parsed = parseYouTubeId(trimmed);
-  const invalid = trimmed !== "" && parsed === null;
+  const parsed = parseStream(trimmed);
 
-  async function run(update: Parameters<typeof updateWeddingLive>[0], apply: () => void) {
+  function save(next: LiveStream) {
+    return next.kind === "youtube"
+      ? run({ stream: { videoId: next.videoId } }, () => setLive(next))
+      : run({ stream: { facebookUrl: next.url } }, (result) => {
+          // A share link comes back as the video it points at.
+          const url = result.facebookUrl ?? next.url;
+          setLive({ kind: "facebook", url });
+          setInput(url);
+        });
+  }
+
+  async function run(
+    update: Parameters<typeof updateWeddingLive>[0],
+    apply: (result: Awaited<ReturnType<typeof updateWeddingLive>>) => void
+  ) {
     setBusy(true);
     setError(null);
     setSaved(false);
     try {
-      await updateWeddingLive(update);
-      apply();
+      apply(await updateWeddingLive(update));
       setSaved(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't save. Try again.");
@@ -64,61 +92,42 @@ export function LivestreamPanel({
 
       <div className="flex flex-col gap-2.5">
         <Field
-          label="YouTube link or video id"
+          label="Facebook Live or YouTube link"
           value={input}
           onChange={(value) => {
             setInput(value);
             setSaved(false);
           }}
           disabled={!canManage || busy}
-          placeholder="https://www.youtube.com/live/…"
+          placeholder="https://www.facebook.com/…/videos/…"
           inputMode="url"
           autoCapitalize="none"
           autoCorrect="off"
         />
-        {invalid ? (
+        {trimmed !== "" && !parsed ? (
           <p className="font-sans text-[13px] leading-snug text-coral-ink">
-            That doesn&apos;t look like a YouTube video link.
-          </p>
-        ) : parsed ? (
-          <p className="font-sans text-[13px] leading-snug text-driftwood-soft">
-            Video id <code>{parsed}</code> ·{" "}
-            <a
-              href={`https://www.youtube.com/watch?v=${parsed}`}
-              target="_blank"
-              rel="noreferrer"
-              className="text-coral-ink underline underline-offset-4"
-            >
-              Preview
-            </a>
+            That doesn&apos;t look like a Facebook or YouTube video link. A link to a
+            profile won&apos;t work: open the live video itself and copy its link.
           </p>
         ) : null}
         <p className="font-sans text-[13px] leading-snug text-driftwood-soft">
-          {liveId ? (
-            <>
-              Guests currently see stream <code>{liveId}</code>.
-            </>
-          ) : (
-            "No stream is set."
-          )}
+          On Facebook, set the live to Public, or guests can&apos;t play it here.
         </p>
         <div className="flex gap-3">
           <button
             type="button"
-            disabled={!canManage || busy || !parsed || parsed === liveId}
-            onClick={() =>
-              void run({ stream: { videoId: parsed! } }, () => setLiveId(parsed))
-            }
+            disabled={!canManage || busy || !parsed || addressOf(parsed) === addressOf(live)}
+            onClick={() => void save(parsed!)}
             className={`${buttonClass} bg-deeptide text-foam`}
           >
             {busy ? "Saving…" : "Save"}
           </button>
           <button
             type="button"
-            disabled={!canManage || busy || !liveId}
+            disabled={!canManage || busy || !live}
             onClick={() =>
               void run({ stream: null }, () => {
-                setLiveId(null);
+                setLive(null);
                 setInput("");
               })
             }
@@ -127,6 +136,48 @@ export function LivestreamPanel({
             Clear
           </button>
         </div>
+
+        {live ? (
+          <div className="flex flex-col gap-2">
+            <p className="font-sans text-[13px] leading-snug text-driftwood-soft">
+              Guests see this on /live. Check that it plays here.
+            </p>
+            {live.kind === "facebook" && parseFacebookVideo(live.url)?.short ? (
+              <p className="font-sans text-[13px] leading-snug text-coral-ink">
+                This is a share link, and Facebook&apos;s player may refuse it. If the
+                video below doesn&apos;t play, open the live in a browser and paste the
+                address from the address bar instead.
+              </p>
+            ) : null}
+            <div className="aspect-video w-full overflow-hidden rounded-card bg-card">
+              <iframe
+                key={addressOf(live)}
+                className="size-full"
+                src={
+                  live.kind === "facebook"
+                    ? facebookEmbedSrc(live.url)
+                    : `https://www.youtube-nocookie.com/embed/${live.videoId}`
+                }
+                title="Stream preview"
+                allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+                allowFullScreen
+                referrerPolicy="strict-origin-when-cross-origin"
+              />
+            </div>
+            <a
+              href={addressOf(live)}
+              target="_blank"
+              rel="noreferrer"
+              className="break-all font-sans text-[13px] text-coral-ink underline underline-offset-4"
+            >
+              {addressOf(live)}
+            </a>
+          </div>
+        ) : (
+          <p className="font-sans text-[13px] leading-snug text-driftwood-soft">
+            No stream is set. Guests see “The live stream starts soon”.
+          </p>
+        )}
       </div>
 
       <label className="flex items-center gap-3 rounded-card bg-card px-3.5 py-3">
@@ -152,7 +203,7 @@ export function LivestreamPanel({
       ) : null}
       {saved ? (
         <p className="font-sans text-[13px] leading-snug text-palm">
-          Saved. Guests see this within a minute.
+          Saved. Guests see this within a minute or two.
         </p>
       ) : null}
     </div>

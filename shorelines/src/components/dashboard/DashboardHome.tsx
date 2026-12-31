@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { COUPLE } from "@/content/wedding";
 import type { WeddingConfig, WeddingOverlay } from "@/content/schema";
-import { hiddenEventIds, mealsHidden } from "@/content/overlay";
+import { hiddenEventIds, liveStream, mealsHidden } from "@/content/overlay";
 import { ROLE_COPY, type Capability } from "@/lib/auth/roles";
 import { HelpPanel } from "./HelpPanel";
 import { EmergencyContactsPanel } from "./EmergencyContactsPanel";
@@ -116,11 +116,11 @@ const PANELS = [
   {
     capability: "manageStream",
     title: "Livestream",
-    description: "The ceremony's YouTube link for remote guests, and the chat switch.",
+    description: "The ceremony's Facebook or YouTube link for remote guests, and the chat switch.",
     group: "Live & engagement",
     render: ({ overlay }) => (
       <LivestreamPanel
-        videoId={overlay?.stream?.videoId ?? null}
+        stream={liveStream(overlay)}
         chatOpen={overlay?.chatOpen}
       />
     ),

@@ -739,9 +739,10 @@
     "eyebrow": "Live",
     "title": "Watch the ceremony",
     "iframeTitle": "Live stream of the wedding ceremony",
-    "notSetUp": {
-      "title": "Not set up yet",
-      "body": "The livestream link isn’t ready. Check back closer to the day."
+    "onFacebook": "Can’t see the video? Watch it on Facebook",
+    "startsSoon": {
+      "title": "The live stream starts soon",
+      "body": "Keep this page open. The video will appear here on its own."
     },
     "countdown": {
       "title": "The ceremony hasn’t started yet",

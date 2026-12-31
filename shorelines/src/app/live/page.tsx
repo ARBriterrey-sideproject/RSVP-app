@@ -1,12 +1,12 @@
 import { LiveScreen } from "@/components/live/LiveScreen";
-import { liveStreamId } from "@/content/overlay";
+import { liveStream } from "@/content/overlay";
 import { isWeddingLive, resolveTier } from "@/content/wedding";
 import { resolveAsOf } from "@/lib/wedding/asOf";
 import { getLiveWeddingSnapshot } from "@/lib/wedding/live";
 
 /**
  * The ceremony stream. Public, no sign-in: the embed is the only thing here,
- * and the video id lives in `config/live` (couple-rank dashboard write), read
+ * and the video lives in `config/live` (couple-rank dashboard write), read
  * through the same one-minute cache as every other guest route.
  */
 export default async function Live({ searchParams }: PageProps<"/live">) {
@@ -18,7 +18,7 @@ export default async function Live({ searchParams }: PageProps<"/live">) {
 
   return (
     <LiveScreen
-      videoId={liveStreamId(overlay)}
+      stream={liveStream(overlay)}
       startsAt={wedding.startsAt}
       endsAt={wedding.endsAt}
       tier={resolveTier(params.tier)}

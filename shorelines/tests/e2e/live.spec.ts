@@ -38,7 +38,7 @@ test.describe("/live", () => {
       .poll(
         async () => {
           await page.goto("/live?asOf=2026-12-30T11:00:00%2B05:30");
-          return page.getByText("Not set up yet").count();
+          return page.getByText("The live stream starts soon").count();
         },
         { timeout: 90_000, intervals: [2_000, 5_000] }
       )
@@ -66,11 +66,35 @@ test.describe("/live", () => {
     await expect(page.locator('a[href^="/chat"]').first()).toBeAttached();
   });
 
+  test("with a Facebook live set, plays it and links to it", async ({ page }) => {
+    const url = "https://www.facebook.com/facebook/videos/10153231379946729/";
+    await db()
+      .doc("config/live")
+      .set({ stream: { facebookUrl: url, event: "wedding", videoId: FieldValue.delete() } }, { merge: true });
+    // Loaded once and left alone: a guest who is already waiting on the page
+    // has to get the new video without reloading it.
+    await page.goto("/live?asOf=2026-12-30T11:00:00%2B05:30");
+    await expect(
+      page.locator(`iframe[src*="facebook.com/plugins/video.php"][src*="${encodeURIComponent(url)}"]`)
+    ).toHaveCount(1, { timeout: 110_000 });
+    const link = page.getByRole("link", { name: /Watch it on Facebook/ });
+    await expect(link).toHaveAttribute("href", url);
+    await expect(page.locator('iframe[src*="youtube"]')).toHaveCount(0);
+  });
+
+  test("Today links to it", async ({ page }) => {
+    await page.goto("/today?asOf=2026-12-30T11:00:00%2B05:30");
+    await expect(page.locator('a[href^="/live"]').first()).toBeAttached();
+  });
+
   test("before the ceremony, shows a countdown and no iframe", async ({
     page,
   }) => {
+    await db()
+      .doc("config/live")
+      .set({ stream: { videoId: VIDEO_ID, event: "wedding", facebookUrl: FieldValue.delete() } }, { merge: true });
     await page.goto("/live?asOf=2026-12-01T09:00:00%2B05:30");
-    await expect(page.getByTestId("live-countdown")).toBeVisible();
+    await expect(page.getByTestId("live-countdown")).toBeVisible({ timeout: 110_000 });
     await expect(page.locator("iframe")).toHaveCount(0);
   });
 });

@@ -223,7 +223,7 @@ export function TodayScreen({
   config,
   initialNow,
   songRequestsOverride,
-  hasStream = false,
+  showLiveLink = false,
   songQueueOffEventIds = [],
   contacts = [],
 }: {
@@ -239,7 +239,7 @@ export function TodayScreen({
   /** Lifts the 30-minute song-request cutoff entirely — read from `config/live` in `page.tsx`. */
   songRequestsOverride?: boolean;
   /** The couple have set a ceremony stream. */
-  hasStream?: boolean;
+  showLiveLink?: boolean;
   /** Events whose song queue the admin switched off — no banner, no now-playing. */
   songQueueOffEventIds?: string[];
   /** The people to ring for help — `config/live`'s emergency contacts, edited from the dashboard. */
@@ -546,6 +546,21 @@ export function TodayScreen({
           <ScallopEdge className="text-sand" />
         </header>
 
+        {/* First on the page: on the day, someone opening the app from afar has
+            come for this and nothing else. */}
+        {showLiveLink && (
+          <section className="px-6 pt-4.5">
+            <div className="rounded-card border border-hairline bg-card px-3.5">
+              <PlainLinkRow
+                href={`/live?tier=${tierCode(effectiveTier)}`}
+                title={tLive("card.title")}
+                body={tLive("card.body")}
+                cta={tLive("card.cta")}
+              />
+            </div>
+          </section>
+        )}
+
         {nextEvent && (
           <section className="px-6 pt-4.5">
             <HeroCard>
@@ -748,15 +763,6 @@ export function TodayScreen({
                   ))}
                 </div>
               </Link>
-            )}
-
-            {hasStream && (
-              <PlainLinkRow
-                href={`/live?tier=${tierCode(effectiveTier)}`}
-                title={tLive("card.title")}
-                body={tLive("card.body")}
-                cta={tLive("card.cta")}
-              />
             )}
 
             <PlainLinkRow
