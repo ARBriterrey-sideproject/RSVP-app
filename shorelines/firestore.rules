@@ -310,6 +310,17 @@ service cloud.firestore {
       allow update, delete: if isCouple();
     }
 
+    // ---- Feedback on the app -----------------------------------------------
+    // One doc per uid, written only by the submitFeedback callable. A guest may
+    // `get` their own so Today can show what they already sent. Couple and up
+    // read the rest: guests are told exactly who sees it, and a coordinator
+    // isn't on that list.
+    match /feedback/{uid} {
+      allow get: if isOwner(uid) || isCouple();
+      allow list: if isCouple();
+      allow write: if false;
+    }
+
     // ---- Chat: one open group room, plus one concierge thread per guest ----
     // roomId is either "group" (everyone attending, plus staff) or
     // "dm_{ownerUid}" (a single guest talking to the coordinators — there is no

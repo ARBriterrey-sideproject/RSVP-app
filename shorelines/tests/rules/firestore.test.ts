@@ -430,6 +430,44 @@ describe("songVotes/{songId}_{uid} — one doc per vote", () => {
   });
 });
 
+describe("feedback/{uid} — what guests thought of the app", () => {
+  const entry = { ownerUid: "guest-1", rating: 5, comment: "Lovely" };
+
+  it("lets a guest read back their own answer and nobody else's", async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "feedback", "guest-1"), entry);
+    });
+    const owner = testEnv.authenticatedContext("guest-1").firestore();
+    await assertSucceeds(getDoc(doc(owner, "feedback", "guest-1")));
+    await assertFails(getDocs(collection(owner, "feedback")));
+
+    const other = testEnv.authenticatedContext("guest-2").firestore();
+    await assertFails(getDoc(doc(other, "feedback", "guest-1")));
+    await assertFails(getDoc(doc(testEnv.unauthenticatedContext().firestore(), "feedback", "guest-1")));
+  });
+
+  it("is listed by the couple and admin, never a coordinator", async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "feedback", "guest-1"), entry);
+    });
+    for (const role of ["couple", "admin"]) {
+      const db = testEnv.authenticatedContext(`${role}-1`, { role }).firestore();
+      await assertSucceeds(getDocs(collection(db, "feedback")));
+    }
+    const coordinator = testEnv
+      .authenticatedContext("coordinator-1", { role: "coordinator" })
+      .firestore();
+    await assertFails(getDocs(collection(coordinator, "feedback")));
+  });
+
+  it("is never client-writable, admin included", async () => {
+    const guest = testEnv.authenticatedContext("guest-1").firestore();
+    await assertFails(setDoc(doc(guest, "feedback", "guest-1"), entry));
+    const admin = testEnv.authenticatedContext("admin-1", { role: "admin" }).firestore();
+    await assertFails(setDoc(doc(admin, "feedback", "guest-1"), entry));
+  });
+});
+
 describe("memories/{memoryId} — the couple's private inbox", () => {
   it("lets a signed-in guest create only under their own uid", async () => {
     const guestDb = testEnv.authenticatedContext("guest-1").firestore();

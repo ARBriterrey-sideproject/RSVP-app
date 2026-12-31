@@ -107,6 +107,11 @@ const CAPABILITIES = {
    */
   viewMemories: RANK.couple,
   /**
+   * Guests' ratings of the app. The form tells them the couple and ARBriterrey
+   * will read it, so it stops at couple rank and never reaches a coordinator.
+   */
+  viewFeedback: RANK.couple,
+  /**
    * Creating a private event and naming who may see it. The couple's invitation
    * to extend, not logistics — a coordinator arranging cars has no business
    * knowing a gathering exists, let alone adding themselves to it.
